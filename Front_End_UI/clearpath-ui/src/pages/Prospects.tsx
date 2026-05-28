@@ -31,8 +31,17 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue'
 // Helpers
 // ---------------------------------------------------------------------------
 
+// 2026-05-28 — F3 (CRM_CLIENT_FEEDBACK): strip " Lead Conversion" suffix
+// the Salesforce sync appends to names. Display-only; underlying DB value
+// stays as-is so a re-sync from Salesforce doesn't fight us.
+const stripLeadConversionSuffix = (s: string): string =>
+  s.replace(/\s*-\s*Lead Conversion\s*$/i, '')
+   .replace(/\s+Lead Conversion\s*$/i, '')
+   .trim()
+
 const prospectName = (opp: OpportunityItem) => {
-  return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
+  const raw = opp.name || opp.contact_name || `Lead ${opp.id.slice(0, 8)}`
+  return stripLeadConversionSuffix(raw)
 }
 
 const closeDate = (opp: OpportunityItem) => {

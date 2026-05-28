@@ -54,16 +54,19 @@
 
 ---
 
-### F3 — Remove "Names" + "Lead Conversion" columns from Prospects list view
+### F3 — Strip " Lead Conversion" suffix from names in list view
 
-- **Where:** `/crm/prospects` list view
+- **Where:** `/crm/prospects` list view (routes to `Opportunities.tsx` per commit `9de4b906`)
 - **What she said:**
   > "Remove Names + Lead Conversion from our list view under prospects."
-- **My triage:**
-  - **Root cause:** Frontend column config in `Prospects.tsx` (note: `/crm/prospects` actually routes to `Opportunities.tsx` per commit `9de4b906`, so the column array lives there).
-  - **Need to confirm:** Exact column names — "Names" plural is odd. Could be "Name" (the contact name) or a combined "First/Last Names" column. "Lead Conversion" likely a status/conversion-rate column.
-  - **Fix plan:** Find the columns array, drop those two entries. ~5-line change.
-  - [ ] Shipped:
+- **My ORIGINAL (wrong) reading (2026-05-27):** thought "Names" and "Lead Conversion" were two column headers to delete.
+- **Correct reading (2026-05-28, after she sent a screenshot):** Salesforce sync imports records with " Lead Conversion" literally appended to the name field (e.g. `"Jasminka Karalic Lead Conversion"`). She wants the suffix gone from the displayed name. The "+" in her message was a connector, not a "plus" between two columns.
+- **My triage (corrected):**
+  - **Root cause:** Source data — Salesforce stores Lead records with " Lead Conversion" appended after conversion; the sync writes that verbatim to `crm_enhancement.contact_name`.
+  - **Fix shipped:** Display-side strip via `stripLeadConversionSuffix()` helper added to `Opportunities.tsx`, `Prospects.tsx`, and `ProspectDetail.tsx`. Strips both " Lead Conversion" (space-separated) and " - Lead Conversion" (hyphen-separated) suffixes. Case-insensitive.
+  - **Why display-only, not DB rewrite:** Salesforce is upstream — if we rewrite our DB column, the next sync overwrites it. Display-strip is the only correct layer.
+  - **DB column untouched:** future Salesforce data flows through as-is.
+- [x] Shipped: F3 + missed `Opportunities.tsx` rename strings — main HEAD + deployed 2026-05-28 ~14:50 UTC
 
 ---
 
