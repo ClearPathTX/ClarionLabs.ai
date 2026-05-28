@@ -523,12 +523,27 @@ async def list_opportunities(
     org_id = get_org_id_for_user(auth, db)
     status_to_label, label_to_status = _build_stage_maps(db, org_id)
 
+    # 2026-05-28 — apply EXCLUDED_STATUSES at the list-query layer. Before
+    # this, the only status exclusion was `call_only`, which let 75% of
+    # Flagler's 401k rows (175k disqualified, 127k raw Meta intake, 2k
+    # closed_lost) onto the pipeline page. Reps would scroll past dead
+    # leads and Meta intake (which lives on the Prospects page anyway)
+    # instead of seeing the ~96k actually-workable leads.
+    # Case-insensitive match because the data has both 'disqualified' and
+    # 'Disqualified' variants across orgs/imports.
+    _excluded_lower = list(EXCLUDED_STATUSES)
     q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-        CRMEnhancement.status != "call_only",
         # Exclude Salesforce bulk imports — only CRM-native records in pipeline
         ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
+        # Pipeline = workable leads only. Filter out raw intake (prospect),
+        # dead leads (disqualified, closed_lost), and granular call outcomes
+        # that aren't pipeline stages (no answer, spam, hang up, etc.).
+        or_(
+            CRMEnhancement.status.is_(None),
+            ~func.lower(CRMEnhancement.status).in_(_excluded_lower),
+        ),
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
