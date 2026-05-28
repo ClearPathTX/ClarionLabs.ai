@@ -42,13 +42,15 @@ router = APIRouter(tags=["CRM - Picklists"])
 
 DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     "lead_status": [
-        # ----- 2026-05-27: client-canonical Stage values (CRM_CLIENT_FEEDBACK F1 + F9) ---
-        # Pending VOB is now the default first stage. The previous "new" sentinel
-        # is retained for legacy data + the CTM hot path but is no longer the
-        # default.
-        {"value": "pending_vob", "label": "Pending VOB", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
-        {"value": "needs_followup", "label": "Needs F/U", "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
+        # ----- 2026-05-28 (revised from 2026-05-27): client-canonical Stage values ---
+        # CRM_CLIENT_FEEDBACK F1 was originally read as "Pending VOB is the first
+        # stage". After client testing, corrected reading: Pending VOB implies VOB
+        # submission is in flight — wrong for fresh, untouched leads. Default is
+        # now "Needs F/U" (rep hasn't completed first contact). Pending VOB stays
+        # in the picklist but isn't the default.
+        {"value": "needs_followup", "label": "Needs F/U", "is_default": True, "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
         {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        {"value": "pending_vob", "label": "Pending VOB", "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "approved_for_admission", "label": "Approved for Admission", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
         {"value": "pending_admit", "label": "Pending Admit", "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
         {"value": "rebook", "label": "Rebook", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},

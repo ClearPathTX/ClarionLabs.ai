@@ -189,12 +189,12 @@ class TestCTMLeadCreation:
         # Verify lead in DB. lead_source is the human-readable origin
         # (defaults to "CTM Inbound Call" when no tracking_number mapping is
         # configured), while attribution_channel is the system tag ("ctm").
-        # Initial status is overridden to 'pending_vob' for CTM webhooks
-        # regardless of the org's skip_prospect_stage setting — CTM calls land
-        # directly in the opportunities pipeline at the canonical first stage
-        # so reps see them immediately. The override was changed from 'new' to
-        # 'pending_vob' on 2026-05-27 per CRM_CLIENT_FEEDBACK F1. See
-        # initial_status_override="pending_vob" in ctm_lead_sync.py.
+        # Initial status override history (CRM_CLIENT_FEEDBACK F1):
+        #   - originally "new"
+        #   - briefly "pending_vob" (2026-05-27, misread of F1)
+        #   - corrected to "needs_followup" (2026-05-28) — Pending VOB implies
+        #     VOB submission is in flight, which is wrong for fresh untouched
+        #     intake. Needs F/U is the correct first stage.
         lead = db_session.query(CRMEnhancement).filter(
             CRMEnhancement.organization_id == ORG_A_ID,
         ).first()
@@ -204,7 +204,7 @@ class TestCTMLeadCreation:
         assert lead.contact_phone == "+15551234567"
         assert lead.contact_name == "John Doe"
         assert lead.is_manual_entry is False
-        assert lead.status == "pending_vob"
+        assert lead.status == "needs_followup"
 
     @patch("app.routes.crm.ctm_lead_sync._get_redis_client", return_value=None)
     @patch("app.services.crm_workflow_engine.evaluate_rules")

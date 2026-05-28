@@ -43,11 +43,14 @@ router = APIRouter(tags=["CRM - Opportunities"])
 # STAGE ↔ STATUS MAPPING
 # =============================================================================
 
-# Canonical pipeline stages — always shown in this order on the Seller Hub
+# Canonical pipeline stages — always shown in this order on the Seller Hub.
+# 2026-05-28: updated to match client F9 wording: "Needs F/U" added as the
+# pre-VOB stage; "Approved to Admit" → "Approved for Admission".
 CANONICAL_PIPELINE_STAGES = [
-    "Pending VOB",
+    "Needs F/U",
     "Needs Assessment",
-    "Approved to Admit",
+    "Pending VOB",
+    "Approved for Admission",
     "Rebook",
     "Pending Admit",
     "Admitted",
@@ -56,31 +59,44 @@ CANONICAL_PIPELINE_STAGES = [
 
 # Fallback when no pipeline_stage picklist is configured for the org.
 # Maps every known raw status (case-insensitive lookup) → canonical stage label.
+#
+# 2026-05-28: semantic split per client feedback. Previously every "early
+# funnel" status (new/open/attempted contact/engaged/added to dialer) all
+# mapped to "Pending VOB", which is misleading — "Pending VOB" should mean
+# "insurance info collected, VOB submission in flight", not "exists in the
+# pipeline." Now:
+#   Needs F/U          = untouched / first-contact attempts not yet successful
+#   Needs Assessment   = rep is actively working the lead, collecting clinical info
+#   Pending VOB        = info collected, VOB submission in flight, awaiting verification
 FALLBACK_STATUS_TO_LABEL = {
-    # Pending VOB
-    "new": "Pending VOB",
-    "open": "Pending VOB",
-    "pending_vob": "Pending VOB",
-    "attempted contact": "Pending VOB",
-    "engaged": "Pending VOB",
-    "added to dialer": "Pending VOB",
-    "needs ins info": "Pending VOB",
-    # Needs Assessment
+    # Needs F/U — untouched or failed first contact
+    "new": "Needs F/U",
+    "open": "Needs F/U",
+    "needs_followup": "Needs F/U",
+    "needs follow up": "Needs F/U",
+    "attempted contact": "Needs F/U",
+    "added to dialer": "Needs F/U",
+    "missed call": "Needs F/U",
+    # Needs Assessment — rep is actively working the lead
     "contacted": "Needs Assessment",
     "needs_assessment": "Needs Assessment",
     "needs assessment": "Needs Assessment",
-    "needs follow up": "Needs Assessment",
+    "engaged": "Needs Assessment",
     "needs follow up - insurance": "Needs Assessment",
     "needs follow up - private pay": "Needs Assessment",
     "working": "Needs Assessment",
     "working - contacted": "Needs Assessment",
     "in progress": "Needs Assessment",
-    # Approved to Admit
-    "vob_verified": "Approved to Admit",
-    "approved_to_admit": "Approved to Admit",
-    "approved for admission": "Approved to Admit",
-    "viable vob": "Approved to Admit",
-    "pitched vob": "Approved to Admit",
+    # Pending VOB — insurance info collected, VOB submission in flight
+    "pending_vob": "Pending VOB",
+    "needs ins info": "Pending VOB",
+    # Approved for Admission (matches client F9 wording — was "Approved to Admit")
+    "vob_verified": "Approved for Admission",
+    "approved_to_admit": "Approved for Admission",
+    "approved_for_admission": "Approved for Admission",
+    "approved for admission": "Approved for Admission",
+    "viable vob": "Approved for Admission",
+    "pitched vob": "Approved for Admission",
     # Rebook
     "follow_up": "Rebook",
     "rebook": "Rebook",
@@ -484,6 +500,14 @@ async def list_opportunities(
     owner_user_id: Optional[int] = Query(None),
     sort_by: str = Query("lead_created_at"),
     sort_order: str = Query("desc"),
+    # 2026-05-28 — CRM_CLIENT_FEEDBACK: server-side dedup. Salesforce sync
+    # historically created multiple Lead records per person (one per
+    # campaign touch / call attribution), so the raw list shows the same
+    # person many times. When true, collapse rows by
+    # (contact_phone_hash OR contact_email_hash OR contact_name_hash),
+    # keeping the most-recently-touched row per unique person. Defaults to
+    # true so reps don't drown in duplicates; the frontend exposes a toggle.
+    dedup: bool = Query(True),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
 ):
@@ -564,7 +588,7 @@ async def list_opportunities(
             CRMEnhancement.created_by_user_id == owner_user_id,
         ))
 
-    total = q.count()
+    raw_total = q.count()
 
     # --- sort ---
     # Default sort = lead_created_at desc so newest leads (by source origin
@@ -591,7 +615,56 @@ async def list_opportunities(
     # second (common in bulk imports) shuffle between page loads, causing
     # the same lead to appear on page 1 and page 2 (or skip a page).
     primary = desc(sort_col) if sort_order == "desc" else asc(sort_col)
-    q = q.order_by(primary, desc(CRMEnhancement.id))
+
+    # --- DEDUP path (2026-05-28) -------------------------------------------
+    # Salesforce sync creates many duplicate Lead records per real person
+    # (42% of Flagler leads have a name-hash duplicate). When dedup is on,
+    # we collapse them by COALESCE(phone_hash, email_hash, name_hash) and
+    # keep the most-recently-touched row per dedup key. Uses Postgres
+    # DISTINCT ON via a subquery so pagination + total counts stay correct.
+    if dedup:
+        from sqlalchemy import func as sa_func, select
+        # Build the dedup key: prefer phone (most reliable), then email, then name.
+        # COALESCE on the SQL side because contact_phone_hash may be NULL on
+        # web-form leads that only collected email+name.
+        dedup_key = sa_func.coalesce(
+            CRMEnhancement.contact_phone_hash,
+            CRMEnhancement.contact_email_hash,
+            CRMEnhancement.contact_name_hash,
+        )
+
+        # Step 1 — DISTINCT ON returns one row per dedup key, picking the
+        # most-recently-touched one (last_activity_at desc, then id desc).
+        # ORDER BY must lead with the DISTINCT ON expression per PG semantics.
+        deduped_ids_subq = (
+            q.with_entities(CRMEnhancement.id)
+             .distinct(dedup_key)
+             .order_by(
+                 dedup_key,
+                 desc(sa_func.coalesce(CRMEnhancement.last_activity_at,
+                                       CRMEnhancement.lead_created_at)),
+                 desc(CRMEnhancement.id),
+             )
+             .subquery()
+        )
+
+        # Step 2 — count the deduped rows. This is the "true" total the UI
+        # paginates over. raw_total stays available so we can show
+        # "X duplicates hidden".
+        total = db.query(sa_func.count()).select_from(deduped_ids_subq).scalar()
+
+        # Step 3 — re-query with full columns, restricted to the deduped ids,
+        # using the user's chosen sort. Two-step keeps the deduplication
+        # transparent to the rest of the query stack (sort, pagination, etc).
+        q = (
+            db.query(CRMEnhancement)
+              .options(load_only(*_LIST_COLUMNS))
+              .filter(CRMEnhancement.id.in_(select(deduped_ids_subq.c.id)))
+              .order_by(primary, desc(CRMEnhancement.id))
+        )
+    else:
+        total = raw_total
+        q = q.order_by(primary, desc(CRMEnhancement.id))
 
     offset = (page - 1) * page_size
     leads = q.offset(offset).limit(page_size).all()
@@ -600,6 +673,10 @@ async def list_opportunities(
         "opportunities": [
             _lead_to_opp_dict(lead, status_to_label) for lead in leads
         ],
+        # Expose raw_total so the UI can show "X duplicates hidden" when
+        # dedup is on. Matches `total` when dedup=false.
+        "raw_total": raw_total,
+        "duplicates_hidden": max(0, raw_total - total) if dedup else 0,
         "total": total,
         "page": page,
         "page_size": page_size,
