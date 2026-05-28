@@ -988,12 +988,25 @@ export const Opportunities = () => {
                       />
                     </th>
                     <th className="px-3 py-2.5 w-12 text-left font-medium">#</th>
+                    {/* Column order (Issue 4 — Flagler 2026-05-28): Source moved
+                        ahead of Stage / Last Activity / Owner so it's visible
+                        in the default viewport. Source is a triage signal
+                        (CTM call vs Meta form vs Salesforce import drives
+                        different rep scripts) and should be readable without
+                        horizontal scrolling. */}
                     <th
                       className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
                       onClick={() => toggleSort('contact_name')}
                       title="Sort by name"
                     >
                       Lead Name{sortIndicator('contact_name')}
+                    </th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('lead_source')}
+                      title="Sort by source"
+                    >
+                      Source{sortIndicator('lead_source')}
                     </th>
                     <th
                       className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
@@ -1010,13 +1023,6 @@ export const Opportunities = () => {
                       Last Activity{sortIndicator('last_activity_at')}
                     </th>
                     <th className="px-4 py-2.5 text-left font-medium">Lead Owner</th>
-                    <th
-                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
-                      onClick={() => toggleSort('lead_source')}
-                      title="Sort by source"
-                    >
-                      Source{sortIndicator('lead_source')}
-                    </th>
                     <th className="px-3 py-2.5 w-10"></th>
                   </tr>
                 </thead>
@@ -1106,6 +1112,19 @@ export const Opportunities = () => {
                               </div>
                             )}
                           </td>
+                          {/* Issue 4 (Flagler 2026-05-28) — Source cell moved
+                              ahead of Stage / Last Activity / Owner so the
+                              column is visible in default viewport width.
+                              Header order updated to match. */}
+                          <td className="px-4 py-2.5 text-(--ink-soft) text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <LeadSourceIcon source={opp.lead_source} />
+                              <span className="truncate max-w-[140px]" title={opp.lead_source || ''}>
+                                {opp.lead_source || '—'}
+                              </span>
+                              {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
+                            </div>
+                          </td>
                           <td className="px-4 py-2.5">
                             <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${stageColor}`}>
                               {stage}
@@ -1146,15 +1165,8 @@ export const Opportunities = () => {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-(--ink-soft) text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <LeadSourceIcon source={opp.lead_source} />
-                              <span className="truncate max-w-[140px]" title={opp.lead_source || ''}>
-                                {opp.lead_source || '—'}
-                              </span>
-                              {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
-                            </div>
-                          </td>
+                          {/* Original Source cell removed here — moved to a
+                              new position ahead of Stage (see Issue 4 above). */}
                           <td className="px-3 py-2.5 text-center">
                             <button
                               onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}

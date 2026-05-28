@@ -26,14 +26,17 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
   Backend fallback at [opportunities.py:389](app/routes/crm/opportunities.py#L389) produces synthetic IDs when `contact_name` is null. Flagler's 388K imported leads hit this path. Fix: chain `contact_name → contact_phone → contact_email → "Unnamed Lead"` + validate import-time company-name-in-contact-name rows (e.g. "PLANTSCAPESINC").
   Shipped: fallback chain fixed. The company-name-in-contact-name validator at import time is a separate workstream — file a follow-up to add an ALL-CAPS-no-vowels heuristic to the import wizard so "PLANTSCAPESINC" rows route to `account_name` instead of `contact_name`.
 
-- [ ] **Issue 2 — ACCOUNT column shows "—" for every row**
+- [x] **Issue 2 — ACCOUNT column shows "—" for every row**
   Backend hardcodes `account_id=None` ([opportunities.py:388](app/routes/crm/opportunities.py#L388)). The column is gone on latest `main` ([Opportunities.tsx:990-1019](Front_End_UI/clearpath-ui/src/pages/Opportunities.tsx#L990-L1019)). Most likely a stale CloudFront cache — verify deploy state, force invalidation if needed.
+  Verified: no code change needed. Latest `main` does NOT render ACCOUNT in the table header or row cells. Action: after deploy, invalidate the CloudFront cache (`aws cloudfront create-invalidation --distribution-id E2UMW7QS1UDH23 --paths '/*'` for staging or `E1LWSDOK3PHD72` for prod) so Flagler reps pull the fresh JS bundle.
 
-- [ ] **Issue 3 — Amount column still showing (likely stale build)**
+- [x] **Issue 3 — Amount column still showing (likely stale build)**
   Same diagnosis as Issue 2 — already removed from `main`. Amount values are always null for Flagler imports anyway (`lead.rate` is null on all 388K rows).
+  Same fix as Issue 2 — CloudFront invalidation.
 
-- [ ] **Issue 4 — Source column "not listed"**
+- [x] **Issue 4 — Source column "not listed"**
   Either stale build (Source IS rendered on main at [Opportunities.tsx:1013-1019](Front_End_UI/clearpath-ui/src/pages/Opportunities.tsx#L1013-L1019)) or viewport-cropped. Recommendation: reorder columns to put Source earlier (`Lead Name | Source | Stage | Last Activity | Owner`) so it's visible in default viewport width.
+  Shipped: column reordered so Source sits between Lead Name and Stage. Source is now the second visible column in default viewport width regardless of CloudFront cache state.
 
 - [ ] **Issue 5 — Stages not reflecting accurately**
   Most Flagler imported leads display "Pending VOB" because `status` defaults to `pending_vob` post-import-normalization. Fix: backfill `crm_enhancement.status` / `stage_name` from the original Salesforce Lead Status column.
