@@ -1302,12 +1302,13 @@ class AutoDialerService:
 
                     # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
                     # leads are dialable. The SF webhook should already enforce this
-                    # (any other status soft-removes the lead), but a stale lead row
-                    # that slipped past should also be excluded here.
+                    # (any other status soft-removes the lead). Use direct in_() so
+                    # the existing index on sf_status_override is used — wrapping in
+                    # func.lower() forces a seq scan and broke prod once.
                     or_(
                         PowerDialerLead.sf_status_override.is_(None),
-                        func.lower(PowerDialerLead.sf_status_override).in_(
-                            ['open', 'attempted contact', 'long term follow up']
+                        PowerDialerLead.sf_status_override.in_(
+                            ['Open', 'Attempted Contact', 'Long Term Follow Up']
                         ),
                     ),
 
@@ -1542,11 +1543,11 @@ class AutoDialerService:
 
                     # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
                     # leads are dialable. Mirrors the equivalent guard in
-                    # get_next_leads_from_db; the SF webhook should already enforce this.
+                    # get_next_leads_from_db; direct in_() preserves index usage.
                     or_(
                         PowerDialerLead.sf_status_override.is_(None),
-                        func.lower(PowerDialerLead.sf_status_override).in_(
-                            ['open', 'attempted contact', 'long term follow up']
+                        PowerDialerLead.sf_status_override.in_(
+                            ['Open', 'Attempted Contact', 'Long Term Follow Up']
                         ),
                     ),
 
