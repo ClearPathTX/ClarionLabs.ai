@@ -57,10 +57,12 @@ PROSPECT_LIST_STATUSES = ("prospect", "new")
 def _lead_to_prospect_dict(lead: CRMEnhancement) -> dict:
     """Serialize a prospect-status lead. Same shape as an opportunity but
     with stage_name=None and source_crm='prospect'."""
+    # Owner = lead_owner_user_id or assigned_to_user_id only. See
+    # opportunities._lead_to_opp_dict for the full rationale — short
+    # version: created_by_user_id is system metadata, not ownership.
     owner = (
         getattr(lead, "lead_owner_user_id", None)
         or getattr(lead, "assigned_to_user_id", None)
-        or getattr(lead, "created_by_user_id", None)
     )
 
     return {
@@ -210,10 +212,12 @@ async def list_prospects(
         q = q.filter(CRMEnhancement.lead_source == lead_source)
 
     if owner_user_id is not None:
+        # Match the owner-resolution rule in _lead_to_prospect_dict — never
+        # filter by created_by_user_id, otherwise "owned by user X" returns
+        # CSV-imported leads that X merely inserted (not actually theirs).
         q = q.filter(or_(
             CRMEnhancement.lead_owner_user_id == owner_user_id,
             CRMEnhancement.assigned_to_user_id == owner_user_id,
-            CRMEnhancement.created_by_user_id == owner_user_id,
         ))
 
     total = q.count()

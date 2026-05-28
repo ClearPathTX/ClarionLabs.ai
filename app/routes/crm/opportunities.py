@@ -19,7 +19,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
@@ -57,6 +57,21 @@ CANONICAL_PIPELINE_STAGES = [
     "Long Term Follow Up",
 ]
 
+# Stages that the "Hotlist" QuickFilter pill scopes to — active-pipeline
+# leads that need a rep working them right now. Defined per 2026-05-28
+# Flagler client feedback: excludes Admitted (closed-won) and Long Term
+# Follow Up (closed/nurture). The previous pill implementation filtered
+# `is_won=True` which is the literal inverse of these — admitted deals,
+# not hot leads.
+HOTLIST_STAGES = frozenset({
+    "Needs F/U",
+    "Needs Assessment",
+    "Pending VOB",
+    "Approved for Admission",
+    "Rebook",
+    "Pending Admit",
+})
+
 # Fallback when no pipeline_stage picklist is configured for the org.
 # Maps every known raw status (case-insensitive lookup) → canonical stage label.
 #
@@ -87,6 +102,13 @@ FALLBACK_STATUS_TO_LABEL = {
     "working": "Needs Assessment",
     "working - contacted": "Needs Assessment",
     "in progress": "Needs Assessment",
+    # `qualified` is the canonical Salesforce Lead status meaning "passed
+    # initial screening, ready to be worked." It is NOT "ready to admit"
+    # despite the word feeling close. Flagler had 39,517 qualified leads
+    # all rendering as 'Pending Admit' because of this — the exact symptom
+    # Michelle reported on 2026-05-28. Mapping here so any org without an
+    # explicit picklist override gets the sensible default.
+    "qualified": "Needs Assessment",
     # Pending VOB — insurance info collected, VOB submission in flight
     "pending_vob": "Pending VOB",
     "needs ins info": "Pending VOB",
@@ -101,9 +123,12 @@ FALLBACK_STATUS_TO_LABEL = {
     "follow_up": "Rebook",
     "rebook": "Rebook",
     "booked and backed out": "Rebook",
-    "missed call": "Rebook",
+    # (No duplicate "missed call" here — see Needs F/U section above. The
+    # original duplicate silently overwrote the Needs F/U mapping because
+    # Python dict literals keep the last value for a repeated key.)
     # Pending Admit
-    "qualified": "Pending Admit",
+    # (Note: `qualified` does NOT map here — see Needs Assessment block.
+    # Salesforce-sourced "qualified" leads are mid-pipeline, not admit-ready.)
     "pending_admit": "Pending Admit",
     "pending admit": "Pending Admit",
     "pending transferred": "Pending Admit",
@@ -224,6 +249,35 @@ def _build_stage_maps(
     return status_to_label, label_to_status
 
 
+def _statuses_for_stages(
+    stage_labels: Iterable[str],
+    status_to_label: Dict[str, str],
+) -> List[str]:
+    """Reverse-lookup: given a set of canonical stage labels, return every
+    raw `lead.status` value (lowercased) that maps to any of them.
+
+    Sources, in order:
+      1. The per-org `pipeline_stage` picklist (status_to_label arg)
+      2. The global FALLBACK_STATUS_TO_LABEL map
+      3. The canonical stage labels themselves (covers leads whose status
+         field literally contains "Needs F/U" / "Pending VOB" / etc.)
+
+    Result is a deduplicated list of lowercased status strings, intended
+    for use with `func.lower(CRMEnhancement.status).in_(...)`.
+    """
+    targets = set(stage_labels)
+    statuses: set[str] = set()
+    for status, label in status_to_label.items():
+        if label in targets:
+            statuses.add(status.lower())
+    for status, label in FALLBACK_STATUS_TO_LABEL.items():
+        if label in targets:
+            statuses.add(status.lower())
+    for label in targets:
+        statuses.add(label.lower())
+    return list(statuses)
+
+
 # =============================================================================
 # SCHEMAS
 # =============================================================================
@@ -314,10 +368,15 @@ def _lead_to_opp_dict(
     mapping = {**FALLBACK_STATUS_TO_LABEL, **(status_to_label or {})}
     stage_label = mapping.get(status, status)
 
+    # Owner resolution is intentionally lead_owner → assigned_to ONLY.
+    # `created_by_user_id` is system metadata (who *inserted the row*) — for
+    # CSV-imported orgs this is the importer, and falling back to it made
+    # every unassigned lead look like it was owned by the person who ran the
+    # import. Org policy is "stay unassigned — reps claim from the list",
+    # so null here is the correct, intentional signal.
     owner = (
         getattr(lead, "lead_owner_user_id", None)
         or getattr(lead, "assigned_to_user_id", None)
-        or getattr(lead, "created_by_user_id", None)
     )
 
     return {
@@ -517,6 +576,14 @@ async def list_opportunities(
     # keeping the most-recently-touched row per unique person. Defaults to
     # true so reps don't drown in duplicates; the frontend exposes a toggle.
     dedup: bool = Query(True),
+    # 2026-05-28 — CRM_CLIENT_FEEDBACK (Flagler): "Hotlist" pill = leads in
+    # the active-work stages {Needs F/U, Needs Assessment, Pending VOB,
+    # Approved for Admission, Rebook, Pending Admit}. Server-side so the
+    # pagination total reflects the filtered set across all 1.4M rows;
+    # the previous client-side `is_won` filter operated only on the 50
+    # visible rows and (worse) returned admitted deals — the inverse of
+    # what the pill name suggests.
+    hotlist: bool = Query(False),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
 ):
@@ -606,11 +673,18 @@ async def list_opportunities(
         q = q.filter(CRMEnhancement.lead_source == lead_source)
 
     if owner_user_id is not None:
+        # Match the owner-resolution rule in _lead_to_opp_dict — never filter
+        # by created_by_user_id, otherwise "owned by user X" returns CSV-
+        # imported leads that X merely inserted (not actually theirs).
         q = q.filter(or_(
             CRMEnhancement.lead_owner_user_id == owner_user_id,
             CRMEnhancement.assigned_to_user_id == owner_user_id,
-            CRMEnhancement.created_by_user_id == owner_user_id,
         ))
+
+    if hotlist:
+        hotlist_statuses = _statuses_for_stages(HOTLIST_STAGES, status_to_label)
+        if hotlist_statuses:
+            q = q.filter(func.lower(CRMEnhancement.status).in_(hotlist_statuses))
 
     raw_total = q.count()
 
@@ -1086,6 +1160,104 @@ async def restore_opportunity(
             return _lead_to_opp_dict(lead, status_to_label)
 
     raise HTTPException(status_code=404, detail="Deleted opportunity not found")
+
+
+# =============================================================================
+# CLAIM — rep self-assigns an unassigned lead
+# =============================================================================
+# 2026-05-28 — Flagler feedback. CSV import was removed; new leads come in
+# via CTM/Meta intake with no owner set. Org policy is "stay unassigned —
+# reps claim from the list." This endpoint is the one-click claim action:
+# sets lead_owner_user_id to the calling rep, but only if the lead is
+# currently unowned (so two reps can't both think they claimed the same
+# one). API-key callers can't claim — there's no user to claim AS.
+
+@router.post("/opportunities/{opp_id}/claim")
+async def claim_opportunity(
+    request: Request,
+    opp_id: str = Path(...),
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    org_id = get_org_id_for_user(auth, db)
+    user_id = getattr(auth, "id", None)
+    if not user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="API-key callers cannot claim leads — there is no user to claim as.",
+        )
+
+    status_to_label, _ = _build_stage_maps(db, org_id)
+
+    # Lead-backed opportunities are the common case (id == CRMEnhancement.id
+    # as a numeric string). Native CRMOpportunity rows use a uuid string.
+    if opp_id.isdigit():
+        lead = db.query(CRMEnhancement).filter(
+            CRMEnhancement.id == int(opp_id),
+            CRMEnhancement.organization_id == org_id,
+            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+        ).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Opportunity not found")
+
+        # Already claimed by someone — 409 + return who owns it so the UI
+        # can update without a separate refetch. Self-claim is idempotent.
+        existing_owner = lead.lead_owner_user_id or lead.assigned_to_user_id
+        if existing_owner and existing_owner != user_id:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "already_claimed",
+                    "owner_user_id": existing_owner,
+                    "message": "This lead has already been claimed by another rep.",
+                },
+            )
+
+        lead.lead_owner_user_id = user_id
+        lead.updated_at = datetime.utcnow()
+        lead.last_activity_at = datetime.utcnow()
+        db.commit()
+        db.refresh(lead)
+
+        log_audit(
+            db, org_id, user_id, ACTION_UPDATE, "crm_lead",
+            resource_id=str(lead.id),
+            changes={"action": "claim", "lead_owner_user_id": user_id},
+            ip_address=get_client_ip(request),
+        )
+        return _lead_to_opp_dict(lead, status_to_label)
+
+    # Native opportunity path (uuid id) — same logic against CRMOpportunity.
+    opp = db.query(CRMOpportunity).filter(
+        CRMOpportunity.id == opp_id,
+        CRMOpportunity.organization_id == org_id,
+        CRMOpportunity.is_deleted == False,
+    ).first()
+    if not opp:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+
+    if opp.owner_user_id and opp.owner_user_id != user_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "already_claimed",
+                "owner_user_id": opp.owner_user_id,
+                "message": "This opportunity has already been claimed by another rep.",
+            },
+        )
+
+    opp.owner_user_id = user_id
+    opp.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(opp)
+
+    log_audit(
+        db, org_id, user_id, ACTION_UPDATE, "crm_opportunity",
+        resource_id=opp.id,
+        changes={"action": "claim", "owner_user_id": user_id},
+        ip_address=get_client_ip(request),
+    )
+    return _opp_to_dict(opp)
 
 
 # =============================================================================

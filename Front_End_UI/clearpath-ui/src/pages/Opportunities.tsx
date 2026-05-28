@@ -443,6 +443,9 @@ export const Opportunities = () => {
   // they sit on.
   const debouncedSearch = useDebouncedValue(search, 300)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // Tracks opp ids mid-claim so the button can disable/show a spinner and
+  // a double-click can't fire two requests.
+  const [claimingIds, setClaimingIds] = useState<Set<string>>(new Set())
   // The list is fetched newest-first with no view filter — calling it
   // "Recently Viewed" was misleading reps into thinking it was a curated
   // personal list and missing fresh CTM/Meta intake. Label matches what we
@@ -509,6 +512,10 @@ export const Opportunities = () => {
           sort_by: sortBy,
           sort_order: sortOrder,
           dedup,
+          // Hotlist is enforced server-side so the total + pagination
+          // reflect ALL matching leads in the org, not just the loaded
+          // 50 rows. See HOTLIST_STAGES in app/routes/crm/opportunities.py.
+          hotlist: quickFilter === 'hotlist',
         }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
@@ -549,6 +556,17 @@ export const Opportunities = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dedup])
 
+  // Hotlist is the only QuickFilter that's enforced server-side. Toggling
+  // it must (a) reset to page 1 (the filtered set is much smaller — a
+  // page-7 landing position would be empty for most orgs) and (b) trigger
+  // a refetch. The other pills (mine/overdue/no_activity) are pure client-
+  // side narrowing, so don't refetch on those.
+  const hotlistActive = quickFilter === 'hotlist'
+  useEffect(() => {
+    setPage(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hotlistActive])
+
   useEffect(() => {
     fetchData()
     if (typeof window !== 'undefined') {
@@ -557,7 +575,7 @@ export const Opportunities = () => {
     // Clear the "+N new" indicator on manual page nav — diff baseline moved.
     setNewSinceLastRefresh(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch, sortBy, sortOrder, dedup])
+  }, [page, debouncedSearch, sortBy, sortOrder, dedup, hotlistActive])
 
   // Auto-refresh every 30s on page 1 with no active search. We gate on
   // page=1+search='' so paging or typing doesn't yank the rug out from
@@ -572,8 +590,11 @@ export const Opportunities = () => {
       fetchData({ silent: true })
     }, 30_000)
     return () => window.clearInterval(id)
+    // hotlistActive included so the interval re-arms with a fresh
+    // fetchData closure that reads the current quickFilter — otherwise
+    // the 30s tick would silently refetch with the previous mode.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch])
+  }, [page, debouncedSearch, hotlistActive])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -586,7 +607,10 @@ export const Opportunities = () => {
         return opps.filter(o => o.close_date && new Date(o.close_date).getTime() < now && !o.is_closed)
       }
       case 'hotlist':
-        return opps.filter(o => o.is_won)
+        // Hotlist is filtered server-side via the `hotlist` query param —
+        // the loaded rows are already exactly the matching set, no further
+        // narrowing needed here.
+        return opps
       case 'no_activity':
         return opps.filter(o => {
           const days = daysSince(o.updated_at)
@@ -629,19 +653,35 @@ export const Opportunities = () => {
   const oppsByStage = useMemo(() => {
     const map: Record<string, OpportunityItem[]> = {}
     for (const s of STAGES) map[s] = []
+    // 2026-05-28 — match the list view's fallback chain so Kanban shows the
+    // same per-lead stage Michelle sees in the list. Critically: leads with
+    // null stage_name AND null status no longer get dumped into STAGES[0]
+    // (which made Flagler's imported leads all look like "Pending Admit" /
+    // whatever their first picklist stage is). They go into a virtual
+    // "Unstaged" bucket rendered as a trailing column when populated.
     for (const opp of filtered) {
-      const stage = opp.stage_name || STAGES[0] || 'Pending VOB'
+      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged'
       if (map[stage]) {
         map[stage].push(opp)
       } else {
-        // stage not in picklist (imported with a different name) — put in first column
-        if (STAGES[0]) {
-          map[STAGES[0]].push(opp)
-        }
+        // Status doesn't match a picklist stage AND isn't blank — bucket
+        // under "Unstaged" so reps can still see and triage the lead from
+        // Kanban view instead of it silently disappearing.
+        if (!map['Unstaged']) map['Unstaged'] = []
+        map['Unstaged'].push(opp)
       }
     }
     return map
   }, [filtered, STAGES])
+
+  // STAGES + a trailing "Unstaged" column when there are leads without a
+  // pipeline stage. Keeps the picklist-driven column order intact and only
+  // appends the virtual column when it has content (so orgs with clean
+  // data never see the extra column).
+  const renderedStages = useMemo(() => {
+    const unstaged = oppsByStage['Unstaged']
+    return unstaged && unstaged.length > 0 ? [...STAGES, 'Unstaged'] : STAGES
+  }, [STAGES, oppsByStage])
 
   const stageMetric = useCallback((stage: string): string | null => {
     const stageOpps = oppsByStage[stage] || []
@@ -670,6 +710,12 @@ export const Opportunities = () => {
     const { active, over } = e
     if (!over) return
     const newStage = over.id as string
+    // "Unstaged" is a virtual column for leads without a pipeline stage.
+    // It's a read-only landing pad — we don't let reps drop a real lead
+    // back to "no stage" since that would un-pipeline it and confuse the
+    // status mapping. If they want to remove a lead, that's a separate
+    // delete/disqualify action.
+    if (newStage === 'Unstaged') return
     const oppId = active.id as string
     const opp = opps.find((o) => o.id === oppId)
     if (!opp || opp.stage_name === newStage) return
@@ -715,6 +761,43 @@ export const Opportunities = () => {
     }
   }
 
+  // 2026-05-28 — Flagler: "stay unassigned, reps claim from the list."
+  // One-click claim sets lead_owner_user_id = current user via the
+  // dedicated /claim endpoint. We optimistically update the row, then
+  // revert on failure. A 409 means another rep claimed it first — refresh
+  // from the server response (the API returns the actual owner_user_id in
+  // the error detail) so the row reflects reality instead of bouncing.
+  const handleClaim = async (opp: OpportunityItem) => {
+    if (!currentUserId) return
+    if (opp.owner_user_id) return // already owned — guard against stale clicks
+    if (claimingIds.has(opp.id)) return // request in flight
+
+    setClaimingIds((prev) => new Set(prev).add(opp.id))
+    setOpps((prev) => prev.map((o) => o.id === opp.id ? { ...o, owner_user_id: currentUserId } : o))
+
+    try {
+      const updated = await crmApi.claimOpportunity(opp.id)
+      setOpps((prev) => prev.map((o) => o.id === opp.id ? updated : o))
+    } catch (err) {
+      const e = err as { status?: number; detail?: { owner_user_id?: number } }
+      if (e?.status === 409 && typeof e?.detail?.owner_user_id === 'number') {
+        // Someone else won the race — surface the real owner instead of
+        // reverting to null, so the rep sees what actually happened.
+        const actualOwner = e.detail.owner_user_id
+        setOpps((prev) => prev.map((o) => o.id === opp.id ? { ...o, owner_user_id: actualOwner } : o))
+      } else {
+        console.error('Failed to claim opportunity', err)
+        setOpps((prev) => prev.map((o) => o.id === opp.id ? { ...o, owner_user_id: opp.owner_user_id } : o))
+      }
+    } finally {
+      setClaimingIds((prev) => {
+        const next = new Set(prev)
+        next.delete(opp.id)
+        return next
+      })
+    }
+  }
+
   // Quick filter counts
   const filterCounts = useMemo(() => {
     const now = Date.now()
@@ -722,7 +805,12 @@ export const Opportunities = () => {
       all: opps.length,
       mine: currentUserId ? opps.filter(o => o.owner_user_id === currentUserId).length : 0,
       overdue: opps.filter(o => o.close_date && new Date(o.close_date).getTime() < now && !o.is_closed).length,
-      hotlist: opps.filter(o => o.is_won).length,
+      // When the Hotlist filter is active, the server has already narrowed
+      // to matching rows, so `total` is the truthful count across the org.
+      // When inactive, we don't know the count without an extra query —
+      // leave it 0 so the pill renders without a misleading number (the
+      // count badge is hidden when count===0; see render block below).
+      hotlist: quickFilter === 'hotlist' ? total : 0,
       no_activity: opps.filter(o => { const d = daysSince(o.updated_at); return d === null || d >= 7 }).length,
     }
   }, [opps, currentUserId])
@@ -907,7 +995,6 @@ export const Opportunities = () => {
                     >
                       Lead Name{sortIndicator('contact_name')}
                     </th>
-                    <th className="px-4 py-2.5 text-left font-medium">Account</th>
                     <th
                       className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
                       onClick={() => toggleSort('stage_name')}
@@ -917,19 +1004,12 @@ export const Opportunities = () => {
                     </th>
                     <th
                       className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
-                      onClick={() => toggleSort('amount')}
-                      title="Sort by amount"
-                    >
-                      Amount{sortIndicator('amount')}
-                    </th>
-                    <th
-                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
                       onClick={() => toggleSort('last_activity_at')}
                       title="Sort by last activity"
                     >
                       Last Activity{sortIndicator('last_activity_at')}
                     </th>
-                    <th className="px-4 py-2.5 text-left font-medium">Owner</th>
+                    <th className="px-4 py-2.5 text-left font-medium">Lead Owner</th>
                     <th
                       className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
                       onClick={() => toggleSort('lead_source')}
@@ -943,31 +1023,33 @@ export const Opportunities = () => {
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-(--accent) animate-pulse">
+                      <td colSpan={8} className="px-4 py-12 text-center text-(--accent) animate-pulse">
                         Loading leads...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-(--ink-mute)">
+                      <td colSpan={8} className="px-4 py-12 text-center text-(--ink-mute)">
                         No leads match your search.
                       </td>
                     </tr>
                   )}
                   {!loading &&
                     filtered.map((opp, i) => {
-                      // Prefer stage_name (canonical pipeline label), then fall back to
-                      // the raw status humanized — e.g. "prospect" → "Prospect",
-                      // "long_term_follow_up" → "Long Term Follow Up". Only land on
-                      // STAGES[0] if neither stage_name nor status is set, so we no
-                      // longer mis-render every null-stage row as "Pending VOB".
-                      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || STAGES[0] || 'Pending VOB'
+                      // Stage rendering priority:
+                      //   1. stage_name — canonical pipeline label set by the backend
+                      //   2. status humanized — e.g. "prospect" → "Prospect"
+                      //   3. "Unstaged" — null/null rows are unstaged, NOT STAGES[0].
+                      // Defaulting to STAGES[0] made every imported lead with no
+                      // status look like "Pending VOB" / "Pending Admit" depending
+                      // on which stage the org sorted first in their picklist
+                      // (Flagler 2026-05-28 feedback).
+                      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged'
                       const stageColor = STAGE_COLORS[stage] || 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                       const isSelected = selected.has(opp.id)
                       const isHovered = hoveredRow === opp.id
                       const lastActDays = daysSince(opp.updated_at)
-                      const amount = formatAmount(opp.amount)
                       const ownerName = ownerNameFn(opp)
 
                       return (
@@ -1024,16 +1106,10 @@ export const Opportunities = () => {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-(--ink-soft) truncate max-w-[160px]" title={opp.facility_name || ''}>
-                            {opp.facility_name || '\u2014'}
-                          </td>
                           <td className="px-4 py-2.5">
                             <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${stageColor}`}>
                               {stage}
                             </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-(--ok) font-medium text-xs">
-                            {amount || '\u2014'}
                           </td>
                           <td className="px-4 py-2.5 text-(--ink-soft) text-xs whitespace-nowrap" title={opp.updated_at ? new Date(opp.updated_at).toLocaleString() : ''}>
                             {(() => {
@@ -1047,14 +1123,35 @@ export const Opportunities = () => {
                             })()}
                           </td>
                           <td className="px-4 py-2.5">
-                            <div className="flex items-center gap-1.5">
-                              {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
-                              <span className="text-(--accent) text-xs">{ownerName}</span>
-                            </div>
+                            {opp.owner_user_id ? (
+                              <div className="flex items-center gap-1.5">
+                                {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
+                                <span className="text-(--accent) text-xs">{ownerName}</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">
+                                  Unassigned
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleClaim(opp) }}
+                                  disabled={claimingIds.has(opp.id) || !currentUserId}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                  title={currentUserId ? 'Claim this lead \u2014 sets you as the owner' : 'Sign in to claim leads'}
+                                >
+                                  <UserPlus className="w-2.5 h-2.5" />
+                                  {claimingIds.has(opp.id) ? 'Claiming\u2026' : 'Claim'}
+                                </button>
+                              </div>
+                            )}
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-4 py-2.5 text-(--ink-soft) text-xs">
                             <div className="flex items-center gap-1.5">
                               <LeadSourceIcon source={opp.lead_source} />
+                              <span className="truncate max-w-[140px]" title={opp.lead_source || ''}>
+                                {opp.lead_source || '—'}
+                              </span>
                               {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
                             </div>
                           </td>
@@ -1112,11 +1209,11 @@ export const Opportunities = () => {
             ) : (
               <>
                 {/* Stage summary bar */}
-                <StageSummaryBar stages={STAGES} oppsByStage={oppsByStage} />
+                <StageSummaryBar stages={renderedStages} oppsByStage={oppsByStage} />
 
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
                   <div className="flex gap-3 overflow-x-auto pb-4 h-[calc(100vh-320px)] min-h-[300px]">
-                    {STAGES.map((stage) => {
+                    {renderedStages.map((stage) => {
                       const currentStageOpps = oppsByStage[stage] || []
                       return (
                         <KanbanColumn

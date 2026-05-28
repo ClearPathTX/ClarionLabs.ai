@@ -179,6 +179,12 @@ export interface OpportunitiesFilters {
   // records by (phone_hash → email_hash → name_hash) and keeps the most-
   // recently-touched row per unique person. Toggled off to see the raw list.
   dedup?: boolean
+  // 2026-05-28 — Flagler feedback. When true, the backend restricts results
+  // to active-pipeline stages (Needs F/U, Needs Assessment, Pending VOB,
+  // Approved for Admission, Rebook, Pending Admit). Drives the Hotlist
+  // QuickFilter pill on Opportunities.tsx. Server-side so the total count
+  // is accurate at 1.4M-row scale.
+  hotlist?: boolean
 }
 
 export interface OpportunityCreate {
@@ -1688,6 +1694,9 @@ class CRMApiService {
     // dedup is a boolean — pass it explicitly so undefined doesn't fall
     // through to the backend default. Frontend default = true.
     params.append('dedup', String(filters.dedup ?? true))
+    // hotlist is opt-in (backend default = false). Only send when the
+    // caller explicitly requests it so the query string stays clean.
+    if (filters.hotlist) params.append('hotlist', 'true')
     const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
       headers: this.getHeaders(),
     })
@@ -1743,6 +1752,29 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error(`Failed to restore opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  // 2026-05-28 — rep self-assigns an unassigned lead. Returns the updated
+  // opportunity (now with owner_user_id = current user). 409 means another
+  // rep claimed it first — the detail includes who owns it.
+  async claimOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}/claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      let detail: unknown = null
+      try { detail = (await response.json())?.detail } catch { /* ignore */ }
+      const err = new Error(
+        typeof detail === 'string' ? detail :
+        (detail as { message?: string })?.message ||
+        `Failed to claim opportunity: ${response.status}`
+      ) as Error & { status?: number; detail?: unknown }
+      err.status = response.status
+      err.detail = detail
+      throw err
+    }
     return response.json()
   }
 
