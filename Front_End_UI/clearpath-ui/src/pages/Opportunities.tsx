@@ -423,6 +423,16 @@ export const Opportunities = () => {
 
   const [opps, setOpps] = useState<OpportunityItem[]>([])
   const [total, setTotal] = useState(0)
+  // 2026-05-28 — duplicates hidden count from server when dedup is on.
+  // Surfaced as "X duplicates hidden" badge so reps know there are more
+  // rows behind the dedup veil.
+  const [duplicatesHidden, setDuplicatesHidden] = useState(0)
+  // Dedup toggle. Defaults to true (most reps want unique-person view).
+  // Persisted in localStorage so a rep's preference survives refresh.
+  const [dedup, setDedup] = useState<boolean>(() => {
+    try { return localStorage.getItem('crm.leads.dedup') !== 'false' }
+    catch { return true }
+  })
   const [page, setPage] = useState(1)
   const [pageSize] = useState(50)
   const [loading, setLoading] = useState(true)
@@ -437,7 +447,11 @@ export const Opportunities = () => {
   // "Recently Viewed" was misleading reps into thinking it was a curated
   // personal list and missing fresh CTM/Meta intake. Label matches what we
   // actually serve.
-  const [viewName] = useState('All Leads · Newest First')
+  // Sort label honesty (CRM_CLIENT_FEEDBACK 2026-05-28): list excludes
+  // intake-stage `prospect` records (those live on the Prospects intake page),
+  // so calling it "All Leads" was misleading. "Leads in Pipeline" is what
+  // the endpoint actually returns.
+  const [viewName] = useState('Leads in Pipeline · Newest First')
   const [showCreate, setShowCreate] = useState(false)
   // Auto-refresh state — surfaced in the toolbar so reps see freshness +
   // a "+N new" badge when polling detects fresh intake.
@@ -494,11 +508,13 @@ export const Opportunities = () => {
           search: debouncedSearch.trim() || undefined,
           sort_by: sortBy,
           sort_order: sortOrder,
+          dedup,
         }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setOpps(res.opportunities)
       setTotal(res.total)
+      setDuplicatesHidden(res.duplicates_hidden ?? 0)
       setTeamMembers(team)
       // For silent (poll) refreshes, surface a "+N new" pill when the
       // top-of-list ID changed AND the total grew — both axes must move
@@ -525,6 +541,14 @@ export const Opportunities = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch])
 
+  // Toggling dedup resets pagination + persists the preference.
+  // Without the reset we'd land on page 7 of a list that's now ~40% shorter.
+  useEffect(() => {
+    setPage(1)
+    try { localStorage.setItem('crm.leads.dedup', String(dedup)) } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dedup])
+
   useEffect(() => {
     fetchData()
     if (typeof window !== 'undefined') {
@@ -533,7 +557,7 @@ export const Opportunities = () => {
     // Clear the "+N new" indicator on manual page nav — diff baseline moved.
     setNewSinceLastRefresh(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch, sortBy, sortOrder])
+  }, [page, debouncedSearch, sortBy, sortOrder, dedup])
 
   // Auto-refresh every 30s on page 1 with no active search. We gate on
   // page=1+search='' so paging or typing doesn't yank the rug out from
@@ -776,6 +800,30 @@ export const Opportunities = () => {
           <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
               {total.toLocaleString()} item{total === 1 ? '' : 's'} {'\u00b7'} Page {page} of {totalPages}
+              {/* 2026-05-28 \u2014 dedup toggle + duplicates-hidden badge.
+                  Salesforce sync creates many duplicate Lead records per real
+                  person (42% of Flagler leads have a phone/email/name-hash
+                  duplicate). Default is dedup=on so reps see one row per
+                  unique person; toggle exposes the raw list when an admin
+                  needs to audit the duplication. */}
+              {dedup && duplicatesHidden > 0 && (
+                <button
+                  onClick={() => setDedup(false)}
+                  className="ml-3 px-2 py-0.5 rounded-full bg-(--warn)/15 border border-(--warn)/30 text-(--warn) font-medium text-[10px] uppercase tracking-wider hover:bg-(--warn)/25 transition-colors"
+                  title="Server collapsed duplicate Lead records by phone/email/name match \u2014 click to show raw rows"
+                >
+                  {duplicatesHidden.toLocaleString()} duplicates hidden
+                </button>
+              )}
+              {!dedup && (
+                <button
+                  onClick={() => setDedup(true)}
+                  className="ml-3 px-2 py-0.5 rounded-full bg-(--accent)/15 border border-(--accent)/30 text-(--accent) font-medium text-[10px] uppercase tracking-wider hover:bg-(--accent)/25 transition-colors"
+                  title="Currently showing the raw row list \u2014 click to collapse duplicates"
+                >
+                  Showing raw {'\u00b7'} click to dedup
+                </button>
+              )}
               {selected.size > 0 && (
                 <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected

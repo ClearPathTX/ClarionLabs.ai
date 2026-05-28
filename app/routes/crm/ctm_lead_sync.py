@@ -416,11 +416,14 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {tracking_source or 'unknown'}"
                 ),
-                # 2026-05-27 (CRM_CLIENT_FEEDBACK F1): inbound CTM calls land in
-                # Pending VOB stage (was "new"). This matches the client's
-                # canonical Stage list — Pending VOB is the natural first stage
-                # for a fresh lead that hasn't been worked yet.
-                initial_status_override="pending_vob",
+                # 2026-05-28 (CRM_CLIENT_FEEDBACK F1, revised): inbound CTM
+                # calls land in "Needs F/U" stage. Earlier set this to
+                # pending_vob, but the client correctly pointed out that a
+                # rep hasn't started working the lead yet at this point —
+                # Pending VOB implies VOB submission is in flight, which is
+                # too far along for fresh intake. "Needs F/U" is the correct
+                # first stage for a brand-new untouched lead.
+                initial_status_override="needs_followup",
             )
 
             # Stamp the call note on the new prospect so its activity timeline

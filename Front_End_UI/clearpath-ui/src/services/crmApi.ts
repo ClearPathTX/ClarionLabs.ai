@@ -125,6 +125,11 @@ export interface OpportunitiesListResponse {
   page: number
   page_size: number
   total_pages: number
+  // 2026-05-28 — server-side dedup. When dedup is on, `total` is the
+  // unique-person count and `raw_total` is the pre-dedup row count.
+  // `duplicates_hidden = raw_total - total` when dedup is on, else 0.
+  raw_total?: number
+  duplicates_hidden?: number
 }
 
 export interface ContactRoleItem {
@@ -170,6 +175,10 @@ export interface OpportunitiesFilters {
   owner_user_id?: number
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  // 2026-05-28 — when true (default), the backend collapses duplicate Lead
+  // records by (phone_hash → email_hash → name_hash) and keeps the most-
+  // recently-touched row per unique person. Toggled off to see the raw list.
+  dedup?: boolean
 }
 
 export interface OpportunityCreate {
@@ -1676,6 +1685,9 @@ class CRMApiService {
     if (filters.owner_user_id) params.append('owner_user_id', String(filters.owner_user_id))
     if (filters.sort_by) params.append('sort_by', filters.sort_by)
     if (filters.sort_order) params.append('sort_order', filters.sort_order)
+    // dedup is a boolean — pass it explicitly so undefined doesn't fall
+    // through to the backend default. Frontend default = true.
+    params.append('dedup', String(filters.dedup ?? true))
     const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
       headers: this.getHeaders(),
     })
