@@ -74,12 +74,11 @@ const RELATIONSHIP_OPTIONS = [
   { value: 'other', label: 'Other' },
 ]
 
-const SUBSCRIBER_OPTIONS = [
-  { value: 'self', label: 'Self' },
-  { value: 'spouse', label: 'Spouse' },
-  { value: 'parent', label: 'Parent' },
-  { value: 'other', label: 'Other' },
-]
+// SUBSCRIBER_OPTIONS removed 2026-05-28 (Issue 10) — superseded by
+// subscriberRelationshipOptions inside the component (picklist-backed with
+// a fuller fallback set: self/spouse/parent/child/other). Legacy values
+// in the primary_subscriber column have been data-moved into
+// subscriber_relationship by migration 221.
 
 // DISCHARGE_PLAN_OPTIONS, INSURANCE_OPTIONS, FMLA_COBRA_OPTIONS removed
 // 2026-05-28 with the projected_discharge_plan / how_pt_remaining_insured /
@@ -263,6 +262,33 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     () => getPicklistOptions('admit_alert_facility').map((o) => ({ value: o.value, label: o.label })),
     [getPicklistOptions],
   )
+  // Issue 10/11 — Funding Type (primary + secondary insurance). System default
+  // values are common across behavioral-health insurance contexts. Org admins
+  // can extend via the picklist API. Fallback values render when the picklist
+  // hasn't been seeded yet so the dropdown isn't empty on day 1.
+  const fundingTypeOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('funding_type').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'self_funded', label: 'Self-Funded' },
+      { value: 'fully_insured', label: 'Fully-Insured' },
+      { value: 'government', label: 'Government' },
+      { value: 'marketplace', label: 'Marketplace' },
+    ]
+  }, [getPicklistOptions])
+  // Issue 10/11 — Subscriber Relationship (primary + secondary). Replaces
+  // legacy SUBSCRIBER_OPTIONS const for the relationship-not-name semantics
+  // fix. Shared between Primary subscriber_relationship and Secondary
+  // sec_subscriber_relationship.
+  const subscriberRelationshipOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('subscriber_relationship').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'self', label: 'Self' },
+      { value: 'spouse', label: 'Spouse' },
+      { value: 'parent', label: 'Parent' },
+      { value: 'child', label: 'Child' },
+      { value: 'other', label: 'Other' },
+    ]
+  }, [getPicklistOptions])
 
   // Notes state
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -908,24 +934,42 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 5: Insurance Information — F6 + F7 (restyled 2026-05-27)
-                Primary + Secondary now share an identical field shape so the two cards
-                mirror each other (per client F7 ask). F6 adds Plan Type + Insurance
-                Phone to the primary card to reach parity with Secondary which already
-                had sec_plan_type + sec_provider_phone. VERIFY TX LINK is moved into
-                the right column near Rate (per F7 arrow direction). */}
+            {/* Section 5: Insurance Information — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 10). 6-left/5-right column-major split:
+                  LEFT (Policy):    Insurance Provider · Member ID · Group Number ·
+                                    Insurance Provider Phone · Plan Type · Funding Type
+                  RIGHT (Subscriber): Subscriber Name · Subscriber Relationship ·
+                                      Subscriber Employer · Subscriber DOB · VerifyTX Info
+
+                Semantic fix: the legacy `primary_subscriber` column stored
+                relationship values (self/spouse/parent/other), not a person
+                name. Split into subscriber_name (encrypted) +
+                subscriber_relationship via migration 221. primary_subscriber
+                stays in the DB as a read-through shim — drop once we've
+                verified no other consumers (e.g. vob_records.py L1250) need it.
+
+                Rate removed from this section (belongs in HFA/Finance per
+                parity spec). Policy Number kept pending tester confirmation
+                on whether it's distinct from Member ID. */}
             <CollapsibleSection title="Insurance Information" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Insurance" value={lead.insurance_name} fieldKey="insurance_name" onSave={handleFieldSave} />
-                <EditableField label="Primary Subscriber" value={lead.primary_subscriber} fieldKey="primary_subscriber" onSave={handleFieldSave} type="select" options={SUBSCRIBER_OPTIONS} />
-                <EditableField label="Plan Type" value={lead.plan_type} fieldKey="plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
-                <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
-                <EditableField label="Policy Number" value={lead.policy_number} fieldKey="policy_number" onSave={handleFieldSave} />
-                <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
-                <EditableField label="Group #" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
-                <EditableField label="Insurance Provider Phone" value={lead.insurance_phone} fieldKey="insurance_phone" onSave={handleFieldSave} type="phone" />
-                <EditableField label="Verify TX Link" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
-                <EditableField label="Rate" value={lead.rate} fieldKey="rate" onSave={handleFieldSave} type="currency" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Policy */}
+                <div className="space-y-4">
+                  <EditableField label="Insurance Provider" value={lead.insurance_name} fieldKey="insurance_name" onSave={handleFieldSave} />
+                  <EditableField label="Member ID" value={lead.member_id} fieldKey="member_id" onSave={handleFieldSave} />
+                  <EditableField label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
+                  <EditableField label="Insurance Provider Phone" value={lead.insurance_phone} fieldKey="insurance_phone" onSave={handleFieldSave} type="phone" />
+                  <EditableField label="Plan Type" value={lead.plan_type} fieldKey="plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
+                  <EditableField label="Funding Type" value={lead.funding_type} fieldKey="funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
+                </div>
+                {/* RIGHT — Subscriber */}
+                <div className="space-y-4">
+                  <EditableField label="Subscriber Name" value={lead.subscriber_name} fieldKey="subscriber_name" onSave={handleFieldSave} />
+                  <EditableField label="Subscriber Relationship" value={lead.subscriber_relationship} fieldKey="subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
+                  <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
+                  <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
+                  <EditableField label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
+                </div>
               </div>
             </CollapsibleSection>
 

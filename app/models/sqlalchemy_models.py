@@ -360,7 +360,17 @@ class CRMEnhancement(Base):
     insurance_phone = Column(String(50))  # F6 — added 2026-05-27. Insurance provider phone for primary insurance.
     policy_number = Column(String(100))
     group_id = Column(String(100))
+    # primary_subscriber was semantically misnamed — its SUBSCRIBER_OPTIONS
+    # dropdown stored relationship values (self/spouse/parent/other), not a
+    # subscriber NAME. Issue 10 (Flagler 2026-05-28) splits this into the two
+    # fields below. primary_subscriber stays as a read-through shim for one
+    # release so existing reads don't break; drop once the frontend stops
+    # writing to it.
     primary_subscriber = Column(String(100))
+    subscriber_name = Column(EncryptedString)  # Issue 10 — encrypted PHI (person name from insurance card).
+    subscriber_relationship = Column(String(20))  # Issue 10 — self/spouse/parent/child/other.
+    member_id = Column(String(100))  # Issue 10 — member/subscriber ID from insurance card (distinct from policy_number).
+    funding_type = Column(String(50))  # Issue 10 — Self-funded/Fully-insured/Government/Marketplace, picklist value.
     subscriber_dob = Column(Date)
     subscriber_employer = Column(String(255))
     subscriber_ssn_encrypted = Column(String(255))

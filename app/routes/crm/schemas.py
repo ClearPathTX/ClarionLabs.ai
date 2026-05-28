@@ -199,7 +199,15 @@ class LeadDetail(BaseModel):
     insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
+    # Issue 10 (Flagler 2026-05-28): primary_subscriber was semantically the
+    # subscriber-relationship dropdown (self/spouse/parent/other), not a name.
+    # Split into subscriber_name (encrypted person name) + subscriber_relationship.
+    # primary_subscriber stays as a read-through shim for one release.
     primary_subscriber: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    member_id: Optional[str] = None
+    funding_type: Optional[str] = None
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
@@ -465,7 +473,15 @@ class LeadUpdateRequest(BaseModel):
     insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
+    # Issue 10 (Flagler 2026-05-28): primary_subscriber was semantically the
+    # subscriber-relationship dropdown (self/spouse/parent/other), not a name.
+    # Split into subscriber_name (encrypted person name) + subscriber_relationship.
+    # primary_subscriber stays as a read-through shim for one release.
     primary_subscriber: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    member_id: Optional[str] = None
+    funding_type: Optional[str] = None
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 

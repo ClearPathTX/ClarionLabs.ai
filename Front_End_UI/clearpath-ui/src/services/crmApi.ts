@@ -336,7 +336,15 @@ export interface LeadDetail {
   insurance_phone: string | null  // F6 — primary insurance provider phone
   policy_number: string | null
   group_id: string | null
+  // Issue 10 (Flagler 2026-05-28): primary_subscriber semantically stored the
+  // subscriber-relationship dropdown, not a name. Split into subscriber_name
+  // (encrypted) + subscriber_relationship. primary_subscriber stays as a
+  // read-through shim for one release.
   primary_subscriber: string | null
+  subscriber_name: string | null
+  subscriber_relationship: string | null
+  member_id: string | null
+  funding_type: string | null
   subscriber_dob: string | null
   subscriber_employer: string | null
 
@@ -925,7 +933,12 @@ export interface LeadUpdateRequest {
   insurance_phone?: string  // F6
   policy_number?: string
   group_id?: string
+  // Issue 10 (Flagler 2026-05-28): see LeadDetail interface above for split details.
   primary_subscriber?: string
+  subscriber_name?: string
+  subscriber_relationship?: string
+  member_id?: string
+  funding_type?: string
   subscriber_dob?: string
   subscriber_employer?: string
 
@@ -3618,7 +3631,15 @@ export interface LeadInsuranceContext {
   insurance_picklist: string | null
   policy_number: string | null
   group_id: string | null
+  // Issue 10 (Flagler 2026-05-28): primary_subscriber semantically stored the
+  // subscriber-relationship dropdown, not a name. Split into subscriber_name
+  // (encrypted) + subscriber_relationship. primary_subscriber stays as a
+  // read-through shim for one release.
   primary_subscriber: string | null
+  subscriber_name: string | null
+  subscriber_relationship: string | null
+  member_id: string | null
+  funding_type: string | null
   subscriber_dob: string | null
   subscriber_employer: string | null
   sec_insurance_provider: string | null

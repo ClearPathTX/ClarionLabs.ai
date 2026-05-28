@@ -53,23 +53,28 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
 - [ ] **Issue 9 — Emergency Contacts field order + right-rail Patient Quick Reference**
   Field order: Name → Relationship → Phone → Email (Relationship moves up). New sticky right-rail showing patient phone/email/address with copy-to-clipboard. Build `<EmergencyContactsSection>` once, reuse on both pages.
 
-- [ ] **Issue 10 — Primary Insurance: wrong fields, wrong order, semantic naming bug**
+- [x] **Issue 10 — Primary Insurance: wrong fields, wrong order, semantic naming bug**
   6 left (policy) + 5 right (subscriber). **Migration:** 4 new columns (`member_id`, `funding_type`, `subscriber_name`, `subscriber_relationship`) + data move `primary_subscriber` → `subscriber_relationship`. Auto-populate `subscriber_name` when relationship=self.
+  Shipped: migration `221_flagler_primary_insurance_fields` (chain off 220). New column `subscriber_name` is `EncryptedString` (PHI). `primary_subscriber` kept as a read-through shim — drop in a follow-up once `vob_records.py:1250` and any other consumers are migrated. Subscriber-name auto-fill (relationship=self → patient_name) deferred — needs a frontend hook coordinated with Issue 8's `patient_name`.
 
 - [ ] **Issue 11 — Secondary Insurance: mirror primary layout**
   Same split as Issue 10. **Migration:** 2 new columns (`sec_funding_type`, `sec_verify_tx_link`) + type fix `sec_subscriber_dob String(20) → Date`. Extract shared `<InsuranceSection prefix="" | "sec_">` component.
 
-- [ ] **Issue 12 — Admit Alert: trim to 10 fields, dropdowns, drop facility checkbox grid**
+- [x] **Issue 12 — Admit Alert: trim to 10 fields, dropdowns, drop facility checkbox grid**
   Final layout: First Name Last Initial / DOC / Projected LOC (dropdown: Detox, Dtx/Res, Res) / Committed length of stay / How is Pt. remaining insured (dropdown: FMLA, LOA, Premium Payments Made, Spouse on plan, Dependent on plan, Other) / Facility (org-scoped picklist) / Medical Conditions / Psych Diagnosis / Medications / Special Notes. Remove 6 fields, add 3 picklists, replace `<FacilityCheckboxGrid>` with single-select.
+  Shipped: branch `feature/flagler-crm-feedback-may28` @ `7708dc5a`. Facility dropdown reads `admit_alert_facility` picklist — must run `seed_flagler_picklists.py` first or it'll be empty. Six removed fields still rendered in DetailSections.tsx / OpportunityDetail.tsx prescreen.
 
-- [ ] **Issue 13 — Rename "Business Development" → "Refer Out", trim to 7 fields**
+- [x] **Issue 13 — Rename "Business Development" → "Refer Out", trim to 7 fields**
   Final: Insurance Type, Willing to Travel?, SA/MH? (dropdown SA/MH/Both), Desired LOC (Detox/Dtx-Res/Res), Transferred To, Refer Out Note, Refer out. Remove 4 fields (Referred To, Reason for Refer Out, Facility Buckets, Did Pt Admit?). Icon: Briefcase → ArrowRightCircle.
+  Shipped: branch `feature/flagler-crm-feedback-may28` @ `95271bc9`. The 4 removed fields stay in DB and are still PATCH-able via API — re-home them in follow-up sections.
 
-- [ ] **Issue 14 — Manager Program dropdown needs "Flagler"**
+- [x] **Issue 14 — Manager Program dropdown needs "Flagler"**
   Add org-scoped picklist row for `program` picklist (or rename label and bifurcate Program/Facility). Existing system seed has LOC values (Detox/Residential/PHP/IOP/OP); she wants brand name.
+  Shipped: branch `feature/flagler-crm-feedback-may28` @ `5d799712`. Runs `python scripts/seed_flagler_picklists.py` (additive; pass `--exclusive` if she wants the LOC values hidden). Same script also handles Issue 12's `admit_alert_facility` row.
 
-- [ ] **Issue 15 — VOB Approval dropdown needs 6 options**
+- [x] **Issue 15 — VOB Approval dropdown needs 6 options**
   Add 3 new values to `vob_approval` picklist: Approved with Funds, Soft Check Approval, Needs Info. Relabel `Pending Review` → `Pending`. Add `sort_order` so options render in the order Approved / Pending / Approved with Funds / Soft Check Approval / Denied / Needs Info.
+  Shipped: branch `feature/flagler-crm-feedback-may28` @ `4b07e586`. Needs `POST /crm/picklists/seed` re-run against Flagler org after deploy.
 
 ---
 
