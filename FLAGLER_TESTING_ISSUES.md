@@ -22,8 +22,9 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
 
 ## Issues — Opportunities List view
 
-- [ ] **Issue 1 — Lead Name shows "Lead #10340505" instead of a real person**
+- [x] **Issue 1 — Lead Name shows "Lead #10340505" instead of a real person**
   Backend fallback at [opportunities.py:389](app/routes/crm/opportunities.py#L389) produces synthetic IDs when `contact_name` is null. Flagler's 388K imported leads hit this path. Fix: chain `contact_name → contact_phone → contact_email → "Unnamed Lead"` + validate import-time company-name-in-contact-name rows (e.g. "PLANTSCAPESINC").
+  Shipped: fallback chain fixed. The company-name-in-contact-name validator at import time is a separate workstream — file a follow-up to add an ALL-CAPS-no-vowels heuristic to the import wizard so "PLANTSCAPESINC" rows route to `account_name` instead of `contact_name`.
 
 - [ ] **Issue 2 — ACCOUNT column shows "—" for every row**
   Backend hardcodes `account_id=None` ([opportunities.py:388](app/routes/crm/opportunities.py#L388)). The column is gone on latest `main` ([Opportunities.tsx:990-1019](Front_End_UI/clearpath-ui/src/pages/Opportunities.tsx#L990-L1019)). Most likely a stale CloudFront cache — verify deploy state, force invalidation if needed.

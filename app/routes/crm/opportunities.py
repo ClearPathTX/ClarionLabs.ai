@@ -386,7 +386,18 @@ def _lead_to_opp_dict(
         "lead_id": lead.id,
         "contact_id": None,
         "account_id": None,
-        "name": lead.contact_name or f"Lead #{lead.id}",
+        # Issue 1 (Flagler 2026-05-28): never serve a synthetic "Lead #N" string
+        # as the display name. Flagler's 388k imported leads have a NULL
+        # contact_name (Fernet column blanks at read time when import didn't
+        # populate it), and the old fallback produced rows like "Lead #10340505"
+        # in the Opportunities list. Fall back to phone/email/last-resort
+        # placeholder so reps still get triagable data.
+        "name": (
+            lead.contact_name
+            or lead.contact_phone
+            or lead.contact_email
+            or "Unnamed Lead"
+        ),
         "stage_name": stage_label,
         # Top-level `status` mirrors lead_data.status — see equivalent
         # comment in app/routes/crm/prospects.py::_lead_to_prospect_dict.
