@@ -28,8 +28,9 @@ export function OppStageBody({ data }: Props) {
   const mappings = data.oppStageMappings
   const standardStages = data.oppPicklistData.standard_stages
   const stageKeys = Object.entries(standardStages)
+    .filter(([key]) => key !== 'unmapped')
     .sort((a, b) => a[1].order - b[1].order)
-    .map(([key, info]) => ({ id: key, ...info }))
+    .map(([key, info]) => ({ id: key, ...info, auto: key === 'new' }))
 
   const unassigned = allValues.filter((v) => !mappings[v])
   const bucketValues: Record<string, string[]> = {}
@@ -76,7 +77,7 @@ export function OppStageBody({ data }: Props) {
                   <div style={{ width: pct + '%', height: '100%', background: b.color, borderRadius: 999 }} />
                 </div>
                 <div className="ls-funnel-meta">
-                  {count} {count === 1 ? 'value' : 'values'} · {Math.round(pct)}%
+                  {b.auto ? 'auto' : `${count} ${count === 1 ? 'value' : 'values'}`} · {Math.round(pct)}%
                 </div>
               </div>
               {i < stageKeys.length - 1 && (
@@ -127,7 +128,7 @@ export function OppStageBody({ data }: Props) {
             <b>{selected.size}</b> selected · assign to →
           </div>
           <div className="ls-bulk-targets">
-            {stageKeys.map((b) => (
+            {stageKeys.filter((b) => !b.auto).map((b) => (
               <button
                 key={b.id}
                 type="button"
@@ -156,10 +157,15 @@ export function OppStageBody({ data }: Props) {
               <div className="ls-bucket-dot" style={{ background: b.color }} />
               <div className="ls-bucket-name">{b.label}</div>
               <div className="ls-bucket-count">
-                {bucketValues[b.id].length} {bucketValues[b.id].length === 1 ? 'value' : 'values'}
+                {b.auto ? '— auto —' : `${bucketValues[b.id].length} ${bucketValues[b.id].length === 1 ? 'value' : 'values'}`}
               </div>
             </div>
             <div className="ls-bucket-chips">
+              {b.auto && bucketValues[b.id].length === 0 && (
+                <span className="ls-bucket-chip auto">
+                  <Icon name="bolt" size={10} /> All opps = New
+                </span>
+              )}
               {bucketValues[b.id].map((v) => (
                 <span key={v} className="ls-bucket-chip">
                   {v}

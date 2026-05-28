@@ -3,15 +3,6 @@ import { Icon } from '../Icon'
 import { Tooltip } from './Tooltip'
 import type { UseSalesforceMappingDataResult } from './useSalesforceMappingData'
 
-// Standard Clarion lead pipeline buckets
-const STAGE_BUCKETS = [
-  { id: 'new',         color: '#6FA8DC', name: 'New',         auto: true },
-  { id: 'pending_vob', color: '#F4B942', name: 'Pending VOB' },
-  { id: 'viable_vob',  color: '#22B8CF', name: 'Viable VOB' },
-  { id: 'pitched',     color: '#A78BFA', name: 'Pitched' },
-  { id: 'admitted',    color: '#34D399', name: 'Admitted' },
-]
-
 interface Props {
   data: UseSalesforceMappingDataResult
   kind: 'lead'
@@ -30,10 +21,16 @@ export function LeadStageBody({ data }: Props) {
 
   const allValues = data.picklistData.values.map((v) => v.value)
   const mappings = data.stageMappings
+  const standardStages = data.picklistData.standard_stages
+  const stageKeys = Object.entries(standardStages)
+    .filter(([key]) => key !== 'unmapped')
+    .sort((a, b) => a[1].order - b[1].order)
+    .map(([key, info]) => ({ id: key, ...info, auto: key === 'new' }))
+
   const unassigned = allValues.filter((v) => !mappings[v])
 
   const bucketValues: Record<string, string[]> = {}
-  for (const b of STAGE_BUCKETS) bucketValues[b.id] = []
+  for (const b of stageKeys) bucketValues[b.id] = []
   for (const v of allValues) {
     const target = mappings[v]
     if (target && bucketValues[target]) bucketValues[target].push(v)
@@ -60,7 +57,7 @@ export function LeadStageBody({ data }: Props) {
     <>
       {/* Funnel viz */}
       <div className="ls-funnel">
-        {STAGE_BUCKETS.map((b, i) => {
+        {stageKeys.map((b, i) => {
           const count = bucketValues[b.id].length
           const pct = allValues.length > 0 ? (count / allValues.length) * 100 : 0
           return (
@@ -69,7 +66,7 @@ export function LeadStageBody({ data }: Props) {
                 <div className="ls-funnel-cap">
                   <span className="ls-funnel-name">
                     <span className="ls-funnel-dot" style={{ background: b.color }} />
-                    {b.name}
+                    {b.label}
                   </span>
                   <span className="ls-funnel-num">{count}</span>
                 </div>
@@ -80,7 +77,7 @@ export function LeadStageBody({ data }: Props) {
                   {b.auto ? 'auto' : `${count} ${count === 1 ? 'value' : 'values'}`} · {Math.round(pct)}%
                 </div>
               </div>
-              {i < STAGE_BUCKETS.length - 1 && (
+              {i < stageKeys.length - 1 && (
                 <div className="ls-funnel-arrow">
                   <Icon name="arrow_right" size={14} />
                 </div>
@@ -139,7 +136,7 @@ export function LeadStageBody({ data }: Props) {
             <b>{selected.size}</b> selected · assign to →
           </div>
           <div className="ls-bulk-targets">
-            {STAGE_BUCKETS.filter((b) => !b.auto).map((b) => (
+            {stageKeys.filter((b) => !b.auto).map((b) => (
               <button
                 key={b.id}
                 type="button"
@@ -151,7 +148,7 @@ export function LeadStageBody({ data }: Props) {
                 }}
               >
                 <span className="ls-funnel-dot" style={{ background: b.color }} />
-                {b.name}
+                {b.label}
               </button>
             ))}
           </div>
@@ -163,11 +160,11 @@ export function LeadStageBody({ data }: Props) {
 
       {/* Buckets */}
       <div className="ls-buckets">
-        {STAGE_BUCKETS.map((b) => (
+        {stageKeys.map((b) => (
           <div key={b.id} className="ls-bucket">
             <div className="ls-bucket-head">
               <div className="ls-bucket-dot" style={{ background: b.color }} />
-              <div className="ls-bucket-name">{b.name}</div>
+              <div className="ls-bucket-name">{b.label}</div>
               <div className="ls-bucket-count">
                 {b.auto ? '— auto —' : `${bucketValues[b.id].length} ${bucketValues[b.id].length === 1 ? 'value' : 'values'}`}
               </div>
@@ -184,7 +181,7 @@ export function LeadStageBody({ data }: Props) {
                   <button
                     type="button"
                     className="x"
-                    aria-label={`Remove ${v} from ${b.name}`}
+                    aria-label={`Remove ${v} from ${b.label}`}
                     onClick={() => data.setStageMapping(v, '')}
                   >
                     ×
