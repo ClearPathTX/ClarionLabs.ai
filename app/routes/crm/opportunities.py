@@ -302,7 +302,16 @@ def _lead_to_opp_dict(
     the frontend can render the full Salesforce-parity detail sections.
     """
     status = lead.status or "new"
-    mapping = status_to_label or FALLBACK_STATUS_TO_LABEL
+    # 2026-05-28: merge FALLBACK with the per-org picklist instead of choosing
+    # one or the other. Reason: the pipeline_stage picklist only has 7-8
+    # rows (one per canonical stage), each tagged with a single
+    # maps_to_status. That covers only ~7 status values. Many real leads
+    # are at statuses outside that set (open, engaged, working, attempted
+    # contact, needs_followup, etc.) — those would fall through to the raw
+    # status string. Merging means: picklist wins for the statuses it
+    # explicitly claims; FALLBACK fills in everything else with sensible
+    # canonical labels.
+    mapping = {**FALLBACK_STATUS_TO_LABEL, **(status_to_label or {})}
     stage_label = mapping.get(status, status)
 
     owner = (
