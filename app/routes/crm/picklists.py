@@ -219,10 +219,21 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     # F10 Manager-section picklists (added 2026-05-27)
     # Backing columns added in migration 220.
     # ---------------------------------------------------------------------
+    # vob_approval — Flagler 2026-05-28 testing feedback (Issue 15) expanded
+    # the option set from 3 to 6. Order below is the display order requested by
+    # the tester: Approved / Pending / Approved with Funds / Soft Check Approval
+    # / Denied / Needs Info. Pending remains the default for new VOBs.
+    # `vob_approval` is included in _RESEED_REORDERS so existing org rows get
+    # their display_order rewritten on re-seed (otherwise Flagler's existing
+    # 3 rows would keep their old positions and the 3 new ones append at the
+    # end, breaking the requested order).
     "vob_approval": [
-        {"value": "pending", "label": "Pending", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "approved", "label": "Approved", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "pending", "label": "Pending", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "approved_with_funds", "label": "Approved with Funds", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "soft_check_approval", "label": "Soft Check Approval", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "denied", "label": "Denied", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+        {"value": "needs_info", "label": "Needs Info", "is_system": True, "color": "bg-violet-500/15 text-violet-300", "metadata_json": None},
     ],
     "pa_approval_status": [
         {"value": "pending", "label": "Pending Review", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
@@ -301,6 +312,10 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     - Renames stages whose value key changed (pending_transport → pending_admit)
     - Inserts new stages that don't exist yet
 
+    Picklists in _RESEED_REORDERS (pipeline_stage, vob_approval) additionally
+    have their existing rows' display_order rewritten from the canonical seed
+    position. Used when the seed order is load-bearing for UI ordering.
+
     Returns the number of new values inserted.
     """
     existing = (
@@ -375,14 +390,21 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
                 logger.info(f"Deactivated disposition '{deactivate_val}' for org {org_id}")
 
     # --- Insert missing values for all picklists ---
+    # Picklists in _RESEED_REORDERS get their existing rows' display_order
+    # rewritten on every re-seed. Without this, new values appended to
+    # DEFAULT_PICKLISTS land at the end of the org's dropdown regardless of
+    # their intended position. Used when the canonical seed order is
+    # load-bearing (pipeline_stage drives kanban columns; vob_approval was
+    # reordered by Flagler client feedback 2026-05-28).
+    _RESEED_REORDERS = {"pipeline_stage", "vob_approval"}
     inserted = 0
     for picklist_name, values in DEFAULT_PICKLISTS.items():
         for i, item in enumerate(values):
             key = (picklist_name, item["value"])
             if key in existing_keys:
-                # Update display_order, color, metadata for existing pipeline stages
-                # so re-seeding also fixes ordering and styling
-                if picklist_name == "pipeline_stage":
+                # Update display_order, color, metadata for existing rows
+                # so re-seeding also fixes ordering and styling.
+                if picklist_name in _RESEED_REORDERS:
                     row = existing_by_key.get(key)
                     if row:
                         row.display_order = i * 10
