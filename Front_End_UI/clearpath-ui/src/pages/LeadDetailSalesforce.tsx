@@ -873,19 +873,23 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             {/* Section 4: Emergency Contacts */}
             <CollapsibleSection title="Emergency Contacts" icon={<Phone className="w-5 h-5" />} accentColor="orange">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Field order: Name → Relationship → Phone → Email.
+                    Relationship moved up per Flagler client feedback 2026-05-28
+                    (Issue 9). Reps read the EC's relationship to the patient
+                    before they read the number — disambiguation comes first. */}
                 <div className="space-y-4">
                   <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 1</h4>
                   <EditableField label="Name" value={lead.ec1_name} fieldKey="ec1_name" onSave={handleFieldSave} />
+                  <EditableField label="Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                   <EditableField label="Phone" value={lead.ec1_phone} fieldKey="ec1_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec1_email} fieldKey="ec1_email" onSave={handleFieldSave} type="email" />
-                  <EditableField label="Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                 </div>
                 <div className="space-y-4">
                   <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 2</h4>
                   <EditableField label="Name" value={lead.ec2_name} fieldKey="ec2_name" onSave={handleFieldSave} />
+                  <EditableField label="Relationship" value={lead.ec2_relationship} fieldKey="ec2_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                   <EditableField label="Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={handleFieldSave} type="email" />
-                  <EditableField label="Relationship" value={lead.ec2_relationship} fieldKey="ec2_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                 </div>
               </div>
             </CollapsibleSection>
