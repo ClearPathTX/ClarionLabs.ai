@@ -1322,7 +1322,12 @@ const ProspectDetailInner = () => {
 
   const prospectName = useMemo(() => {
     if (!opp) return ''
-    return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
+    // 2026-05-28 — F3 (CRM_CLIENT_FEEDBACK): strip " Lead Conversion" suffix
+    // that the Salesforce sync appends. Display-only.
+    const raw = opp.name || opp.contact_name || `Lead ${opp.id.slice(0, 8)}`
+    return raw.replace(/\s*-\s*Lead Conversion\s*$/i, '')
+              .replace(/\s+Lead Conversion\s*$/i, '')
+              .trim()
   }, [opp])
 
   const resolveUserName = (userId: number | null | undefined): string => {

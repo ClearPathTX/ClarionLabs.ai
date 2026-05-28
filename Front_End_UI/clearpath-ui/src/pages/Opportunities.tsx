@@ -66,8 +66,20 @@ function buildStageMaps(pipelineValues: PicklistValue[]) {
 // Helpers
 // ---------------------------------------------------------------------------
 
+// 2026-05-28 — F3 (CRM_CLIENT_FEEDBACK): the Salesforce sync imports
+// many records with the literal " Lead Conversion" suffix appended to the
+// name (e.g. "Jasminka Karalic Lead Conversion"). The client asked for
+// that suffix to disappear from the list view. Stripped on display only —
+// underlying DB value is untouched so re-sync from Salesforce doesn't
+// fight us. Case-insensitive + trims trailing whitespace.
+const stripLeadConversionSuffix = (s: string): string =>
+  s.replace(/\s*-\s*Lead Conversion\s*$/i, '')
+   .replace(/\s+Lead Conversion\s*$/i, '')
+   .trim()
+
 const prospectName = (opp: OpportunityItem) => {
-  return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
+  const raw = opp.name || opp.contact_name || `Lead ${opp.id.slice(0, 8)}`
+  return stripLeadConversionSuffix(raw)
 }
 
 /**
@@ -425,7 +437,7 @@ export const Opportunities = () => {
   // "Recently Viewed" was misleading reps into thinking it was a curated
   // personal list and missing fresh CTM/Meta intake. Label matches what we
   // actually serve.
-  const [viewName] = useState('All Prospects · Newest First')
+  const [viewName] = useState('All Leads · Newest First')
   const [showCreate, setShowCreate] = useState(false)
   // Auto-refresh state — surfaced in the toolbar so reps see freshness +
   // a "+N new" badge when polling detects fresh intake.
@@ -845,7 +857,7 @@ export const Opportunities = () => {
                       onClick={() => toggleSort('contact_name')}
                       title="Sort by name"
                     >
-                      Prospect Name{sortIndicator('contact_name')}
+                      Lead Name{sortIndicator('contact_name')}
                     </th>
                     <th className="px-4 py-2.5 text-left font-medium">Account</th>
                     <th
@@ -884,14 +896,14 @@ export const Opportunities = () => {
                   {loading && (
                     <tr>
                       <td colSpan={10} className="px-4 py-12 text-center text-(--accent) animate-pulse">
-                        Loading prospects...
+                        Loading leads...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
                       <td colSpan={10} className="px-4 py-12 text-center text-(--ink-mute)">
-                        No prospects match your search.
+                        No leads match your search.
                       </td>
                     </tr>
                   )}
