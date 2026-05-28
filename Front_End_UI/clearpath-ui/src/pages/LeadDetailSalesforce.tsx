@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   User, Phone, MapPin, Building2, Heart,
-  DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
+  DollarSign, Plane, AlertCircle, Briefcase, ArrowRightCircle, BarChart3, Settings,
   CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
   ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit
@@ -103,6 +103,35 @@ const FMLA_COBRA_OPTIONS = [
   { value: 'yes', label: 'Yes' },
   { value: 'no', label: 'No' },
   { value: 'na', label: 'N/A' },
+]
+
+// Flagler client feedback 2026-05-28 (Issues 12 + 13). PROJECTED_LOC_OPTIONS
+// is shared between Admit Alert → Projected LOC and Refer Out → Desired LOC
+// since both fields enumerate the same level-of-care set in the Flagler
+// Salesforce instance. SA_MH_OPTIONS reflects the column comment on
+// crm_enhancement.sa_or_mh (`sa, mh, both`).
+const PROJECTED_LOC_OPTIONS = [
+  { value: 'detox', label: 'Detox' },
+  { value: 'dtx_res', label: 'Dtx/Res' },
+  { value: 'res', label: 'Res' },
+]
+
+const SA_MH_OPTIONS = [
+  { value: 'sa', label: 'SA' },
+  { value: 'mh', label: 'MH' },
+  { value: 'both', label: 'Both' },
+]
+
+// Issue 12 — Admit Alert "How is Pt. remaining insured" dropdown. Distinct
+// from INSURANCE_OPTIONS (which is coverage source: employer/COBRA/marketplace/
+// medicaid/medicare/self_pay). This list describes continuation strategy.
+const REMAINING_INSURED_OPTIONS = [
+  { value: 'fmla', label: 'FMLA' },
+  { value: 'loa', label: 'LOA' },
+  { value: 'premium_payments_made', label: 'Premium Payments Made' },
+  { value: 'spouse_on_plan', label: 'Spouse on plan' },
+  { value: 'dependent_on_plan', label: 'Dependent on plan' },
+  { value: 'other', label: 'Other' },
 ]
 
 const LEAD_STATUS_FLAG_OPTIONS = [
@@ -1392,20 +1421,29 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 10: Business Development */}
-            <CollapsibleSection title="Business Development" icon={<Briefcase className="w-5 h-5" />} accentColor="purple">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} type="select" options={insuranceTypeOptions} placeholder="Select insurance type" />
-                <EditableField label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" onSave={handleFieldSave} type="select" options={willingToTravelOptions} placeholder="Yes / No / Unknown" />
-                <EditableField label="SA/MH?" value={lead.sa_or_mh} fieldKey="sa_or_mh" onSave={handleFieldSave} />
-                <EditableField label="Desired LOC" value={lead.desired_loc} fieldKey="desired_loc" onSave={handleFieldSave} />
-                <EditableField label="Transferred To" value={lead.transferred_to} fieldKey="transferred_to" onSave={handleFieldSave} />
-                <EditableField label="Refer Out Note" value={lead.refer_out_note} fieldKey="refer_out_note" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Refer Out" value={lead.is_refer_out} fieldKey="is_refer_out" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Reason for Refer Out" value={lead.reason_for_refer_out} fieldKey="reason_for_refer_out" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Referred To" value={lead.referred_to} fieldKey="referred_to" onSave={handleFieldSave} />
-                <EditableField label="Facility Buckets" value={lead.facility_buckets} fieldKey="facility_buckets" onSave={handleFieldSave} />
-                <EditableField label="Did Pt Admit?" value={lead.did_pt_admit} fieldKey="did_pt_admit" onSave={handleFieldSave} type="checkbox" />
+            {/* Section 10: Refer Out — renamed from "Business Development" per
+                Flagler client feedback 2026-05-28 (Issue 13). Trimmed to the
+                7 fields shown in Michelle's target screenshot. Column-major
+                layout so the visual order matches her spec:
+                  LEFT (4):  Insurance Type · SA/MH? · Desired LOC · Refer Out Note
+                  RIGHT (3): Willing to Travel? · Transferred To · Refer out
+                Removed from this section (columns persist in DB, fields remain
+                editable via API): referred_to, reason_for_refer_out, facility_buckets,
+                did_pt_admit — see FLAGLER_TESTING_ISSUES.md Issue 13 open-question
+                block for re-homing decisions. */}
+            <CollapsibleSection title="Refer Out" icon={<ArrowRightCircle className="w-5 h-5" />} accentColor="purple">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="space-y-4">
+                  <EditableField label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} type="select" options={insuranceTypeOptions} placeholder="Select insurance type" />
+                  <EditableField label="SA/MH?" value={lead.sa_or_mh} fieldKey="sa_or_mh" onSave={handleFieldSave} type="select" options={SA_MH_OPTIONS} placeholder="SA / MH / Both" />
+                  <EditableField label="Desired LOC" value={lead.desired_loc} fieldKey="desired_loc" onSave={handleFieldSave} type="select" options={PROJECTED_LOC_OPTIONS} placeholder="Select level of care" />
+                  <EditableField label="Refer Out Note" value={lead.refer_out_note} fieldKey="refer_out_note" onSave={handleFieldSave} type="textarea" />
+                </div>
+                <div className="space-y-4">
+                  <EditableField label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" onSave={handleFieldSave} type="select" options={willingToTravelOptions} placeholder="Yes / No / Unknown" />
+                  <EditableField label="Transferred To" value={lead.transferred_to} fieldKey="transferred_to" onSave={handleFieldSave} />
+                  <EditableField label="Refer out" value={lead.is_refer_out} fieldKey="is_refer_out" onSave={handleFieldSave} type="checkbox" />
+                </div>
               </div>
             </CollapsibleSection>
 
