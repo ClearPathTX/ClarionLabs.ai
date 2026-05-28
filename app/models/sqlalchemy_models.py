@@ -339,6 +339,12 @@ class CRMEnhancement(Base):
     patient_age = Column(Integer)
     patient_email_opt_in = Column(Boolean, default=False)
     patient_name = Column(String(255))
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity columns.
+    preferred_name = Column(String(255))  # Patient's preferred/chosen name.
+    is_transgender = Column(Boolean, default=False, server_default=sa.text('false'))
+    guest_email = Column(String(255))  # Analog to existing guest_phone when caller != patient.
+    time_zone = Column(String(100))  # IANA timezone (e.g. "America/Los_Angeles").
+    patient_ssn_encrypted = Column(EncryptedString)  # Patient SSN — distinct from subscriber_ssn_encrypted (insurance subscriber).
 
     # Emergency Contacts
     ec1_name = Column(String(255))

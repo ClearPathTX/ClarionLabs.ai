@@ -884,29 +884,66 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 2: Patient Information */}
-            <CollapsibleSection title="Patient Information" icon={<Heart className="w-5 h-5" />} accentColor="purple">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+            {/* Section 2: Patient Details — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 8). 16-field column-major split that
+                merges the old Patient Information + Address Information
+                sections into a single card matching Michelle's target
+                screenshot. Field order is exactly her spec:
+
+                  LEFT (8):  Opportunity Name · First Name Last Init ·
+                             Preferred Name · DOB · Age · Birth Sex ·
+                             Transgender · Caller Phone
+                  RIGHT (8): Guest Phone · Guest Email · Address · City ·
+                             Home State · Zip · Time Zone · SSN
+
+                Migration 223 added preferred_name, is_transgender, guest_email,
+                time_zone, patient_ssn_encrypted (PHI — EncryptedString at ORM).
+                first_name_last_initial column existed but was rendered in
+                Admit Alert; that field rendering also stayed there for
+                back-compat with the Admit Alert workflow.
+
+                Caller-is-Patient checkbox moved to the section header (when
+                checked, Guest Phone/Email mirror Caller Phone/contact_email
+                semantics — auto-mirror is a planned follow-up). */}
+            <CollapsibleSection title="Patient Details" icon={<Heart className="w-5 h-5" />} accentColor="purple">
+              <div className="mb-4 flex items-center gap-3">
                 <EditableField label="Caller is Patient" value={lead.caller_is_patient} fieldKey="caller_is_patient" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Phone Number" value={lead.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} type="phone" />
-                <EditableField label="Name" value={lead.patient_name || lead.contact_name} fieldKey="patient_name" onSave={handleFieldSave} />
-                <EditableField label="Email" value={lead.contact_email} fieldKey="contact_email" onSave={handleFieldSave} type="email" />
-                <EditableField label="Gender" value={lead.patient_gender} fieldKey="patient_gender" onSave={handleFieldSave} type="select" options={GENDER_OPTIONS} />
-                <EditableField label="Patient Email Opt-in" value={lead.patient_email_opt_in} fieldKey="patient_email_opt_in" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="DOB" value={lead.patient_dob} fieldKey="patient_dob" onSave={handleFieldSave} type="date" />
-                <EditableField label="Age" value={lead.patient_age} fieldKey="patient_age" onSave={handleFieldSave} type="number" />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Identity */}
+                <div className="space-y-4">
+                  <EditableField label="Opportunity Name" value={lead.patient_name || lead.contact_name} fieldKey="patient_name" onSave={handleFieldSave} />
+                  <EditableField label="First Name Last Init" value={lead.first_name_last_initial} fieldKey="first_name_last_initial" onSave={handleFieldSave} />
+                  <EditableField label="Preferred Name" value={lead.preferred_name} fieldKey="preferred_name" onSave={handleFieldSave} />
+                  <EditableField label="DOB" value={lead.patient_dob} fieldKey="patient_dob" onSave={handleFieldSave} type="date" />
+                  <EditableField label="Age" value={lead.patient_age} fieldKey="patient_age" onSave={handleFieldSave} type="number" />
+                  <EditableField label="Birth Sex" value={lead.patient_gender} fieldKey="patient_gender" onSave={handleFieldSave} type="select" options={GENDER_OPTIONS} />
+                  <EditableField label="Transgender" value={lead.is_transgender} fieldKey="is_transgender" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="Caller Phone" value={lead.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} type="phone" />
+                </div>
+                {/* RIGHT — Contact + Address */}
+                <div className="space-y-4">
+                  <EditableField label="Guest Phone" value={lead.guest_phone} fieldKey="guest_phone" onSave={handleFieldSave} type="phone" />
+                  <EditableField label="Guest Email" value={lead.guest_email} fieldKey="guest_email" onSave={handleFieldSave} type="email" />
+                  <EditableField label="Address" value={lead.contact_address} fieldKey="contact_address" onSave={handleFieldSave} />
+                  <EditableField label="City" value={lead.contact_city} fieldKey="contact_city" onSave={handleFieldSave} />
+                  <EditableField label="Home State" value={lead.contact_state} fieldKey="contact_state" onSave={handleFieldSave} />
+                  <EditableField label="Zip" value={lead.contact_zip} fieldKey="contact_zip" onSave={handleFieldSave} />
+                  <EditableField label="Time Zone" value={lead.time_zone} fieldKey="time_zone" onSave={handleFieldSave} />
+                  <EditableField label="SSN" value={lead.patient_ssn_encrypted} fieldKey="patient_ssn_encrypted" onSave={handleFieldSave} />
+                </div>
               </div>
             </CollapsibleSection>
 
-            {/* Section 3: Address Information */}
-            <CollapsibleSection title="Address Information" icon={<MapPin className="w-5 h-5" />} accentColor="blue">
+            {/* Section 3: Address Information — folded into Patient Details
+                above per Issue 8. Block retained as a tombstone so legacy
+                fields that aren't yet relocated (contact_email,
+                patient_email_opt_in) stay reachable until their new homes
+                are confirmed. */}
+            <CollapsibleSection title="Contact Extras" icon={<MapPin className="w-5 h-5" />} accentColor="blue">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <div className="md:col-span-2">
-                  <EditableField label="Address" value={lead.contact_address} fieldKey="contact_address" onSave={handleFieldSave} />
-                </div>
-                <EditableField label="City" value={lead.contact_city} fieldKey="contact_city" onSave={handleFieldSave} />
-                <EditableField label="State" value={lead.contact_state} fieldKey="contact_state" onSave={handleFieldSave} />
-                <EditableField label="ZIP" value={lead.contact_zip} fieldKey="contact_zip" onSave={handleFieldSave} />
+                <EditableField label="Patient Email" value={lead.contact_email} fieldKey="contact_email" onSave={handleFieldSave} type="email" />
+                <EditableField label="Patient Email Opt-in" value={lead.patient_email_opt_in} fieldKey="patient_email_opt_in" onSave={handleFieldSave} type="checkbox" />
               </div>
             </CollapsibleSection>
 

@@ -317,6 +317,12 @@ export interface LeadDetail {
   patient_age: number | null
   patient_email_opt_in: boolean
   patient_name: string | null
+  // Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+  preferred_name: string | null
+  is_transgender: boolean | null
+  guest_email: string | null
+  time_zone: string | null
+  patient_ssn_encrypted: string | null
 
   // Emergency Contacts
   ec1_name: string | null
@@ -917,6 +923,12 @@ export interface LeadUpdateRequest {
   patient_age?: number
   patient_email_opt_in?: boolean
   patient_name?: string
+  // Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+  preferred_name?: string
+  is_transgender?: boolean
+  guest_email?: string
+  time_zone?: string
+  patient_ssn_encrypted?: string
 
   // Emergency Contacts
   ec1_name?: string

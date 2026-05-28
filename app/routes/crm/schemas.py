@@ -176,6 +176,12 @@ class LeadDetail(BaseModel):
     patient_gender: Optional[str] = None
     patient_dob: Optional[str] = None  # Date as string for JSON serialization
     patient_age: Optional[int] = None
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+    preferred_name: Optional[str] = None
+    is_transgender: Optional[bool] = False
+    guest_email: Optional[str] = None
+    time_zone: Optional[str] = None
+    patient_ssn_encrypted: Optional[str] = None
     patient_email_opt_in: Optional[bool] = False
     patient_name: Optional[str] = None
 
@@ -454,6 +460,12 @@ class LeadUpdateRequest(BaseModel):
     patient_gender: Optional[str] = None
     patient_dob: Optional[str] = None
     patient_age: Optional[int] = None
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+    preferred_name: Optional[str] = None
+    is_transgender: Optional[bool] = None
+    guest_email: Optional[str] = None
+    time_zone: Optional[str] = None
+    patient_ssn_encrypted: Optional[str] = None
     patient_email_opt_in: Optional[bool] = None
     patient_name: Optional[str] = None
 
