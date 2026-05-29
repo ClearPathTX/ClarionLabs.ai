@@ -248,20 +248,20 @@ async def ctm_lead_sync_webhook(
             return {"status": "ok", "action": "skipped", "reason": "no_caller_number", "ctm_call_id": ctm_call_id}
 
         # ── Direction gate ──────────────────────────────────────────────
-        # 2026-05-29 (Flagler): Only inbound-side events become leads.
-        # Anything else (rep dial-outs, outbound SMS, unknown directions)
-        # is dropped at the webhook. Calls themselves still get logged
-        # into call_level_data by CPTS — we just don't make new leads
-        # out of them. Accepted CTM `direction` values:
+        # 2026-05-29 (Flagler): Only true inbound calls and web forms
+        # become leads. Anything else (rep dial-outs, SMS in either
+        # direction, unknown directions) is dropped at the webhook. Calls
+        # themselves still get logged into call_level_data by CPTS — we
+        # just don't make new leads out of them. Accepted CTM `direction`
+        # values:
         #   inbound      — phone call into a tracking number   → accept
-        #   msg_inbound  — SMS received                        → accept
         #   form         — web form submission                 → accept
-        # Everything else (outbound, msg_outbound, chat, unknown, empty)
-        # is rejected. Empty direction was previously accepted as a fallback
-        # for orgs without direction set on their CTM config — that loophole
-        # is closed because Flagler is the only consumer and they have a
-        # working CTM direction field on every payload.
-        ACCEPTED_DIRECTIONS = {"inbound", "msg_inbound", "form"}
+        # Everything else (outbound, msg_inbound, msg_outbound, chat,
+        # unknown, empty) is rejected. msg_inbound was briefly accepted
+        # earlier today but pulled at Flagler's request — incoming SMS
+        # shouldn't generate leads in this product. Empty direction is
+        # also rejected (loophole closed): Flagler's CTM always sets it.
+        ACCEPTED_DIRECTIONS = {"inbound", "form"}
         if direction not in ACCEPTED_DIRECTIONS:
             logger.info(
                 f"[CTM-LEAD-SYNC] Skipped (direction={direction or '(empty)'}): "
