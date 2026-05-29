@@ -2977,6 +2977,20 @@ export const AutoDialer = () => {
 
   const handleToggleFacilityActive = async (facility: FacilityDetail) => {
     const nextState = !facility.is_active
+    // Disabling a facility cascades to unassign every rep currently assigned
+    // to it — the backend deactivates both FacilityRep and the legacy
+    // FacilityRepAssignmentDB rows. Surfaced as a confirm prompt so admins
+    // aren't surprised by reps disappearing from the assignment chips.
+    if (!nextState && facility.assigned_reps.length > 0) {
+      const repWord = facility.assigned_reps.length === 1 ? 'rep' : 'reps'
+      const confirmed = window.confirm(
+        `Disable "${facility.name}"?\n\n` +
+        `This will unassign ${facility.assigned_reps.length} ${repWord} and stop the dialer ` +
+        `from routing any leads from this facility. Re-enabling later will NOT auto-restore ` +
+        `the rep assignments — you'll need to re-assign them.`
+      )
+      if (!confirmed) return
+    }
     setTogglingFacilityId(facility.id)
     try {
       const res = await apiFetch(
@@ -2988,10 +3002,23 @@ export const AutoDialer = () => {
         }
       )
       if (res.ok) {
+        const unassignedCount = !nextState ? facility.assigned_reps.length : 0
         setFacilitiesData(prev => prev.map(f =>
-          f.id === facility.id ? { ...f, is_active: nextState } : f
+          f.id === facility.id
+            ? {
+                ...f,
+                is_active: nextState,
+                // On disable, drop the local rep chips immediately so the
+                // card reflects the cascade without a refetch round-trip.
+                assigned_reps: nextState ? f.assigned_reps : [],
+                rep_count: nextState ? f.rep_count : 0,
+              }
+            : f
         ))
-        toast.success(`${facility.name} ${nextState ? 'enabled' : 'disabled'}`)
+        const suffix = unassignedCount > 0
+          ? ` (${unassignedCount} ${unassignedCount === 1 ? 'rep' : 'reps'} unassigned)`
+          : ''
+        toast.success(`${facility.name} ${nextState ? 'enabled' : 'disabled'}${suffix}`)
       } else {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.detail || 'Failed to update facility')

@@ -43,7 +43,13 @@ from app.models.auto_dialer_schemas import (
     CallOutcome,
     LeadStatus,
 )
-from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
+from app.models.sqlalchemy_models import (
+    PowerDialerLead,
+    FacilityRepAssignmentDB,
+    RepDialerSessionDB,
+    RepActiveCallDB,
+    Facility as FacilityDB,
+)
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
@@ -1372,6 +1378,27 @@ class AutoDialerService:
                             "Please contact your administrator to assign facilities before dialing."
                         )
 
+                # Hard gate: exclude leads whose facility is currently disabled.
+                # The unassign-on-disable cascade in the facilities admin route
+                # already removes the assignment, but the in-memory
+                # `_facility_assignments` cache only reloads when the rep
+                # restarts their session — so a freshly-disabled facility's
+                # leads could still appear in the queue. This SQL-side filter
+                # closes that window and also covers unassigned-lead
+                # (assigned_rep_id IS NULL) routing. NOT EXISTS over the
+                # disabled-facility set keeps the index on
+                # power_dialer_leads.facility_name usable.
+                if self._organization_id:
+                    disabled_facility_names = db.query(FacilityDB.name).filter(
+                        FacilityDB.organization_id == self._organization_id,
+                        FacilityDB.is_active == False,
+                    ).subquery()
+                    base_filters.append(
+                        ~PowerDialerLead.facility_name.in_(
+                            db.query(disabled_facility_names.c.name)
+                        )
+                    )
+
                     # Filter by lead assignment (assigned to this rep OR unassigned)
                     base_filters.append(
                         or_(
@@ -1580,6 +1607,20 @@ class AutoDialerService:
                             f"Rep {self._rep_id} has no facilities assigned. "
                             "Please contact your administrator to assign facilities before dialing."
                         )
+
+                # Hard gate: exclude leads whose facility is currently disabled.
+                # Mirrors the filter in get_next_leads_from_db — see the comment
+                # there for the in-memory-cache staleness window this closes.
+                if self._organization_id:
+                    disabled_facility_names = db.query(FacilityDB.name).filter(
+                        FacilityDB.organization_id == self._organization_id,
+                        FacilityDB.is_active == False,
+                    ).subquery()
+                    filters.append(
+                        ~PowerDialerLead.facility_name.in_(
+                            db.query(disabled_facility_names.c.name)
+                        )
+                    )
 
                 # Query with priority: fewest attempts first, then newest
                 # Use FOR UPDATE SKIP LOCKED to prevent race condition
