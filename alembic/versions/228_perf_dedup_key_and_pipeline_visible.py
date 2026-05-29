@@ -163,6 +163,27 @@ def upgrade():
               WHERE is_deleted = false OR is_deleted IS NULL
         """)
 
+    # ----- dedup_key index narrowed by is_pipeline_visible -------------------
+    # Same shape as ix_crm_enh_dedup but additionally narrowed to
+    # is_pipeline_visible=true. This is the index the rewritten
+    # list_opportunities() dedup CTE targets. Without is_pipeline_visible
+    # in the partial WHERE, the planner falls back to Seq Scan because
+    # it can't tell the index covers the predicate (the original
+    # ix_crm_enh_dedup partial WHERE only covered is_deleted).
+    if "ix_crm_enh_dedup_pipeline" not in existing_idx:
+        op.execute("COMMIT")
+        op.execute("""
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_crm_enh_dedup_pipeline
+              ON crm_enhancement (
+                organization_id,
+                dedup_key,
+                COALESCE(last_activity_at, lead_created_at) DESC NULLS LAST,
+                id DESC
+              )
+              WHERE is_pipeline_visible
+                AND (is_deleted = false OR is_deleted IS NULL)
+        """)
+
     # ----- Pipeline-visible partial index ------------------------------------
     # Covers the typical leads list: "give me page 1, sorted by lead_created_at
     # desc, filtered to pipeline-visible non-deleted rows for this org".

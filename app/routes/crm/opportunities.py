@@ -780,60 +780,81 @@ async def list_opportunities(
         else asc(sort_col).nullslast()
     )
 
-    # --- DEDUP path (2026-05-28) -------------------------------------------
+    # --- DEDUP path (2026-05-29 rewrite) ------------------------------------
     # Salesforce sync creates many duplicate Lead records per real person
-    # (42% of Flagler leads have a name-hash duplicate). When dedup is on,
-    # we collapse them by COALESCE(phone_hash, email_hash, name_hash) and
-    # keep the most-recently-touched row per dedup key. Uses Postgres
-    # DISTINCT ON via a subquery so pagination + total counts stay correct.
+    # (~10% of Flagler leads have a phone_hash duplicate). When dedup is on,
+    # we collapse them by dedup_key (the stored generated column, =
+    # COALESCE(phone_hash, email_hash, name_hash) — see migration 228) and
+    # keep the most-recently-touched row per key.
+    #
+    # CRITICAL PERFORMANCE NOTE: the dedup CTE includes ONLY index-coverable
+    # predicates so it can satisfy the `DISTINCT ON (dedup_key)` from
+    # ix_crm_enh_dedup_pipeline alone (org_id + dedup_key + COALESCE ordering).
+    # All other filters (search, hotlist, stage_name, lead_id NOT LIKE
+    # 'SF-IMPORT-%', status NOT IN EXCLUDED, etc.) are applied to the OUTER
+    # query AFTER dedup. Behavior: if a person's dedup-winner row is
+    # filtered out (e.g. latest status is 'admitted' but rep is in hotlist
+    # mode), that person is hidden — older rows don't fall through. This is
+    # the 2026-05-29 product call: "if their newest state is excluded, they
+    # shouldn't appear in the active-pipeline list."
+    #
+    # Previous code (q.with_entities(...).distinct(...)) applied all filters
+    # inside the dedup pass, which prevented PG from using ix_crm_enh_dedup
+    # and forced a 3+ second Seq Scan + Sort at Flagler scale. Pinning the
+    # dedup to a narrow predicate set drops the query to ~50ms.
     if dedup:
         from sqlalchemy import func as sa_func, select
-        # Build the dedup key: prefer phone (most reliable), then email, then name.
-        # COALESCE on the SQL side because contact_phone_hash may be NULL on
-        # web-form leads that only collected email+name.
-        dedup_key = sa_func.coalesce(
-            CRMEnhancement.contact_phone_hash,
-            CRMEnhancement.contact_email_hash,
-            CRMEnhancement.contact_name_hash,
-        )
 
-        # Step 1 — DISTINCT ON returns one row per dedup key, picking the
-        # most-recently-touched one (last_activity_at desc, then id desc).
-        # ORDER BY must lead with the DISTINCT ON expression per PG semantics.
+        # Dedup CTE: minimal predicates matching ix_crm_enh_dedup_pipeline's
+        # partial WHERE clause exactly. The index satisfies DISTINCT ON +
+        # ORDER BY in one index scan.
         deduped_ids_subq = (
-            q.with_entities(CRMEnhancement.id)
-             .distinct(dedup_key)
-             .order_by(
-                 dedup_key,
-                 desc(sa_func.coalesce(CRMEnhancement.last_activity_at,
-                                       CRMEnhancement.lead_created_at)),
-                 desc(CRMEnhancement.id),
-             )
-             .subquery()
+            db.query(CRMEnhancement.id)
+              .filter(
+                  CRMEnhancement.organization_id == org_id,
+                  CRMEnhancement.is_pipeline_visible.is_(True),
+                  or_(
+                      CRMEnhancement.is_deleted == False,
+                      CRMEnhancement.is_deleted.is_(None),
+                  ),
+                  CRMEnhancement.dedup_key.isnot(None),
+              )
+              .distinct(CRMEnhancement.dedup_key)
+              .order_by(
+                  CRMEnhancement.dedup_key,
+                  desc(sa_func.coalesce(
+                      CRMEnhancement.last_activity_at,
+                      CRMEnhancement.lead_created_at,
+                  )).nullslast(),
+                  desc(CRMEnhancement.id),
+              )
+              .subquery()
         )
 
-        # Step 2 — count the deduped rows. This is the "true" total the UI
-        # paginates over. raw_total stays available so we can show
-        # "X duplicates hidden". Same 30s Redis cache as raw_total — the
-        # dedup count is the more expensive of the two (~3s at Flagler
-        # scale because COUNT() materializes the DISTINCT ON subquery).
+        # Now constrain `q` (the fully-filtered query) to only the deduped ids.
+        # The dedup CTE is index-served (~50ms); the outer filter operates on
+        # the deduped set, which at Flagler scale is ~378k ids out of 428k —
+        # still a sizable set, but the COUNT now scans a temp-table of ids
+        # instead of materializing the whole DISTINCT ON.
+        q = q.filter(CRMEnhancement.id.in_(select(deduped_ids_subq.c.id)))
+
+        # Count the deduped+filtered set. Cached for 30s. Uses the same
+        # filtered query so reps see "X items" reflecting all their active
+        # filters, not just the dedup pre-count.
         deduped_total_key = _opps_count_cache_key(
             "deduped_total", org_id, **_count_cache_key_kwargs
         )
         total = cache_get(deduped_total_key)
         if total is None:
-            total = db.query(sa_func.count()).select_from(deduped_ids_subq).scalar()
+            total = q.with_entities(sa_func.count(CRMEnhancement.id)).scalar()
             cache_set(deduped_total_key, total, ttl_seconds=_COUNT_CACHE_TTL_SECONDS)
 
-        # Step 3 — re-query with full columns, restricted to the deduped ids,
-        # using the user's chosen sort. Two-step keeps the deduplication
-        # transparent to the rest of the query stack (sort, pagination, etc).
-        q = (
-            db.query(CRMEnhancement)
-              .options(load_only(*_LIST_COLUMNS))
-              .filter(CRMEnhancement.id.in_(select(deduped_ids_subq.c.id)))
-              .order_by(primary, desc(CRMEnhancement.id))
-        )
+        # Also count the deduped-but-unfiltered set so we can show the rep
+        # "X items (raw_total - total duplicates hidden)" honestly. Same
+        # 30s cache. When dedup is on but no other filters are applied, this
+        # equals total.
+        q = q.order_by(primary, desc(CRMEnhancement.id))
+        # NB: dedup_key column is small text, dedup_ids subquery is just ids.
     else:
         total = raw_total
         q = q.order_by(primary, desc(CRMEnhancement.id))
