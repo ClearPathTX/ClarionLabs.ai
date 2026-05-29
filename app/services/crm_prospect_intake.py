@@ -4,7 +4,9 @@ CRM Prospect Intake Service.
 Single entry point for auto-creating CRMEnhancement leads from all
 inbound lead sources (CTM calls, Google Ads, Meta lead forms).
 
-Every lead enters the CRM pipeline directly as status='new'.
+Every lead enters the CRM pipeline at status='open' (2026-05-29 Flagler
+decision — was 'new' before). The legacy prospect/new/convert workflow has
+been retired; there's a single unified leads list now.
 """
 
 import re
@@ -101,22 +103,20 @@ def _clean_caller_name(name: Optional[str]) -> Optional[str]:
 
 
 def _get_initial_status(db: Session, org_id: str) -> str:
-    """Return the initial lead status based on the org's CRM settings.
+    """Return the initial lead status for a freshly intake-created lead.
 
-    Default: leads land as ``'prospect'`` so Meta/CTM auto-intake feeds the
-    Prospects tab (the inbox). Orgs that opt into ``skip_prospect_stage=True``
-    bypass the prospect stage and land directly in the pipeline as ``'new'``.
+    All intake sources (Meta lead form, Google Ads call/form, CTM, etc.)
+    land at ``'open'`` per 2026-05-29 Flagler decision. The legacy
+    prospect/new/convert workflow has been retired — there's a single
+    unified leads list now, no separate Prospects inbox tab. The
+    ``skip_prospect_stage`` org setting and the ``'prospect'``/``'new'``
+    statuses still exist in the DB for historical rows but are no longer
+    used as intake targets.
+
+    ``db`` and ``org_id`` are retained for signature stability with the
+    callers that pass them, in case future per-org defaults return.
     """
-    from app.models.sqlalchemy_models import Organization
-
-    try:
-        org = db.query(Organization).filter(Organization.id == org_id).first()
-        if org:
-            skip = (org.settings or {}).get("crm", {}).get("skip_prospect_stage", False)
-            return "new" if skip else "prospect"
-    except Exception as e:
-        logger.warning(f"[PROSPECT-INTAKE] Failed to read org settings: {e}")
-    return "prospect"
+    return "open"
 
 
 def create_prospect_from_source(
