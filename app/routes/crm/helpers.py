@@ -72,16 +72,53 @@ def get_org_id_for_user(user: Optional[User], db: Session) -> Optional[str]:
 # Mirrors the pattern in power_dialer_leads_api.py (lines 49-65).
 # Non-admin users only see leads from their assigned facilities.
 
-def is_admin_user(user: Optional[User]) -> bool:
+def is_admin_user(user: Optional[User], db: Optional[Session] = None) -> bool:
     """Check if user has unrestricted facility access.
 
-    API-key auth (user=None) and clearpath_employee / superuser roles
-    bypass facility filtering. All other roles (including rep_admin)
-    are scoped to their assigned facilities.
+    Returns True for:
+      - API-key auth (user=None): no restrictions.
+      - Platform staff: user.is_superuser or user.role == 'clearpath_employee'.
+      - Org owners / admins: organization_members.role IN ('owner', 'admin')
+        for ANY active org membership the user holds, when ``db`` is provided.
+
+    All other org-membership roles (rep_admin, rep, viewer, biller, etc.)
+    remain scoped to their facility_rep_assignments.
+
+    2026-05-29 bug fix: previously this function only checked the
+    user.role column on the users table ('clearpath_employee') and missed
+    the org-membership admin/owner role entirely. Result: Flagler's
+    `onboarding@flagler.com` was an `admin` in organization_members but
+    had no facility_rep_assignments — the leads list silently filtered
+    every facility-tagged row out of their view (10,616 Flagler-tagged
+    leads hidden), making it look like search was broken (e.g. "Major
+    Jackson III" returned 0 even though the row existed).
+
+    The ``db`` parameter is optional for backward compatibility — callers
+    that don't have a session in scope skip the membership lookup and
+    fall back to the platform-staff check. Existing callers
+    (apply_facility_filter, check_facility_access) both have a session
+    and are updated to pass it through.
     """
     if user is None:
         return True  # API-key auth — no restrictions
-    return user.is_superuser or user.role == "clearpath_employee"
+    if user.is_superuser or user.role == "clearpath_employee":
+        return True
+    if db is None:
+        return False
+    # Org-membership admin check. A user belongs to at most one active org
+    # in practice (multi-org membership is rare), but we OR across all
+    # active memberships to be safe.
+    has_admin_membership = (
+        db.query(OrganizationMember.id)
+        .filter(
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.status == "active",
+            OrganizationMember.role.in_(("owner", "admin")),
+        )
+        .first()
+        is not None
+    )
+    return has_admin_membership
 
 
 def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
@@ -101,7 +138,7 @@ def apply_facility_filter(query, user: Optional[User], db: Session, model_cls=No
     leads (facility_name IS NULL) which are visible to everyone in the org.
     Users with no facility assignments: see only unassigned leads.
     """
-    if is_admin_user(user):
+    if is_admin_user(user, db):
         return query
     if model_cls is None:
         model_cls = CRMLead
@@ -117,7 +154,7 @@ def apply_facility_filter(query, user: Optional[User], db: Session, model_cls=No
 
 def check_facility_access(user: Optional[User], lead, db: Session):
     """Raise 403 if a non-admin user accesses a lead outside their facilities."""
-    if is_admin_user(user):
+    if is_admin_user(user, db):
         return
     facilities = get_rep_facility_names(user.id, db)
     if lead.facility_name and lead.facility_name not in facilities:
