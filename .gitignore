@@ -201,3 +201,7 @@ monitoring/grafana_data/
 # Working directories (not for version control)
 images toedit/
 graphify-out/
+
+# Ops script outputs (per-org reports may include lead/SF IDs)
+scripts/flagler_sf_status_backfill_report.csv
+scripts/*_backfill_report.csv
