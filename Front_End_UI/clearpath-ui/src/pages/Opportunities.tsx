@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Search,
@@ -408,6 +408,58 @@ const AssignOwnerDropdown = ({
 }
 
 // ---------------------------------------------------------------------------
+// Stale-While-Revalidate cache for the leads list
+// ---------------------------------------------------------------------------
+// Module-scoped so it survives tab-switch unmount/remount. Each unique
+// filter signature gets its own entry; entries expire after 60s. On tab
+// return, the cached payload renders instantly while a fresh fetch goes
+// out in background and replaces it when it lands. This is the React Query
+// model in ~25 lines without adding a dep.
+//
+// Importantly: cache only stores the LIST itself (rows + total). The
+// AbortController stays untouched — fresh fetches still cancel each other.
+
+type LeadsListCacheEntry = {
+  data: import('../services/crmApi').OpportunitiesListResponse
+  cachedAt: number
+}
+const LEADS_LIST_CACHE = new Map<string, LeadsListCacheEntry>()
+const LEADS_LIST_CACHE_TTL_MS = 60_000
+
+function buildLeadsCacheKey(filters: import('../services/crmApi').OpportunitiesFilters): string {
+  // Order keys deterministically so the same filter set always hits the
+  // same key regardless of how the object was constructed.
+  const keys = Object.keys(filters).sort() as Array<keyof typeof filters>
+  return keys.map(k => `${k}=${filters[k] ?? ''}`).join('|')
+}
+
+function readLeadsCache(key: string): LeadsListCacheEntry | null {
+  const entry = LEADS_LIST_CACHE.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.cachedAt > LEADS_LIST_CACHE_TTL_MS) {
+    LEADS_LIST_CACHE.delete(key)
+    return null
+  }
+  return entry
+}
+
+function writeLeadsCache(key: string, data: LeadsListCacheEntry['data']): void {
+  LEADS_LIST_CACHE.set(key, { data, cachedAt: Date.now() })
+  // Cap the map at 20 entries so a heavy-typing rep doesn't bloat memory.
+  if (LEADS_LIST_CACHE.size > 20) {
+    const oldestKey = LEADS_LIST_CACHE.keys().next().value
+    if (oldestKey) LEADS_LIST_CACHE.delete(oldestKey)
+  }
+}
+
+// Invalidate every cached page after a mutation. Called from the
+// claim/stage-change/assign handlers below so the next tab-switch
+// fetches fresh data instead of showing the pre-mutation snapshot.
+function invalidateLeadsCache(): void {
+  LEADS_LIST_CACHE.clear()
+}
+
+// ---------------------------------------------------------------------------
 // Main Component
 // ---------------------------------------------------------------------------
 
@@ -493,10 +545,50 @@ export const Opportunities = () => {
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
+  // Active AbortController for the in-flight list query. Each new fetch
+  // cancels the previous one — without this, fast typing or filter toggles
+  // queue multiple 3-4s queries that React waits for in order, making the
+  // page feel frozen. Persists across renders via useRef.
+  const fetchAbortRef = useRef<AbortController | null>(null)
+
   // `silent=true` skips the loading spinner so the 30s polling doesn't
   // flash the list every cycle.
   const fetchData = async ({ silent = false }: { silent?: boolean } = {}) => {
-    if (!silent) setLoading(true)
+    // Cancel any in-flight request before starting a new one. The old
+    // fetch's catch handler will see a DOMException with name='AbortError'
+    // and bail out without touching state.
+    fetchAbortRef.current?.abort()
+    const ac = new AbortController()
+    fetchAbortRef.current = ac
+
+    const filters = {
+      page,
+      page_size: pageSize,
+      search: debouncedSearch.trim() || undefined,
+      sort_by: sortBy,
+      sort_order: sortOrder,
+      dedup,
+      hotlist: quickFilter === 'hotlist',
+    }
+    const cacheKey = buildLeadsCacheKey(filters)
+
+    // SWR: if we have a fresh cached payload for this exact filter
+    // signature, render it immediately and DON'T show the spinner. The
+    // background fetch still runs and replaces the list when it lands.
+    // Saves the 3-4s blank-list-with-spinner whenever a rep returns to
+    // the leads page from a detail view or another tab.
+    const cached = readLeadsCache(cacheKey)
+    if (cached && !silent) {
+      setOpps(cached.data.opportunities)
+      setTotal(cached.data.total)
+      setDuplicatesHidden(cached.data.duplicates_hidden ?? 0)
+      // Loading stays false — instant render. The fresh fetch below
+      // updates the list in place when it arrives.
+      setLoading(false)
+    } else if (!silent) {
+      setLoading(true)
+    }
+
     try {
       const previousTopId = opps[0]?.id
       const previousTotal = total
@@ -505,24 +597,23 @@ export const Opportunities = () => {
         // dedup bumps last_activity_at, not created_at) surface at the top
         // instead of getting buried under brand-new intake. User can override
         // via clickable column headers — see toggleSort + <th onClick> below.
-        crmApi.getOpportunities({
-          page,
-          page_size: pageSize,
-          search: debouncedSearch.trim() || undefined,
-          sort_by: sortBy,
-          sort_order: sortOrder,
-          dedup,
-          // Hotlist is enforced server-side so the total + pagination
-          // reflect ALL matching leads in the org, not just the loaded
-          // 50 rows. See HOTLIST_STAGES in app/routes/crm/opportunities.py.
-          hotlist: quickFilter === 'hotlist',
-        }),
+        crmApi.getOpportunities(filters, ac.signal),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
+      // Bail if our request was aborted between issuing the fetch and
+      // resolving — another fetchData already kicked off, its results
+      // are the authoritative ones, and updating state here would
+      // overwrite them with stale data.
+      if (ac.signal.aborted) return
       setOpps(res.opportunities)
       setTotal(res.total)
       setDuplicatesHidden(res.duplicates_hidden ?? 0)
       setTeamMembers(team)
+      // Write the fresh payload to the SWR cache so the next visit to
+      // this filter signature renders instantly. Only stores when the
+      // current fetch was the active one (defensive — abort check above
+      // already gates this, but cheap to double-check).
+      writeLeadsCache(cacheKey, res)
       // For silent (poll) refreshes, surface a "+N new" pill when the
       // top-of-list ID changed AND the total grew — both axes must move
       // before we count it as fresh arrivals, which excludes ordinary edits.
@@ -530,8 +621,18 @@ export const Opportunities = () => {
         setNewSinceLastRefresh(Math.max(0, res.total - previousTotal))
       }
       setLastRefreshedAt(new Date())
+    } catch (err: unknown) {
+      // Swallow AbortError silently — it means our own .abort() above
+      // killed this request because a fresher one started. Anything else
+      // bubbles up via the loading spinner clearing and a console error.
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      console.error('[Opportunities] fetchData failed:', err)
     } finally {
-      if (!silent) setLoading(false)
+      // Only clear loading if this fetch is still the active one. If a
+      // newer fetch started, IT controls the spinner state — clearing
+      // it here would briefly flash the empty state between cancellation
+      // and the new fetch resolving.
+      if (!silent && fetchAbortRef.current === ac) setLoading(false)
     }
   }
 
@@ -723,6 +824,7 @@ export const Opportunities = () => {
     setOpps((prev) => prev.map((o) => o.id === oppId ? { ...o, stage_name: newStage } : o))
     try {
       await crmApi.updateOpportunity(oppId, { stage_name: newStage })
+      invalidateLeadsCache()
     } catch (err) {
       console.error('Failed to update stage', err)
       setOpps((prev) => prev.map((o) => o.id === oppId ? { ...o, stage_name: opp.stage_name } : o))
@@ -741,6 +843,7 @@ export const Opportunities = () => {
     setOpps((prev) => prev.map((o) => o.id === opp.id ? { ...o, stage_name: nextStage } : o))
     try {
       await crmApi.updateOpportunity(opp.id, { stage_name: nextStage })
+      invalidateLeadsCache()
     } catch (err) {
       console.error('Failed to advance stage', err)
       setOpps((prev) => prev.map((o) => o.id === opp.id ? { ...o, stage_name: opp.stage_name } : o))
@@ -755,6 +858,7 @@ export const Opportunities = () => {
     setOpps((prev) => prev.map((o) => o.id === oppId ? { ...o, owner_user_id: userId } : o))
     try {
       await crmApi.updateOpportunity(oppId, { owner_user_id: userId })
+      invalidateLeadsCache()
     } catch (err) {
       console.error('Failed to assign owner', err)
       setOpps((prev) => prev.map((o) => o.id === oppId ? { ...o, owner_user_id: opp.owner_user_id } : o))
@@ -778,6 +882,7 @@ export const Opportunities = () => {
     try {
       const updated = await crmApi.claimOpportunity(opp.id)
       setOpps((prev) => prev.map((o) => o.id === opp.id ? updated : o))
+      invalidateLeadsCache()
     } catch (err) {
       const e = err as { status?: number; detail?: { owner_user_id?: number } }
       if (e?.status === 409 && typeof e?.detail?.owner_user_id === 'number') {

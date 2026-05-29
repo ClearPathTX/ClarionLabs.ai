@@ -1743,7 +1743,10 @@ class CRMApiService {
   // OPPORTUNITIES
   // =========================================================================
 
-  async getOpportunities(filters: OpportunitiesFilters = {}): Promise<OpportunitiesListResponse> {
+  async getOpportunities(
+    filters: OpportunitiesFilters = {},
+    signal?: AbortSignal,
+  ): Promise<OpportunitiesListResponse> {
     const params = new URLSearchParams()
     if (filters.page) params.append('page', String(filters.page))
     if (filters.page_size) params.append('page_size', String(filters.page_size))
@@ -1761,8 +1764,14 @@ class CRMApiService {
     // hotlist is opt-in (backend default = false). Only send when the
     // caller explicitly requests it so the query string stays clean.
     if (filters.hotlist) params.append('hotlist', 'true')
+    // 2026-05-29: signal supports AbortController cancellation so the
+    // Leads page can drop in-flight 3-4s queries when the user keeps
+    // typing or switches filters. Without this, every keystroke after
+    // the 300ms debounce queues another full query and React waits for
+    // them all to resolve in order — feels like the page freezes.
     const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
       headers: this.getHeaders(),
+      signal,
     })
     if (!response.ok) throw new Error(`Failed to fetch opportunities: ${response.status}`)
     return response.json()
