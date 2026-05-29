@@ -9,6 +9,7 @@ final class TokenStore: @unchecked Sendable {
         static let accessToken = "access_token"
         static let refreshToken = "refresh_token"
         static let organizationId = "organization_id"
+        static let selectedFacilityId = "selected_facility_id"
         static let userId = "user_id"
         static let userEmail = "user_email"
         static let tokenExpiresAt = "token_expires_at"
@@ -53,6 +54,23 @@ final class TokenStore: @unchecked Sendable {
                 keychain.save(newValue, forKey: Keys.organizationId)
             } else {
                 keychain.delete(forKey: Keys.organizationId)
+            }
+        }
+    }
+
+    // MARK: - Selected Facility (internal users only)
+
+    /// Active facility scope picked by an internal user. SaaS users leave
+    /// this nil — their org's facilities are RLS-scoped at the DB layer.
+    /// Read by AuthInterceptor and injected as X-Facility-Id per request so
+    /// any future backend route can read it without re-plumbing each call.
+    var selectedFacilityId: String? {
+        get { keychain.loadString(forKey: Keys.selectedFacilityId) }
+        set {
+            if let newValue {
+                keychain.save(newValue, forKey: Keys.selectedFacilityId)
+            } else {
+                keychain.delete(forKey: Keys.selectedFacilityId)
             }
         }
     }

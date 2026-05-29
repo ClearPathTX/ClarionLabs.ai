@@ -212,6 +212,7 @@ export const Prospects = () => {
 
   // `silent=true` skips the loading spinner and the row-count diff: used by
   // the 30s auto-refresh so reps don't see the list flash every poll.
+  const hotlistActive = quickFilter === 'hotlist'
   const fetchData = useCallback(
     async (opts: { silent?: boolean } = {}) => {
       const { silent = false } = opts
@@ -231,6 +232,12 @@ export const Prospects = () => {
             // imported rows. Backed by ix_crm_org_lead_created.
             sort_by: 'lead_created_at',
             sort_order: 'desc',
+            // Hotlist is enforced server-side so the total + pagination
+            // reflect the org-wide active-pipeline cohort (Needs F/U,
+            // Needs Assessment, Pending VOB, Approved for Admission,
+            // Rebook, Pending Admit) rather than narrowing the loaded
+            // 50 rows. See HOTLIST_STAGES in app/routes/crm/opportunities.py.
+            hotlist: hotlistActive,
           }),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
         ])
@@ -250,7 +257,7 @@ export const Prospects = () => {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, pageSize, debouncedSearch],
+    [page, pageSize, debouncedSearch, hotlistActive],
   )
 
   // When a non-empty search starts, jump to page 1 (so reps see the first
@@ -330,7 +337,10 @@ export const Prospects = () => {
         return prospects.filter(o => o.close_date && new Date(o.close_date).getTime() < now && !o.is_closed)
       }
       case 'hotlist':
-        return prospects.filter(o => o.is_won)
+        // Server-side filter (passed via crmApi.getProspects.hotlist).
+        // The server has already narrowed to HOTLIST_STAGES, so we just
+        // pass the rows through here untouched.
+        return prospects
       case 'no_activity':
         return prospects.filter(o => {
           const days = daysSince(o.updated_at)
@@ -374,13 +384,17 @@ export const Prospects = () => {
   // 200 across all pages. `all` mirrors the full server total; the other
   // pills are suppressed to 0 (the {count > 0} guard blanks them) until
   // QuickFilters move server-side in Phase 2.
+  // `total` is the server-side total for the current filter. When the
+  // Hotlist pill is active the total IS the Hotlist count (the only
+  // pill that's server-side); when it's not, total is the All count.
+  // Showing it on both pills keeps the UI honest at scale.
   const filterCounts = useMemo(() => ({
-    all: total,
+    all: hotlistActive ? 0 : total,
     mine: 0,
     overdue: 0,
-    hotlist: 0,
+    hotlist: hotlistActive ? total : 0,
     no_activity: 0,
-  }), [total])
+  }), [total, hotlistActive])
 
   return (
     <CRMLayout>
@@ -422,7 +436,7 @@ export const Prospects = () => {
               { key: 'all' as QuickFilter, label: 'All', icon: List, count: filterCounts.all },
               { key: 'mine' as QuickFilter, label: 'My Prospects', icon: Users, count: filterCounts.mine },
               { key: 'overdue' as QuickFilter, label: 'Overdue', icon: Clock, count: filterCounts.overdue },
-              { key: 'hotlist' as QuickFilter, label: 'Won', icon: Flame, count: filterCounts.hotlist },
+              { key: 'hotlist' as QuickFilter, label: 'Hotlist', icon: Flame, count: filterCounts.hotlist },
               { key: 'no_activity' as QuickFilter, label: 'No Activity', icon: Moon, count: filterCounts.no_activity },
             ]).map(({ key, label, icon: Icon, count }) => (
               <button

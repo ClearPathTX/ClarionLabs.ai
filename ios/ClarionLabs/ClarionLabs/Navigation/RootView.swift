@@ -9,6 +9,18 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(AuthManager.self) private var authManager
     @Environment(APIClient.self) private var apiClient
+    @Environment(FacilityContext.self) private var facilityContext
+
+    /// APNs token cached locally until we have a valid session to register it with.
+    /// Without this queue, an APNs callback before login → unauthenticated POST →
+    /// silently dropped → user never receives pushes.
+    @State private var pendingDeviceToken: String?
+    @State private var registeredDeviceToken: String?
+
+    /// Pending deep link captured before authentication completed. Replayed
+    /// once isAuthenticated flips true, otherwise the user lands on a tab
+    /// they didn't choose.
+    @State private var pendingDeepLink: DeepLink?
 
     var body: some View {
         Group {
@@ -28,17 +40,31 @@ struct RootView: View {
         .onChange(of: appState.isAuthenticated) { _, isAuth in
             if isAuth {
                 requestPushNotifications()
+                flushPendingDeviceToken()
+                flushPendingDeepLink()
+                Task { await facilityContext.bootstrap(userType: appState.userType) }
+            } else {
+                // Logged out — drop the cached token so the *next* user's
+                // login flushes a fresh registration even on the same token.
+                registeredDeviceToken = nil
+                facilityContext.clearOnLogout()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didReceiveAPNsToken)) { notification in
-            if let token = notification.userInfo?["token"] as? String {
-                Task { await registerDeviceToken(token) }
+            guard let token = notification.userInfo?["token"] as? String else { return }
+            pendingDeviceToken = token
+            if appState.isAuthenticated {
+                flushPendingDeviceToken()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didTapPushNotification)) { notification in
             guard let userInfo = notification.userInfo,
                   let link = DeepLinkRouter.parsePayload(userInfo) else { return }
-            DeepLinkRouter.navigate(to: link, appState: appState)
+            if appState.isAuthenticated {
+                DeepLinkRouter.navigate(to: link, appState: appState)
+            } else {
+                pendingDeepLink = link
+            }
         }
     }
 
@@ -48,11 +74,15 @@ struct RootView: View {
             appState.currentUser = profile
             appState.userType = authManager.userType
             appState.isAuthenticated = true
+            // `.onChange(of: isAuthenticated)` doesn't fire when the value
+            // was already true at launch, so bootstrap explicitly here too.
+            await facilityContext.bootstrap(userType: authManager.userType)
         } catch {
             // Token expired or invalid — clear everything silently, show login
             authManager.localLogout()
             appState.isAuthenticated = false
             appState.currentUser = nil
+            facilityContext.clearOnLogout()
         }
     }
 
@@ -69,6 +99,21 @@ struct RootView: View {
                 pushLog.error("Authorization error: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    private func flushPendingDeviceToken() {
+        guard let token = pendingDeviceToken else { return }
+        guard registeredDeviceToken != token else { return }
+        Task {
+            await registerDeviceToken(token)
+            await MainActor.run { registeredDeviceToken = token }
+        }
+    }
+
+    private func flushPendingDeepLink() {
+        guard let link = pendingDeepLink else { return }
+        pendingDeepLink = nil
+        DeepLinkRouter.navigate(to: link, appState: appState)
     }
 
     private func registerDeviceToken(_ token: String) async {

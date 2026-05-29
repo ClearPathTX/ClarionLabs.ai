@@ -22,44 +22,7 @@ final class APIClient: @unchecked Sendable {
         self.session = URLSession(configuration: config)
         self.tokenStore = tokenStore
         self.interceptor = AuthInterceptor(tokenStore: tokenStore)
-
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let dateString = try container.decode(String.self)
-
-            // Try ISO 8601 with fractional seconds + timezone
-            let isoFormatter = ISO8601DateFormatter()
-            isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = isoFormatter.date(from: dateString) { return date }
-
-            // Try ISO 8601 with timezone (no fractional seconds)
-            isoFormatter.formatOptions = [.withInternetDateTime]
-            if let date = isoFormatter.date(from: dateString) { return date }
-
-            // Try naive datetime WITHOUT timezone (Postgres default — backend returns "2026-04-10T01:41:23")
-            let naiveFormatter = DateFormatter()
-            naiveFormatter.locale = Locale(identifier: "en_US_POSIX")
-            naiveFormatter.timeZone = TimeZone(identifier: "UTC")
-            naiveFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-            if let date = naiveFormatter.date(from: dateString) { return date }
-
-            // Naive datetime WITH fractional seconds, no timezone
-            naiveFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSS"
-            if let date = naiveFormatter.date(from: dateString) { return date }
-            naiveFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
-            if let date = naiveFormatter.date(from: dateString) { return date }
-
-            // Try date-only (YYYY-MM-DD)
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "yyyy-MM-dd"
-            dateFormatter.locale = Locale(identifier: "en_US_POSIX")
-            if let date = dateFormatter.date(from: dateString) { return date }
-
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Cannot decode date: \(dateString)")
-        }
-        self.decoder = decoder
+        self.decoder = JSON.sharedDecoder
     }
 
     // MARK: - Public API
@@ -272,8 +235,14 @@ final class APIClient: @unchecked Sendable {
     }
 }
 
-// MARK: - In-Memory Response Cache
+// MARK: - In-Memory Response Cache (bounded LRU)
 
+/// Bounded LRU cache for decoded API responses. Caps both entry count and
+/// total bytes so a long-running session can't grow unbounded.
+///
+/// Eviction is FIFO by insertion (not true access-LRU) — write-order is the
+/// simplest correct policy for our workload (we mostly cache list responses
+/// once and re-read until TTL).
 final class ResponseCache: @unchecked Sendable {
     private struct Entry {
         let data: Data
@@ -281,9 +250,17 @@ final class ResponseCache: @unchecked Sendable {
         let ttl: Int
 
         var isExpired: Bool { Date().timeIntervalSince(createdAt) > Double(ttl) }
+        var byteCount: Int { data.count }
     }
 
+    /// Hard ceilings — picked so a worst-case session caps near 16MB / 200 entries.
+    /// Adjust here if a feature legitimately needs more.
+    static let maxEntries = 200
+    static let maxBytes = 16 * 1024 * 1024 // 16 MB
+
     private var store: [String: Entry] = [:]
+    private var insertionOrder: [String] = []
+    private var totalBytes: Int = 0
     private let lock = NSLock()
 
     func get<T: Decodable>(key: String) -> T? {
@@ -291,29 +268,175 @@ final class ResponseCache: @unchecked Sendable {
         defer { lock.unlock() }
 
         guard let entry = store[key], !entry.isExpired else {
-            store.removeValue(forKey: key)
+            removeUnlocked(key: key)
             return nil
         }
 
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(T.self, from: entry.data)
+        return try? JSON.sharedDecoder.decode(T.self, from: entry.data)
     }
 
     func set<T: Encodable>(key: String, value: T, ttl: Int) {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        guard let data = try? encoder.encode(value) else { return }
+        guard let data = try? JSON.sharedEncoder.encode(value) else { return }
 
         lock.lock()
         defer { lock.unlock() }
+
+        // Single-entry replace: dedupe before insertion order updates so a hot
+        // key doesn't fragment the queue.
+        removeUnlocked(key: key)
+
         store[key] = Entry(data: data, createdAt: Date(), ttl: ttl)
+        insertionOrder.append(key)
+        totalBytes += data.count
+
+        // Evict from the front until under both caps. Run in this order so a
+        // single large insertion can't strand smaller older entries.
+        while totalBytes > Self.maxBytes || insertionOrder.count > Self.maxEntries {
+            guard let oldest = insertionOrder.first else { break }
+            removeUnlocked(key: oldest)
+        }
     }
 
     func invalidate(prefix: String) {
         lock.lock()
         defer { lock.unlock() }
-        store.keys.filter { $0.hasPrefix(prefix) }.forEach { store.removeValue(forKey: $0) }
+        let keysToRemove = store.keys.filter { $0.hasPrefix(prefix) }
+        for key in keysToRemove {
+            removeUnlocked(key: key)
+        }
+    }
+
+    /// Must be called with `lock` held.
+    private func removeUnlocked(key: String) {
+        if let entry = store.removeValue(forKey: key) {
+            totalBytes -= entry.byteCount
+            if totalBytes < 0 { totalBytes = 0 }
+        }
+        if let index = insertionOrder.firstIndex(of: key) {
+            insertionOrder.remove(at: index)
+        }
+    }
+}
+
+// MARK: - Shared JSON Coders
+
+/// Single shared JSONEncoder/JSONDecoder used across APIClient, ResponseCache,
+/// CacheManager, and SSEClient. Avoids per-decode formatter allocation and
+/// keeps date-handling consistent for every codepath.
+enum JSON {
+    static let sharedEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return e
+    }()
+
+    static let sharedDecoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        d.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let dateString = try container.decode(String.self)
+            if let date = DateParsing.parse(dateString) { return date }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Cannot decode date: \(dateString)"
+            )
+        }
+        return d
+    }()
+}
+
+/// Date parsing fast path. Postgres `TIMESTAMP WITHOUT TIME ZONE` is by far
+/// the most common shape returned by our backend, so we check it first and
+/// fall back to ISO8601 + date-only only when the fast path misses.
+enum DateParsing {
+    /// Reused across every decode — formatter instantiation is expensive.
+    private static let naiveFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f
+    }()
+
+    private static let naiveFractionalFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSS"
+        return f
+    }()
+
+    private static let naiveFractionalMillisFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
+        return f
+    }()
+
+    private static let dateOnlyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    // ISO8601DateFormatter isn't Sendable, so guard the static instances.
+    // The underlying formatter is documented as thread-safe for parsing, so
+    // the `nonisolated(unsafe)` annotation is honest.
+    nonisolated(unsafe) private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    nonisolated(unsafe) private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static func parse(_ string: String) -> Date? {
+        // Branch on shape, not by trial-and-error parse attempts. Postgres
+        // naive timestamps are the hot path — keep them first and cheap.
+        let count = string.count
+
+        // YYYY-MM-DDTHH:MM:SS  — 19 chars
+        if count == 19, let date = naiveFormatter.date(from: string) {
+            return date
+        }
+        // YYYY-MM-DD  — 10 chars
+        if count == 10, let date = dateOnlyFormatter.date(from: string) {
+            return date
+        }
+        // Naive + microseconds  — 26 chars
+        if count == 26, let date = naiveFractionalFormatter.date(from: string) {
+            return date
+        }
+        // Naive + milliseconds  — 23 chars
+        if count == 23, let date = naiveFractionalMillisFormatter.date(from: string) {
+            return date
+        }
+
+        // ISO8601 variants — only attempt when we see a TZ indicator. A naive
+        // Postgres timestamp has neither Z nor a trailing offset, so this
+        // never fires for the common case.
+        let hasTZIndicator = string.hasSuffix("Z")
+            || string.range(of: "[+-]\\d{2}:?\\d{2}$", options: .regularExpression) != nil
+        if hasTZIndicator {
+            if let date = isoFractionalFormatter.date(from: string) { return date }
+            if let date = isoFormatter.date(from: string) { return date }
+        }
+
+        // Last-resort sweep — atypical-length variants land here.
+        if let date = naiveFormatter.date(from: string) { return date }
+        if let date = naiveFractionalFormatter.date(from: string) { return date }
+        if let date = naiveFractionalMillisFormatter.date(from: string) { return date }
+        if let date = dateOnlyFormatter.date(from: string) { return date }
+        if let date = isoFractionalFormatter.date(from: string) { return date }
+        if let date = isoFormatter.date(from: string) { return date }
+        return nil
     }
 }
 
