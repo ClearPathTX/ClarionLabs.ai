@@ -212,6 +212,28 @@ async def ctm_lead_sync_webhook(
         transcript = payload.get("transcript", None) or payload.get("transcription", None)
         direction = str(payload.get("direction", "") or "").lower().strip()
 
+        # 2026-05-29 (Flagler): per-call source name from the CTM payload.
+        # CTM sends a granular `source` per call (e.g. "Flagler GMB",
+        # "Buck Simul Line", "WH AA", "Mariposa Website") and a richer
+        # `form.form_name` on form submissions (e.g. "GHL Meta Form",
+        # "CPTS - Meta Leads", "IDK West Hollywood NB Form"). Use these
+        # verbatim as lead_source so reps can triage by actual origin
+        # instead of seeing the generic "CTM Inbound Call" label that the
+        # tracking_numbers admin-set source_label produces. attribution_channel
+        # stays 'ctm' so channel-level aggregation still works.
+        form_payload = payload.get("form") if isinstance(payload.get("form"), dict) else None
+        if direction == "form" and form_payload:
+            ctm_source_name = (
+                str(form_payload.get("form_name") or "").strip()
+                or str(payload.get("source") or "").strip()
+                or "CTM Form"
+            )
+        else:
+            ctm_source_name = (
+                str(payload.get("source") or "").strip()
+                or "CTM Inbound Call"
+            )
+
         logger.info(
             f"[CTM-LEAD-SYNC] Received: ctm_call_id={ctm_call_id}, "
             f"caller={caller_number}, status={call_status}, "
@@ -226,40 +248,31 @@ async def ctm_lead_sync_webhook(
             return {"status": "ok", "action": "skipped", "reason": "no_caller_number", "ctm_call_id": ctm_call_id}
 
         # ── Direction gate ──────────────────────────────────────────────
-        # Only inbound-side events count as lead intake. A rep dialing out
-        # via CTM was already working an existing record — creating a new
-        # lead for the outbound call duplicates the record (and shows the
-        # rep's own dialing as fresh inquiries on the leads tab). 2026-05-29
-        # audit found 26 of 36 recent "CTM Inbound Call" leads were actually
-        # outbound dials. CTM payload `direction` values:
-        #   inbound       — phone call into a tracking number  → accept
-        #   msg_inbound   — SMS received                       → accept
-        #   form          — web form submission                → accept
-        #   outbound      — rep dialing out                    → reject
-        #   msg_outbound  — outbound SMS                       → reject
-        # If direction is empty/unset (older CTM accounts or unusual webhook
-        # configs), we DO accept so we don't silently drop real intake from
-        # orgs that haven't enabled the field. Logged for monitoring.
+        # 2026-05-29 (Flagler): Only inbound-side events become leads.
+        # Anything else (rep dial-outs, outbound SMS, unknown directions)
+        # is dropped at the webhook. Calls themselves still get logged
+        # into call_level_data by CPTS — we just don't make new leads
+        # out of them. Accepted CTM `direction` values:
+        #   inbound      — phone call into a tracking number   → accept
+        #   msg_inbound  — SMS received                        → accept
+        #   form         — web form submission                 → accept
+        # Everything else (outbound, msg_outbound, chat, unknown, empty)
+        # is rejected. Empty direction was previously accepted as a fallback
+        # for orgs without direction set on their CTM config — that loophole
+        # is closed because Flagler is the only consumer and they have a
+        # working CTM direction field on every payload.
         ACCEPTED_DIRECTIONS = {"inbound", "msg_inbound", "form"}
-        REJECTED_DIRECTIONS = {"outbound", "msg_outbound"}
-        if direction in REJECTED_DIRECTIONS:
+        if direction not in ACCEPTED_DIRECTIONS:
             logger.info(
-                f"[CTM-LEAD-SYNC] Skipped (direction={direction}): "
+                f"[CTM-LEAD-SYNC] Skipped (direction={direction or '(empty)'}): "
                 f"ctm_call_id={ctm_call_id}, caller={caller_number}"
             )
             return {
                 "status": "ok",
                 "action": "skipped",
-                "reason": f"direction_{direction}",
+                "reason": f"direction_{direction or 'empty'}",
                 "ctm_call_id": ctm_call_id,
             }
-        if direction and direction not in ACCEPTED_DIRECTIONS:
-            # Unknown direction value — log loudly but accept. Beats
-            # dropping a real lead because CTM added a new direction code.
-            logger.warning(
-                f"[CTM-LEAD-SYNC] Unknown direction='{direction}' "
-                f"(ctm_call_id={ctm_call_id}); accepting as intake"
-            )
 
         # ── Validate organization exists ────────────────────────────────
         org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -267,15 +280,16 @@ async def ctm_lead_sync_webhook(
             raise HTTPException(status_code=400, detail=f"Organization {org_id} not found")
 
         # ── Tracking-number enrichment ──────────────────────────────────
+        # Still used for campaign_label + facility_id resolution. The
+        # admin-set `source_label` is retained ONLY as input to the routing
+        # rules service (which matches against it) — it is NOT used as the
+        # lead_source on the CRM row anymore (2026-05-29): CTM's own
+        # per-call `source` field is the authoritative lead_source.
         enrichment = _enrich_from_tracking_number(db, org_id, payload)
         source_label = enrichment.get("source_label")
         campaign_label = enrichment.get("campaign_label")
         facility_id = enrichment.get("facility_id")
         tracking_number_id = enrichment.get("tracking_number_id")
-
-        # Override tracking_source with mapped source_label if available
-        if source_label:
-            tracking_source = source_label
 
         # ── Redis idempotency ───────────────────────────────────────────
         # Use longer TTL (600s) to allow upserts from follow-up webhooks
@@ -342,9 +356,11 @@ async def ctm_lead_sync_webhook(
             if transcript and hasattr(existing_lead, "call_note"):
                 existing_lead.call_note = transcript
 
-            # Upsert enrichment fields from tracking number
-            if source_label and not existing_lead.lead_source:
-                existing_lead.lead_source = source_label
+            # Upsert source from CTM payload if existing lead doesn't have one.
+            # Uses ctm_source_name (CTM's per-call `source` / `form.form_name`)
+            # rather than the legacy tracking_numbers admin-set source_label.
+            if ctm_source_name and not existing_lead.lead_source:
+                existing_lead.lead_source = ctm_source_name
             if campaign_label and not existing_lead.campaign_name:
                 existing_lead.campaign_name = campaign_label
 
@@ -440,16 +456,19 @@ async def ctm_lead_sync_webhook(
                 org_id=org_id,
                 contact_name=caller_name or None,
                 contact_phone=caller_number,
-                lead_source=source_label or "CTM Inbound Call",
+                # 2026-05-29 (Flagler): use CTM's per-call source name
+                # verbatim (e.g. "Flagler GMB", "WH AA", "GHL Meta Form")
+                # instead of the generic "CTM Inbound Call" label.
+                lead_source=ctm_source_name,
                 attribution_channel="ctm",
                 match_method="phone",
                 ctm_call_id=ctm_call_id,
                 campaign_name=campaign_label,
                 facility_name=None,
                 notes=(
-                    f"Auto-created from CTM call. "
+                    f"Auto-created from CTM {direction or 'call'}. "
                     f"Status: {call_status or 'unknown'}, "
-                    f"Source: {tracking_source or 'unknown'}"
+                    f"Source: {ctm_source_name}"
                 ),
                 # 2026-05-29 (Flagler): inbound CTM calls land at "Open".
                 # An untouched intake is "Open" — the rep hasn't worked it
