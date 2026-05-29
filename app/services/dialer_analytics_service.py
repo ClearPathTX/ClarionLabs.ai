@@ -340,13 +340,17 @@ def get_facility_breakdown(
         facility_expr,
         func.count(DCA.id).label('total_calls'),
         func.sum(is_transfer_case(DCA)).label('transfers'),
+        func.sum(_is_connected_case()).label('connected'),
     ).outerjoin(
         PowerDialerLead, PowerDialerLead.id == DCA.lead_id,
     ).filter(
         *filters,
     ).group_by(facility_expr).having(facility_expr != None).all()
 
-    facility_calls = {r.facility_name: (r.total_calls, r.transfers or 0) for r in call_rows}
+    facility_calls = {
+        r.facility_name: (r.total_calls, r.transfers or 0, r.connected or 0)
+        for r in call_rows
+    }
 
     # Leads created in the date range, grouped by facility.
     # `total_leads`, `new_leads` both date-scope on creation. Use COALESCE
@@ -387,7 +391,7 @@ def get_facility_breakdown(
 
     result = []
     for fac in all_facilities:
-        calls, transfers = facility_calls.get(fac, (0, 0))
+        calls, transfers, connected = facility_calls.get(fac, (0, 0, 0))
         created_info = created_map.get(fac)
         total_leads = created_info.total if created_info else 0
         new_leads = (created_info.new_leads if created_info else 0) or 0
@@ -396,6 +400,8 @@ def get_facility_breakdown(
         result.append({
             "facility_name": fac,
             "total_calls": calls,
+            "connected_calls": connected,
+            "connection_rate": _safe_rate(connected, calls),
             "transfers": transfers,
             "transfer_rate": _safe_rate(transfers, calls),
             "total_leads": total_leads,

@@ -84,6 +84,8 @@ export interface RepLeaderboardEntry {
 export interface FacilityBreakdownEntry {
   facility_name: string
   total_calls: number
+  connected_calls: number
+  connection_rate: number
   transfers: number
   transfer_rate: number
   total_leads: number

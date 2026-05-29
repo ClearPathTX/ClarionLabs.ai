@@ -7398,7 +7398,7 @@ export const AutoDialer = () => {
                     <table className="dialer-table">
                       <thead>
                         <tr>
-                          {['Facility', 'Calls', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
+                          {['Facility', 'Calls', 'Connected', 'Connect %', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
                             <th key={h}>{h}</th>
                           ))}
                         </tr>
@@ -7408,6 +7408,15 @@ export const AutoDialer = () => {
                           <tr key={fac.facility_name}>
                             <td style={{ fontWeight: 500, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fac.facility_name}</td>
                             <td className="num">{fac.total_calls.toLocaleString()}</td>
+                            <td className="num" style={{ color: 'var(--ok)' }}>{fac.connected_calls.toLocaleString()}</td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div className="dialer-progress-track" style={{ width: 64, height: 6 }}>
+                                  <div className="dialer-progress-fill" style={{ width: `${Math.min(fac.connection_rate, 100)}%`, background: 'var(--ok)' }} />
+                                </div>
+                                <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{fac.connection_rate}%</span>
+                              </div>
+                            </td>
                             <td className="num" style={{ color: 'var(--accent)' }}>{fac.transfers.toLocaleString()}</td>
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

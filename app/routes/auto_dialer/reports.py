@@ -103,6 +103,8 @@ class RepLeaderboardEntry(BaseModel):
 class FacilityBreakdownEntry(BaseModel):
     facility_name: str
     total_calls: int = 0
+    connected_calls: int = 0
+    connection_rate: float = 0.0
     transfers: int = 0
     transfer_rate: float = 0.0
     total_leads: int = 0
