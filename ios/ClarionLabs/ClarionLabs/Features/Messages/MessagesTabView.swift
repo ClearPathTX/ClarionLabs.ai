@@ -655,8 +655,7 @@ struct SMSConversationView: View {
     @ViewBuilder
     private var messageList: some View {
         if isInitialLoad && messages.isEmpty {
-            ProgressView()
-                .tint(Color.clCyan)
+            MessageListSkeleton(count: 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if messages.isEmpty {
             VStack(spacing: 8) {

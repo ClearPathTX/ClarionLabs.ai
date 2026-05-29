@@ -22,17 +22,13 @@ actor CacheManager {
             return nil
         }
 
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(T.self, from: cached.data)
+        return try? JSON.sharedDecoder.decode(T.self, from: cached.data)
     }
 
     // MARK: - Write
 
     func set<T: Encodable>(key: String, value: T, ttl: Int = CacheTTL.dashboard) {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        guard let data = try? encoder.encode(value) else { return }
+        guard let data = try? JSON.sharedEncoder.encode(value) else { return }
 
         // Upsert
         let descriptor = FetchDescriptor<CachedResponse>(
