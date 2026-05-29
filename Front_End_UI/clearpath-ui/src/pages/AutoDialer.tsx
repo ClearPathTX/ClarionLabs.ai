@@ -7073,7 +7073,11 @@ export const AutoDialer = () => {
                   {[
                     { label: 'Avg Talk Time', value: `${reportSummary.avg_talk_time}s`, icon: <Clock className="dialer-kpi-icon" />, tone: 'warn', sub: `${Math.round(reportSummary.total_talk_time / 60)} min total` },
                     { label: 'Calls/Rep/Day', value: reportSummary.calls_per_rep_per_day.toString(), icon: <TrendingUp className="dialer-kpi-icon" />, tone: '', sub: `${reportSummary.days_in_range} days` },
-                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="dialer-kpi-icon" />, tone: 'ok', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} called` },
+                    // Denominator is `unique_leads_called` (count(DISTINCT lead_id)
+                    // in the date range), not total_calls. Use "leads reached"
+                    // so the math reads correctly against the Total Calls KPI
+                    // above — a lead dialed 5 times counts once here.
+                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="dialer-kpi-icon" />, tone: 'ok', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} leads reached` },
                     { label: 'Utilization', value: `${reportSummary.utilization_rate}%`, icon: <Activity className="dialer-kpi-icon" />, tone: 'alert', sub: `${Math.round(reportSummary.total_session_time / 3600)}h session time` },
                   ].map(card => (
                     <div key={card.label} className={`dialer-kpi ${card.tone}`}>

@@ -2774,7 +2774,11 @@ class AutoDialerService:
             except Exception as e:
                 logger.error(f"[REDIS] Failed to add active call {call.sid}: {e}")
 
-            # Broadcast call_dialing event for real-time UI (dialing banner)
+            # Broadcast call_dialing event for real-time UI (dialing banner).
+            # `DialerLead` exposes the facility as `account_name` (not `facility_name`)
+            # — the hasattr check on 'facility_name' was always False, so every
+            # broadcast and every analytics row went out with facility_name=None.
+            facility_name = getattr(lead, 'account_name', None) or getattr(lead, 'facility_name', None)
             try:
                 from app.routes.admin_ws_api import broadcast_call_dialing_to_rep
                 asyncio.create_task(broadcast_call_dialing_to_rep(
@@ -2782,7 +2786,7 @@ class AutoDialerService:
                     call_sid=call.sid,
                     lead_name=lead.name if hasattr(lead, 'name') else None,
                     lead_phone=lead.phone_number,
-                    facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                    facility_name=facility_name,
                 ))
             except Exception as e:
                 logger.warning(f"Failed to broadcast call_dialing: {e}")
@@ -2799,7 +2803,7 @@ class AutoDialerService:
                         to_number=lead.phone_number,
                         lead_name=lead.name if hasattr(lead, 'name') else None,
                         lead_state=lead.state if hasattr(lead, 'state') else None,
-                        facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                        facility_name=facility_name,
                         attempt_number=lead.attempts,
                         organization_id=self._organization_id,
                         db=analytics_db

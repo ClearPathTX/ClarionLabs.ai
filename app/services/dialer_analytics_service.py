@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.constants.dialer_outcomes import (
     ANSWERED_OUTCOMES,
     MIN_TALK_SECONDS,
-    TRANSFERRED_OUTCOMES,
+    is_transfer_case,
 )
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -88,7 +88,7 @@ def get_summary(
     row = db.query(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('calls_answered'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('calls_transferred'),
+        func.sum(is_transfer_case(DCA)).label('calls_transferred'),
         func.sum(case((DCA.outcome == 'completed', 1), else_=0)).label('calls_completed'),
         func.sum(_is_connected_case()).label('truly_connected'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
@@ -186,7 +186,7 @@ def get_daily_trends(
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
         func.avg(case((DCA.talk_time > 0, DCA.talk_time), else_=None)).label('avg_talk'),
         func.count(func.distinct(DCA.rep_id)).label('active_reps'),
     ).filter(*filters).group_by(day_col).order_by(day_col).all()
@@ -227,7 +227,7 @@ def get_rep_leaderboard(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('answered'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
@@ -312,16 +312,29 @@ def get_rep_leaderboard(
 def get_facility_breakdown(
     db: Session, org_id: str, d_start: date, d_end: date
 ) -> List[Dict[str, Any]]:
+    """
+    Per-facility call + lead breakdown for the date range.
+
+    `dialer_call_attempts.facility_name` is denormalized at row-write time, but
+    until 2026-05-29 the dialer's `_place_call` was passing
+    `lead.facility_name` against a `DialerLead` Pydantic model that exposes
+    the field as `account_name` — so the column was always NULL on rows
+    written by the live dialer. We resolve the facility via
+    LEFT JOIN to `power_dialer_leads.facility_name` and COALESCE so newer
+    rows (which write the column correctly) keep working too.
+    """
     filters = _base_filter(org_id, d_start, d_end)
 
+    facility_expr = func.coalesce(DCA.facility_name, PowerDialerLead.facility_name).label('facility_name')
     call_rows = db.query(
-        DCA.facility_name,
+        facility_expr,
         func.count(DCA.id).label('total_calls'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
+    ).outerjoin(
+        PowerDialerLead, PowerDialerLead.id == DCA.lead_id,
     ).filter(
         *filters,
-        DCA.facility_name != None,
-    ).group_by(DCA.facility_name).all()
+    ).group_by(facility_expr).having(facility_expr != None).all()
 
     facility_calls = {r.facility_name: (r.total_calls, r.transfers or 0) for r in call_rows}
 
