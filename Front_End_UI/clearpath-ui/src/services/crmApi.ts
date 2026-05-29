@@ -162,6 +162,12 @@ export interface ProspectsFilters {
   owner_user_id?: number
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  // Hotlist pill: when true, the backend widens the status filter from
+  // the default intake queue (prospect/new) to HOTLIST_STAGES (Needs F/U,
+  // Needs Assessment, Pending VOB, Approved for Admission, Rebook,
+  // Pending Admit). Server-side so total count + pagination reflect the
+  // org-wide working set.
+  hotlist?: boolean
 }
 
 export interface OpportunitiesFilters {
@@ -1901,6 +1907,9 @@ class CRMApiService {
     if (filters.owner_user_id) params.set('owner_user_id', String(filters.owner_user_id))
     if (filters.sort_by) params.set('sort_by', filters.sort_by)
     if (filters.sort_order) params.set('sort_order', filters.sort_order)
+    // Hotlist is opt-in (backend default = false). Mirrors the
+    // getOpportunities pattern.
+    if (filters.hotlist) params.set('hotlist', 'true')
     const response = await apiFetch(`${this.baseUrl}/prospects/?${params}`, {
       headers: this.getHeaders(),
     })

@@ -295,6 +295,18 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
+async def startup_salesforce_writeback_listeners():
+    """Attach SQLAlchemy event listeners that enqueue CRM→SF writeback
+    tasks on CRMEnhancement updates. See app/models/sqlalchemy_models_events.py
+    for the listener implementations and the conflict-loop guard."""
+    try:
+        from app.models.sqlalchemy_models_events import attach_listeners
+        attach_listeners()
+    except Exception as e:
+        logger.warning(f"[STARTUP] SF writeback listener attach failed (non-fatal): {e}")
+
+
+@app.on_event("startup")
 async def startup_encryption_checks():
     """Validate encryption keys are configured in production."""
     try:

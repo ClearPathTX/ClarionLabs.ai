@@ -188,6 +188,15 @@ class CRMEnhancement(Base):
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String, index=True)
     salesforce_id = Column(String(18), nullable=True, index=True)  # SF 18-char Id; UPSERT key for historical imports (migration 200)
+    # Bidirectional SF sync (migration 226). salesforce_last_sync_at tracks
+    # the most recent SF→CRM write; salesforce_last_synced_stage remembers
+    # the SF stage we last mapped from (drift signal); salesforce_object_type
+    # disambiguates whether salesforce_id points to a Lead or Opportunity;
+    # last_modified_by_sync drives the "local edits stick" conflict policy.
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    salesforce_last_synced_stage = Column(String(64), nullable=True)
+    salesforce_object_type = Column(String(20), nullable=True)  # 'Lead' or 'Opportunity'
+    last_modified_by_sync = Column(Boolean, nullable=False, server_default=sa.text("false"), default=False)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
 
     # Campaign/Ad Group attribution
@@ -6809,6 +6818,14 @@ class CRMContact(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # Bidirectional SF sync (migration 226). Same semantics as the
+    # matching columns on CRMEnhancement — see those docstrings.
+    salesforce_id = Column(String(18), nullable=True, index=True)
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    salesforce_last_synced_stage = Column(String(64), nullable=True)
+    salesforce_object_type = Column(String(20), nullable=True)  # 'Contact'
+    last_modified_by_sync = Column(Boolean, nullable=False, server_default=sa.text("false"), default=False)
+
     account = relationship("CRMAccount", back_populates="contacts")
     reports_to = relationship("CRMContact", remote_side=[id], backref="direct_reports")
     converted_lead = relationship("CRMEnhancement", foreign_keys=[converted_to_lead_id])
@@ -8178,3 +8195,80 @@ class ScheduleRotationSlot(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     rotation = relationship("ScheduleRotation", back_populates="slots")
+
+
+# =============================================================================
+# Salesforce ↔ Clarion bidirectional sync (migration 226)
+# =============================================================================
+
+
+class SalesforceStageMapping(Base):
+    """Per-org mapping from Salesforce stage_name → canonical CRM status.
+
+    Seeded for Flagler in migration 226 from the live SF stage distribution
+    (Pending VOB, Approved for Admission, Long Term Follow Up, etc.).
+    Editable via admin UI in a follow-up PR.
+
+    The sync layer ([salesforce_stage_mapper.py](app/services/salesforce_stage_mapper.py))
+    reads from this table with per-org TTL caching. If a SF stage has no
+    mapping, the sync logs a warning and leaves the CRM status untouched
+    (rather than crashing).
+    """
+    __tablename__ = "salesforce_stage_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        String(36), ForeignKey('organizations.id', ondelete='CASCADE'),
+        nullable=False, index=True,
+    )
+    sf_object_type = Column(String(20), nullable=False)  # 'Lead' or 'Opportunity'
+    sf_stage_name = Column(String(128), nullable=False)
+    crm_status = Column(String(64), nullable=False)
+    is_default = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'sf_object_type', 'sf_stage_name',
+            name='uq_sf_stage_mapping',
+        ),
+        Index('ix_sf_stage_mappings_org', 'organization_id', 'sf_object_type'),
+    )
+
+
+class SalesforceSyncState(Base):
+    """Per-org cursor for incremental SF→CRM sync.
+
+    The sync task uses last_*_modified_seen as the high-water mark for the
+    next SF query (`WHERE last_modified_date > last_*_modified_seen`).
+    full_resync_at is set by the daily reconciliation job that ignores
+    cursors and walks the whole mirror table.
+    """
+    __tablename__ = "salesforce_sync_state"
+
+    organization_id = Column(
+        String(36), ForeignKey('organizations.id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+
+    last_opp_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_opp_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    last_lead_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_lead_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    last_contact_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_contact_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    full_resync_at = Column(DateTime(timezone=True), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

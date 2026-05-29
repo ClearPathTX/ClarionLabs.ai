@@ -23,7 +23,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
 from pydantic import BaseModel, field_validator
-from sqlalchemy import desc, asc, or_
+from sqlalchemy import desc, asc, or_, func
 from sqlalchemy.orm import Session, load_only
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
@@ -159,15 +159,43 @@ async def list_prospects(
     owner_user_id: Optional[int] = Query(None),
     sort_by: str = Query("lead_created_at"),
     sort_order: str = Query("desc"),
+    # Hotlist pill: when true, the status filter widens from the
+    # default "intake queue" (prospect/new) to the full active-pipeline
+    # cohort (HOTLIST_STAGES from opportunities.py: Needs F/U, Needs
+    # Assessment, Pending VOB, Approved for Admission, Rebook, Pending
+    # Admit). Backed server-side so the pagination total reflects the
+    # real org-wide count, not just the rows on the loaded page. Mirrors
+    # the working pattern on /crm/opportunities/.
+    hotlist: bool = Query(False),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(auth, db)
 
+    # Choose the status filter based on the hotlist toggle. The status
+    # set for hotlist is the same canonical vocabulary used by the
+    # opportunities endpoint — picklist labels in HOTLIST_STAGES are
+    # inverted to raw statuses via _statuses_for_stages so per-org
+    # custom statuses also match. For the default (non-hotlist) view,
+    # we keep the existing PROSPECT_LIST_STATUSES intake queue.
+    if hotlist:
+        from app.routes.crm.opportunities import (
+            HOTLIST_STAGES, _statuses_for_stages, _build_stage_maps,
+        )
+        status_to_label, _ = _build_stage_maps(db, org_id)
+        active_statuses = _statuses_for_stages(HOTLIST_STAGES, status_to_label)
+        status_filter = (
+            func.lower(CRMEnhancement.status).in_(active_statuses)
+            if active_statuses
+            else CRMEnhancement.status.in_(())
+        )
+    else:
+        status_filter = CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES)
+
     q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
+        status_filter,
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---

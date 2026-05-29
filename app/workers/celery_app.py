@@ -102,6 +102,15 @@ INCLUDE_MODULES = [
     'app.workers.dialer_watchdog_tasks',
     # Schedule module — publish fanout, daily reminders, template auto-expand.
     'app.workers.schedule_tasks',
+    # Salesforce ↔ Clarion bidirectional sync (Phase 2 — migration 226).
+    # Reads from organization_salesforce_* mirror tables and UPSERTs into
+    # crm_enhancement / crm_contacts on a 15-minute beat. See module
+    # docstring for the fill-blanks conflict policy.
+    'app.workers.salesforce_to_crm_sync_tasks',
+    # Salesforce write-back — pushes Clarion edits back to SF via the
+    # OAuth functions in app/services/salesforce_service.py. Triggered
+    # by SQLAlchemy after_update event listeners on CRMEnhancement.
+    'app.workers.salesforce_writeback_tasks',
 ]
 
 # Create Celery app
@@ -182,6 +191,8 @@ celery_config['task_routes'] = {
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
+    'app.workers.salesforce_to_crm_sync_tasks.*':   {'queue': 'batch'},
+    'app.workers.salesforce_writeback_tasks.*':     {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -262,6 +273,25 @@ celery_app.conf.beat_schedule = {
     # is dormant, so the daily collector and weekly retrainer were running
     # against an empty table. Restore by re-adding the two beat entries when
     # the copy-generation UI ships and rows start flowing.
+
+    # =========================================================================
+    # SALESFORCE ↔ CLARION BIDIRECTIONAL SYNC (Phase 2 — migration 226)
+    # =========================================================================
+    # Incremental sync every 15 minutes. Reads SF mirror tables, UPSERTs
+    # into crm_enhancement / crm_contacts with fill-blanks conflict
+    # policy. See app/workers/salesforce_to_crm_sync_tasks.py.
+    'salesforce-sync-incremental': {
+        'task': 'app.workers.salesforce_to_crm_sync_tasks.sync_all_orgs_with_salesforce',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
+    # Daily full reconcile at 03:30 — catches rows the incremental
+    # missed (mass updates without per-row last_modified bumps).
+    'salesforce-sync-full-reconcile': {
+        'task': 'app.workers.salesforce_to_crm_sync_tasks.full_reconcile_all_orgs',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600},
+    },
 
     # =========================================================================
     # ACTIVITY MONITORING TASKS
