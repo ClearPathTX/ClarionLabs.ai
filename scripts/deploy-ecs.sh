@@ -1,14 +1,24 @@
 #!/bin/bash
 # ClearPath ECS Deploy Script
-# Builds, pushes, and deploys to ECS Fargate.
-# Frontend deploys to S3 + CloudFront (not ECS).
+# Builds, pushes, and deploys backend + celery to ECS Fargate.
+#
+# Frontend deploys are owned by scripts/deploy-frontend.sh — this script
+# will NOT touch S3 or CloudFront. The split exists because a full
+# deploy from this script previously rebuilt the frontend bundle from
+# the local working tree as a side effect, which occasionally clobbered
+# a teammate's just-deployed frontend with a stale bundle from another
+# developer's checkout. Frontend deploys must now be invoked explicitly
+# via deploy-frontend.sh so that side effect is impossible.
 #
 # Usage:
-#   ./scripts/deploy-ecs.sh --env staging              # Deploy all services to staging
-#   ./scripts/deploy-ecs.sh --env production            # Deploy all services to production
-#   ./scripts/deploy-ecs.sh --env staging --service backend   # Deploy only backend
-#   ./scripts/deploy-ecs.sh --env staging --skip-build  # Force new deployment without rebuilding
-#   ./scripts/deploy-ecs.sh --env staging --wait        # Wait for services to stabilize
+#   ./scripts/deploy-ecs.sh --env staging              # Deploy backend + celery to staging
+#   ./scripts/deploy-ecs.sh --env production           # Deploy backend + celery to production
+#   ./scripts/deploy-ecs.sh --env staging --service backend  # Deploy only backend
+#   ./scripts/deploy-ecs.sh --env staging --skip-build # Force new deployment without rebuilding
+#   ./scripts/deploy-ecs.sh --env staging --wait       # Wait for services to stabilize
+#
+# For frontend:
+#   ./scripts/deploy-frontend.sh --env production
 
 set -euo pipefail
 
@@ -27,7 +37,9 @@ while [[ $# -gt 0 ]]; do
     --skip-build) SKIP_BUILD=true; shift ;;
     --wait)      WAIT=true; shift ;;
     --help)
-      echo "Usage: $0 --env <staging|production> [--service <all|backend|celery|frontend>] [--skip-build] [--wait]"
+      echo "Usage: $0 --env <staging|production> [--service <all|backend|celery>] [--skip-build] [--wait]"
+      echo ""
+      echo "Frontend deploys are owned by scripts/deploy-frontend.sh."
       exit 0 ;;
     *) echo "Unknown option: $1"; exit 1 ;;
   esac
@@ -38,23 +50,25 @@ if [[ -z "$ENV" ]]; then
   exit 1
 fi
 
+# Reject frontend explicitly so anyone reaching for the old --service frontend
+# flag gets a clear pointer to the right script instead of a silent no-op.
+if [[ "$SERVICE" == "frontend" ]]; then
+  echo "Error: frontend deploys are owned by scripts/deploy-frontend.sh."
+  echo "Run: ./scripts/deploy-frontend.sh --env $ENV"
+  exit 1
+fi
+
+if [[ "$SERVICE" != "all" && "$SERVICE" != "backend" && "$SERVICE" != "celery" ]]; then
+  echo "Error: --service must be one of: all, backend, celery (got: $SERVICE)"
+  exit 1
+fi
+
 if [[ "$ENV" == "production" ]]; then
   TAG="latest"
-  VITE_API_URL="https://api.clarionlabs.ai"
-  S3_BUCKET="clearpath-frontend-prod"
-  CF_DISTRIBUTION="E1LWSDOK3PHD72"
   SUFFIX=""
 else
   TAG="staging"
-  VITE_API_URL="https://api-staging.clarionlabs.ai"
-  S3_BUCKET="clarionlabs-frontend-staging"
-  CF_DISTRIBUTION="E2UMW7QS1UDH23"
   SUFFIX="-staging"
-fi
-
-# Read VITE_API_KEY from environment or .env file
-if [[ -z "${VITE_API_KEY:-}" ]]; then
-  VITE_API_KEY=$(grep '^API_KEY=' .env 2>/dev/null | cut -d'=' -f2 || echo "")
 fi
 
 echo "=== Deploying to $ENV (tag: $TAG, services: $SERVICE) ==="
@@ -92,52 +106,7 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     docker push $ECR/clearpath/celery-worker:$TAG
   fi
 
-  if [[ "$SERVICE" == "all" || "$SERVICE" == "frontend" ]]; then
-    echo "--- Building and deploying frontend to S3 ---"
-    cd Front_End_UI/clearpath-ui
-    npm ci
-    VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY npm run build
-
-    # Two-pass deploy to avoid the "Failed to fetch dynamically imported module"
-    # error during deploys. A user holding a cached index.html that references
-    # the previous build's chunk hashes must still be able to load those chunks
-    # for ~15 minutes after deploy, otherwise lazy route imports break.
-    #
-    # Old chunks left behind by Pass 1 are cleaned up by an S3 lifecycle rule
-    # that expires anything under assets/ after 7 days. The rule is defined in
-    # scripts/frontend-lifecycle.json and applied to both clearpath-frontend-prod
-    # and clarionlabs-frontend-staging. Reapply with:
-    #   aws s3api put-bucket-lifecycle-configuration \
-    #     --bucket <bucket> --lifecycle-configuration \
-    #     file://scripts/frontend-lifecycle.json --region us-east-1
-    #
-    # Pass 1: upload hashed assets (long-cache, immutable) WITHOUT --delete so
-    # the prior build's chunks remain reachable for in-flight sessions.
-    echo "--- Pass 1: upload hashed assets (no --delete, long cache) ---"
-    aws s3 sync dist/assets/ "s3://$S3_BUCKET/assets/" \
-      --cache-control "public,max-age=31536000,immutable" \
-      --region us-east-1
-
-    # Pass 2: sync everything else (index.html, favicon, etc) WITH --delete
-    # but exclude assets/ so we don't nuke the previous build's chunks. HTML
-    # gets no-cache so the next page load picks up the new bundle hashes.
-    echo "--- Pass 2: sync html shell with --delete (excludes assets/) ---"
-    aws s3 sync dist/ "s3://$S3_BUCKET" \
-      --delete --exclude "assets/*" \
-      --cache-control "public,max-age=0,must-revalidate" \
-      --region us-east-1
-
-    # Invalidate the html shell via /* — hashed assets don't need invalidation
-    # because their filenames change per build, but re-invalidating them is
-    # harmless. The previous two-path form `--paths "/" "/index.html"` was
-    # rejected by the AWS CLI as InvalidArgument on every run since the
-    # two-pass deploy landed; using /* is the form the script had before the
-    # regression and works on every CLI version.
-    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" \
-      --paths "/*" --region us-east-1
-    cd ../..
-    echo "--- Frontend deployed: prior build chunks retained for in-flight sessions ---"
-  fi
+  # Frontend builds intentionally do NOT happen here — see scripts/deploy-frontend.sh.
 fi
 
 # Register task definitions and deploy (backend + celery only, not frontend)
