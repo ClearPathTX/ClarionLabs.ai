@@ -13,8 +13,8 @@ Flow:
 5. Normalize phone → HMAC hash → dedup against CRMEnhancement.contact_phone_hash
 6. Match found → upsert (update last_activity_at, merge new fields, log note)
 7. No match → create new CRMEnhancement via create_prospect_from_source()
-   Initial status is determined by org setting: skip_prospect_stage=True → 'new'
-   (enters pipeline immediately), False → 'prospect' (requires manual convert).
+   Initial status is hardcoded to 'open' — the legacy prospect/new/convert
+   workflow has been retired; all intake lands at 'open'.
 8. Apply routing rules → assign to rep
 9. Fire workflow rules via evaluate_rules()
 
@@ -210,10 +210,12 @@ async def ctm_lead_sync_webhook(
         tracking_source = payload.get("tracking_source", "") or payload.get("source", "")
         call_duration = payload.get("duration", None) or payload.get("talk_time", None)
         transcript = payload.get("transcript", None) or payload.get("transcription", None)
+        direction = str(payload.get("direction", "") or "").lower().strip()
 
         logger.info(
             f"[CTM-LEAD-SYNC] Received: ctm_call_id={ctm_call_id}, "
-            f"caller={caller_number}, status={call_status}, org={org_id}"
+            f"caller={caller_number}, status={call_status}, "
+            f"direction={direction or '(unset)'}, org={org_id}"
         )
 
         if not caller_number:
@@ -222,6 +224,42 @@ async def ctm_lead_sync_webhook(
                 f"ctm_call_id={ctm_call_id}, org={org_id}, status={call_status}"
             )
             return {"status": "ok", "action": "skipped", "reason": "no_caller_number", "ctm_call_id": ctm_call_id}
+
+        # ── Direction gate ──────────────────────────────────────────────
+        # Only inbound-side events count as lead intake. A rep dialing out
+        # via CTM was already working an existing record — creating a new
+        # lead for the outbound call duplicates the record (and shows the
+        # rep's own dialing as fresh inquiries on the leads tab). 2026-05-29
+        # audit found 26 of 36 recent "CTM Inbound Call" leads were actually
+        # outbound dials. CTM payload `direction` values:
+        #   inbound       — phone call into a tracking number  → accept
+        #   msg_inbound   — SMS received                       → accept
+        #   form          — web form submission                → accept
+        #   outbound      — rep dialing out                    → reject
+        #   msg_outbound  — outbound SMS                       → reject
+        # If direction is empty/unset (older CTM accounts or unusual webhook
+        # configs), we DO accept so we don't silently drop real intake from
+        # orgs that haven't enabled the field. Logged for monitoring.
+        ACCEPTED_DIRECTIONS = {"inbound", "msg_inbound", "form"}
+        REJECTED_DIRECTIONS = {"outbound", "msg_outbound"}
+        if direction in REJECTED_DIRECTIONS:
+            logger.info(
+                f"[CTM-LEAD-SYNC] Skipped (direction={direction}): "
+                f"ctm_call_id={ctm_call_id}, caller={caller_number}"
+            )
+            return {
+                "status": "ok",
+                "action": "skipped",
+                "reason": f"direction_{direction}",
+                "ctm_call_id": ctm_call_id,
+            }
+        if direction and direction not in ACCEPTED_DIRECTIONS:
+            # Unknown direction value — log loudly but accept. Beats
+            # dropping a real lead because CTM added a new direction code.
+            logger.warning(
+                f"[CTM-LEAD-SYNC] Unknown direction='{direction}' "
+                f"(ctm_call_id={ctm_call_id}); accepting as intake"
+            )
 
         # ── Validate organization exists ────────────────────────────────
         org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -391,13 +429,10 @@ async def ctm_lead_sync_webhook(
 
         else:
             # ── No matching lead — auto-create via prospect intake ──────
-            # CTM inbound calls land directly in the pipeline as status='new'
-            # (skipping the Prospects intake queue) so reps see them at the
-            # top of the opportunities/leads list immediately, not buried in
-            # a separate Prospects tab. We hardcode the override rather than
-            # rely on the org's skip_prospect_stage setting because the
-            # decision is CTM-specific — Meta lead-form intake still respects
-            # the org setting (currently 'prospect' for Flagler).
+            # CTM inbound calls land directly in the leads list as
+            # status='open'. The legacy 'prospect' / 'new' / Prospects-tab
+            # workflow has been retired; all intake sources land at 'open'
+            # and reps work them from the unified leads tab.
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -416,14 +451,13 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {tracking_source or 'unknown'}"
                 ),
-                # 2026-05-28 (CRM_CLIENT_FEEDBACK F1, revised): inbound CTM
-                # calls land in "Needs F/U" stage. Earlier set this to
-                # pending_vob, but the client correctly pointed out that a
-                # rep hasn't started working the lead yet at this point —
-                # Pending VOB implies VOB submission is in flight, which is
-                # too far along for fresh intake. "Needs F/U" is the correct
-                # first stage for a brand-new untouched lead.
-                initial_status_override="needs_followup",
+                # 2026-05-29 (Flagler): inbound CTM calls land at "Open".
+                # An untouched intake is "Open" — the rep hasn't worked it
+                # yet. Reps move it to "Needs F/U" once they've attempted
+                # contact. Prior history: pending_vob (too far along) →
+                # needs_followup (still wrong: implied rep had worked it) →
+                # open (correct: fresh untouched intake).
+                initial_status_override="open",
             )
 
             # Stamp the call note on the new prospect so its activity timeline
