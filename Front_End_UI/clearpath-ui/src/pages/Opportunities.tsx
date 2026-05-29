@@ -613,7 +613,17 @@ export const Opportunities = () => {
       // this filter signature renders instantly. Only stores when the
       // current fetch was the active one (defensive — abort check above
       // already gates this, but cheap to double-check).
-      writeLeadsCache(cacheKey, res)
+      //
+      // 2026-05-29: skip caching empty results. An empty payload caches
+      // the LACK of a match, which is a much worse outcome than a missing
+      // cache entry — if data is later added (e.g., a hash backfill
+      // populates dedup keys that previously hid a row), the next visit
+      // would still see the cached empty list for up to 60s. Better to
+      // re-fetch every time and pay the network cost for the rare empty-
+      // search case.
+      if (res.opportunities.length > 0) {
+        writeLeadsCache(cacheKey, res)
+      }
       // For silent (poll) refreshes, surface a "+N new" pill when the
       // top-of-list ID changed AND the total grew — both axes must move
       // before we count it as fresh arrivals, which excludes ordinary edits.
@@ -638,12 +648,22 @@ export const Opportunities = () => {
 
   // Reset to page 1 when search changes so users always see the first
   // slice of matches, not "page 7 of the old result set".
-  // Also reset the client-side QuickFilter to 'all' on a non-empty search:
-  // otherwise the server returns matching rows and a pill like "Mine" or
-  // "Hotlist" silently drops them, making it look like the search broke.
+  //
+  // 2026-05-29: only auto-clear QuickFilters that are PURELY CLIENT-SIDE
+  // (mine/overdue/no_activity). Those drop loaded rows that don't satisfy
+  // their predicate, so searching for a lead the rep doesn't own (under
+  // "Mine") would silently produce 0 results. Hotlist is now server-side
+  // (it sends ?hotlist=true so the backend ANDs the filter with search),
+  // so searching inside Hotlist correctly returns matching hotlist rows
+  // and DOES NOT need to reset. The previous version reset Hotlist too,
+  // which surprised reps who'd narrowed to Hotlist and then searched.
+  const CLIENT_SIDE_FILTERS: ReadonlyArray<QuickFilter> = ['mine', 'overdue', 'no_activity']
   useEffect(() => {
     setPage(1)
-    if (debouncedSearch.trim() && quickFilter !== 'all') {
+    if (
+      debouncedSearch.trim()
+      && (CLIENT_SIDE_FILTERS as readonly string[]).includes(quickFilter)
+    ) {
       setQuickFilter('all')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
