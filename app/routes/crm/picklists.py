@@ -42,13 +42,14 @@ router = APIRouter(tags=["CRM - Picklists"])
 
 DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     "lead_status": [
-        # ----- 2026-05-28 (revised from 2026-05-27): client-canonical Stage values ---
-        # CRM_CLIENT_FEEDBACK F1 was originally read as "Pending VOB is the first
-        # stage". After client testing, corrected reading: Pending VOB implies VOB
-        # submission is in flight — wrong for fresh, untouched leads. Default is
-        # now "Needs F/U" (rep hasn't completed first contact). Pending VOB stays
-        # in the picklist but isn't the default.
-        {"value": "needs_followup", "label": "Needs F/U", "is_default": True, "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
+        # ----- 2026-05-29 (revised from 2026-05-28): client-canonical Stage values ---
+        # Default flipped from `needs_followup` → `open` per Flagler request:
+        # new prospects from intake/import should land at "Open" (not yet
+        # touched), and reps move them to "Needs F/U" once they've attempted
+        # contact. `closed` added below for SF "Closed Lost" / "Closed"
+        # opportunity stages and the symmetric lead status.
+        {"value": "open", "label": "Open", "is_default": True, "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        {"value": "needs_followup", "label": "Needs F/U", "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
         {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "pending_vob", "label": "Pending VOB", "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "approved_for_admission", "label": "Approved for Admission", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
@@ -57,12 +58,12 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "admitted", "label": "Admitted", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
         {"value": "referred_out", "label": "Referred Out", "is_system": True, "color": "bg-violet-500/15 text-violet-300", "metadata_json": None},
         {"value": "long_term_follow_up", "label": "Long Term Follow Up", "is_system": True, "color": "bg-teal-500/15 text-teal-300", "metadata_json": None},
+        {"value": "closed", "label": "Closed", "is_system": True, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
         # ----- Legacy stages kept active for backward compat with existing data. ---
         # These pre-date the F9 canonical list. Orgs can deactivate them via
         # CRMSettings if they don't use them. Migration 219 backfills the new
         # values above into all existing orgs.
         {"value": "new", "label": "New", "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
-        {"value": "open", "label": "Open", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "contacted", "label": "Contacted", "is_system": True, "color": "bg-indigo-500/15 text-indigo-300", "metadata_json": None},
         {"value": "needs_follow_up", "label": "Needs Follow Up (legacy)", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "ltfu_potential", "label": "LTFU Potential", "is_system": False, "color": "bg-orange-500/15 text-orange-300", "metadata_json": None},
@@ -345,6 +346,14 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
         "not_interested", "wrong_number", "not_qualified", "spam",
         "duplicate", "insurance_issue", "qualified", "appointment_set",
     }
+
+    # ----- 2026-05-29: lead_status default flip (Flagler request) ---
+    # The default lead_status was needs_followup; flip to `open` so freshly
+    # imported/created prospects land at "Open" (rep hasn't touched yet).
+    # Reps move them to "Needs F/U" once they've attempted contact. Applied
+    # to existing orgs (not just on first seed) so Flagler picks it up on
+    # the next lazy-seed without a manual seed call.
+    _LEAD_STATUS_DEFAULT_FLIP = ("open", "needs_followup")
     # Stages no longer in the canonical Stage list — kept active for backward
     # compatibility with leads already at those values. Orgs that don't use
     # them can flip is_active=False in CRMSettings.
@@ -389,6 +398,19 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
                 row.is_active = False
                 logger.info(f"Deactivated disposition '{deactivate_val}' for org {org_id}")
 
+    # ----- Flip lead_status default open <- needs_followup (Flagler 2026-05-29) ---
+    # Only flips if the current default is the old value — orgs that already
+    # picked a different default (manual admin override) are left alone.
+    new_default, old_default = _LEAD_STATUS_DEFAULT_FLIP
+    new_row = existing_by_key.get(("lead_status", new_default))
+    old_row = existing_by_key.get(("lead_status", old_default))
+    if new_row and old_row and old_row.is_default and not new_row.is_default:
+        old_row.is_default = False
+        new_row.is_default = True
+        logger.info(
+            f"Flipped lead_status default from '{old_default}' to '{new_default}' for org {org_id}"
+        )
+
     # --- Insert missing values for all picklists ---
     # Picklists in _RESEED_REORDERS get their existing rows' display_order
     # rewritten on every re-seed. Without this, new values appended to
@@ -396,7 +418,7 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     # their intended position. Used when the canonical seed order is
     # load-bearing (pipeline_stage drives kanban columns; vob_approval was
     # reordered by Flagler client feedback 2026-05-28).
-    _RESEED_REORDERS = {"pipeline_stage", "vob_approval"}
+    _RESEED_REORDERS = {"pipeline_stage", "vob_approval", "lead_status"}
     inserted = 0
     for picklist_name, values in DEFAULT_PICKLISTS.items():
         for i, item in enumerate(values):
