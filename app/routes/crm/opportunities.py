@@ -35,8 +35,34 @@ from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
 )
+from app.services.cache_service import cache_get, cache_set
 
 router = APIRouter(tags=["CRM - Opportunities"])
+
+# Cached-count TTL for the /opportunities/ list query. Counting the
+# deduped+filtered set at Flagler scale (~380k rows) takes ~750ms per
+# query; reps refire that on every keystroke, page nav, and sort toggle.
+# 30 seconds matches the auto-refresh poll cadence so reps feel a
+# "+N new" badge within one polling cycle but pagination + filter UX
+# doesn't burn 1.5s/req on duplicated counts.
+_COUNT_CACHE_TTL_SECONDS = 30
+
+
+def _opps_count_cache_key(prefix: str, org_id: str, **filters) -> str:
+    """Build a stable Redis key for an /opportunities/ count.
+
+    Includes every filter that changes which rows COUNT(*) sees. The
+    `prefix` distinguishes raw_total vs deduped total so they don't
+    collide. Sort + pagination are NOT included — they don't affect
+    the count, only the slice.
+    """
+    parts = [prefix, org_id]
+    for k in sorted(filters.keys()):
+        v = filters[k]
+        if v is None or v == "" or v is False:
+            continue
+        parts.append(f"{k}={v}")
+    return "opps_count:" + ":".join(parts)
 
 
 # =============================================================================
@@ -697,7 +723,27 @@ async def list_opportunities(
         if hotlist_statuses:
             q = q.filter(func.lower(CRMEnhancement.status).in_(hotlist_statuses))
 
-    raw_total = q.count()
+    # 30s Redis cache on the count(s). At Flagler scale, the raw-total
+    # COUNT(*) takes ~750ms and the deduped subquery-COUNT takes another
+    # ~3s. Reps fire these on every keystroke, page nav, sort toggle, and
+    # dedup-toggle — the cache spares the DB the repeat work without
+    # changing the user-visible numbers (totals churn slowly enough that
+    # 30s of staleness is fine; the 30s frontend auto-refresh re-fetches
+    # the cache key cleanly anyway).
+    _count_cache_key_kwargs = dict(
+        search=search,
+        stage_name=stage_name,
+        is_closed=is_closed,
+        is_won=is_won,
+        lead_source=lead_source,
+        owner_user_id=owner_user_id,
+        hotlist=hotlist,
+    )
+    raw_total_key = _opps_count_cache_key("raw_total", org_id, **_count_cache_key_kwargs)
+    raw_total = cache_get(raw_total_key)
+    if raw_total is None:
+        raw_total = q.count()
+        cache_set(raw_total_key, raw_total, ttl_seconds=_COUNT_CACHE_TTL_SECONDS)
 
     # --- sort ---
     # Default sort = lead_created_at desc so newest leads (by source origin
@@ -768,8 +814,16 @@ async def list_opportunities(
 
         # Step 2 — count the deduped rows. This is the "true" total the UI
         # paginates over. raw_total stays available so we can show
-        # "X duplicates hidden".
-        total = db.query(sa_func.count()).select_from(deduped_ids_subq).scalar()
+        # "X duplicates hidden". Same 30s Redis cache as raw_total — the
+        # dedup count is the more expensive of the two (~3s at Flagler
+        # scale because COUNT() materializes the DISTINCT ON subquery).
+        deduped_total_key = _opps_count_cache_key(
+            "deduped_total", org_id, **_count_cache_key_kwargs
+        )
+        total = cache_get(deduped_total_key)
+        if total is None:
+            total = db.query(sa_func.count()).select_from(deduped_ids_subq).scalar()
+            cache_set(deduped_total_key, total, ttl_seconds=_COUNT_CACHE_TTL_SECONDS)
 
         # Step 3 — re-query with full columns, restricted to the deduped ids,
         # using the user's chosen sort. Two-step keeps the deduplication

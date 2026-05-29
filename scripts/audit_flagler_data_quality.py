@@ -200,12 +200,23 @@ def backfill_dedup_hashes(db: Session, org_id: str, batch_size: int = 1000) -> i
     column has a value. Re-computing the hash is safe because:
       - The hash is deterministic (compute_pii_hash uses a stable HMAC key).
       - Existing rows that already have a hash are skipped.
+
+    2026-05-29: hardened against EncryptedString decryption failures.
+    Some legacy rows (e.g. Major Jackson III, id=10379454) have non-NULL
+    ciphertext in `contact_name` / `contact_phone` but the descriptor
+    fails to decrypt (older key, corrupt ciphertext, etc.), so the
+    Python value is None and the original script silently skipped them.
+    Now we ALSO fall back to `contact_name_search` for the name hash
+    (it's the lowercased-plaintext projection added by migration 216),
+    and we log unhandled decryption surprises instead of dropping them.
     """
     logger.info("=" * 60)
     logger.info("ISSUE 6 — Dedup hash backfill")
     logger.info("=" * 60)
 
     updated = 0
+    skipped_no_source = 0
+    decrypt_errors = 0
     offset = 0
     while True:
         batch = (
@@ -228,23 +239,67 @@ def backfill_dedup_hashes(db: Session, org_id: str, batch_size: int = 1000) -> i
 
         for row in batch:
             changed = False
-            if row.contact_phone and not row.contact_phone_hash:
-                row.contact_phone_hash = compute_pii_hash(row.contact_phone, "phone")
-                changed = True
-            if row.contact_email and not row.contact_email_hash:
-                row.contact_email_hash = compute_pii_hash(row.contact_email, "email")
-                changed = True
-            if row.contact_name and not row.contact_name_hash:
-                row.contact_name_hash = compute_pii_hash(row.contact_name, "name")
-                changed = True
+            # Phone — try decrypting contact_phone first.
+            if not row.contact_phone_hash:
+                phone_plain = None
+                try:
+                    phone_plain = row.contact_phone
+                except Exception as exc:
+                    decrypt_errors += 1
+                    logger.debug(f"  id={row.id} contact_phone decrypt failed: {exc}")
+                if phone_plain:
+                    row.contact_phone_hash = compute_pii_hash(phone_plain, "phone")
+                    changed = True
+
+            # Email — same pattern.
+            if not row.contact_email_hash:
+                email_plain = None
+                try:
+                    email_plain = row.contact_email
+                except Exception as exc:
+                    decrypt_errors += 1
+                    logger.debug(f"  id={row.id} contact_email decrypt failed: {exc}")
+                if email_plain:
+                    row.contact_email_hash = compute_pii_hash(email_plain, "email")
+                    changed = True
+
+            # Name — fall back to contact_name_search (plaintext) when
+            # contact_name doesn't decrypt. The migration-216 ORM listener
+            # populates contact_name_search whenever contact_name is set,
+            # so this catches the legacy rows.
+            if not row.contact_name_hash:
+                name_plain = None
+                try:
+                    name_plain = row.contact_name
+                except Exception as exc:
+                    decrypt_errors += 1
+                    logger.debug(f"  id={row.id} contact_name decrypt failed: {exc}")
+                if not name_plain:
+                    name_plain = row.contact_name_search  # already lowercased
+                if name_plain:
+                    row.contact_name_hash = compute_pii_hash(name_plain, "name")
+                    changed = True
+
             if changed:
                 updated += 1
+            else:
+                # All three source columns either NULL or undecryptable
+                # with no fallback — nothing we can do for this row.
+                skipped_no_source += 1
 
         db.commit()
-        logger.info(f"  processed {offset + len(batch):,} rows · backfilled {updated:,} so far")
+        logger.info(
+            f"  processed {offset + len(batch):,} rows · "
+            f"backfilled {updated:,} · skipped {skipped_no_source:,} · "
+            f"decrypt_errors {decrypt_errors:,}"
+        )
         offset += batch_size
 
-    logger.info(f"Done — backfilled {updated:,} rows.")
+    logger.info(
+        f"Done — backfilled {updated:,} rows. "
+        f"(skipped {skipped_no_source:,} unsalvageable, "
+        f"{decrypt_errors:,} silent decrypt errors)"
+    )
     return updated
 
 
