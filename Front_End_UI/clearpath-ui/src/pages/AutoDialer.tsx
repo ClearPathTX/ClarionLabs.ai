@@ -52,6 +52,7 @@ import {
   BarChart3,
   ArrowUpDown,
   PhoneForwarded,
+  Power,
   Mic,
   MicOff,
   Wifi,
@@ -860,13 +861,21 @@ export const AutoDialer = () => {
   const [selectedFacility, setSelectedFacility] = useState<FacilityDetail | null>(null)
   const [showRepAssignmentModal, setShowRepAssignmentModal] = useState(false)
   const [facilitySearchTerm, setFacilitySearchTerm] = useState('')
-  const [facilityFilter, setFacilityFilter] = useState<'all' | 'active' | 'inactive'>('all')
+  const [facilityFilter, setFacilityFilter] = useState<'all' | 'active' | 'disabled'>('active')
   const [selectedRepsForAssignment, setSelectedRepsForAssignment] = useState<Set<number>>(new Set())
   const [repsWithStatus, setRepsWithStatus] = useState<RepWithStatus[]>([])
   const [repAssignmentLoading, _setRepAssignmentLoading] = useState(false)
   const [editingTransferFacility, setEditingTransferFacility] = useState<string | null>(null)
   const [transferNumberInput, setTransferNumberInput] = useState('')
   const [savingTransferNumber, setSavingTransferNumber] = useState(false)
+  // External (rep-initiated) transfer number edit state — separate from the
+  // CTM number edit state above because the two fields can be edited
+  // independently and key off the facility id rather than name.
+  const [editingExternalTransferFacility, setEditingExternalTransferFacility] = useState<string | null>(null)
+  const [externalTransferNumberInput, setExternalTransferNumberInput] = useState('')
+  const [savingExternalTransferNumber, setSavingExternalTransferNumber] = useState(false)
+  // Facility id currently being enabled/disabled (drives the spinner on the toggle).
+  const [togglingFacilityId, setTogglingFacilityId] = useState<string | null>(null)
 
   // History Tab State
   const [historyData, setHistoryData] = useState<any[]>([])
@@ -2854,7 +2863,11 @@ export const AutoDialer = () => {
   const fetchFacilitiesData = async (scope: 'admin' | 'my' = 'admin') => {
     setFacilitiesLoading(true)
     try {
-      const path = scope === 'my' ? '/auto-dialer/facilities/my-assigned' : '/auto-dialer/facilities/all'
+      // Admin scope needs include_inactive=true so the Disabled tab can show
+      // facilities that have been turned off. Server-side default is active-only.
+      const path = scope === 'my'
+        ? '/auto-dialer/facilities/my-assigned'
+        : '/auto-dialer/facilities/all?include_inactive=true'
       const res = await apiFetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
@@ -2925,6 +2938,68 @@ export const AutoDialer = () => {
       toast.error(err.message || 'Failed to update transfer number')
     } finally {
       setSavingTransferNumber(false)
+    }
+  }
+
+  const handleSaveExternalTransferNumber = async (facility: FacilityDetail) => {
+    const number = externalTransferNumberInput.trim()
+    if (!number) {
+      toast.error('Transfer number cannot be empty')
+      return
+    }
+    setSavingExternalTransferNumber(true)
+    try {
+      const res = await apiFetch(
+        `${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(facility.id)}`,
+        {
+          method: 'PUT',
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ external_transfer_number: number }),
+        }
+      )
+      if (res.ok) {
+        setFacilitiesData(prev => prev.map(f =>
+          f.id === facility.id ? { ...f, external_transfer_number: number } : f
+        ))
+        setEditingExternalTransferFacility(null)
+        setExternalTransferNumberInput('')
+        toast.success(`Transfer number updated for ${facility.name}`)
+      } else {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.detail || 'Failed to update transfer number')
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update transfer number')
+    } finally {
+      setSavingExternalTransferNumber(false)
+    }
+  }
+
+  const handleToggleFacilityActive = async (facility: FacilityDetail) => {
+    const nextState = !facility.is_active
+    setTogglingFacilityId(facility.id)
+    try {
+      const res = await apiFetch(
+        `${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(facility.id)}`,
+        {
+          method: 'PUT',
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ is_active: nextState }),
+        }
+      )
+      if (res.ok) {
+        setFacilitiesData(prev => prev.map(f =>
+          f.id === facility.id ? { ...f, is_active: nextState } : f
+        ))
+        toast.success(`${facility.name} ${nextState ? 'enabled' : 'disabled'}`)
+      } else {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.detail || 'Failed to update facility')
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update facility')
+    } finally {
+      setTogglingFacilityId(null)
     }
   }
 
@@ -3065,9 +3140,11 @@ export const AutoDialer = () => {
       facility.npi?.includes(facilitySearchTerm)
     const matchesFilter = facilityFilter === 'all' ||
       (facilityFilter === 'active' && facility.is_active) ||
-      (facilityFilter === 'inactive' && !facility.is_active)
+      (facilityFilter === 'disabled' && !facility.is_active)
     return matchesSearch && matchesFilter
   })
+
+  const disabledFacilityCount = facilitiesData.filter(f => !f.is_active).length
 
   // Open rep assignment modal
   const handleOpenRepAssignment = (facility: FacilityDetail) => {
@@ -5789,15 +5866,9 @@ export const AutoDialer = () => {
                   />
                 </div>
 
-                {/* Filter chips */}
+                {/* Filter tabs — Active is default; Disabled is the dedicated
+                    bucket for facilities that have been turned off. */}
                 <div className="dialer-chip-row">
-                  <button
-                    type="button"
-                    onClick={() => setFacilityFilter('all')}
-                    className={`dialer-chip${facilityFilter === 'all' ? ' active' : ''}`}
-                  >
-                    All
-                  </button>
                   <button
                     type="button"
                     onClick={() => setFacilityFilter('active')}
@@ -5807,10 +5878,22 @@ export const AutoDialer = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFacilityFilter('inactive')}
-                    className={`dialer-chip${facilityFilter === 'inactive' ? ' active' : ''}`}
+                    onClick={() => setFacilityFilter('all')}
+                    className={`dialer-chip${facilityFilter === 'all' ? ' active' : ''}`}
                   >
-                    Inactive
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFacilityFilter('disabled')}
+                    className={`dialer-chip${facilityFilter === 'disabled' ? ' active' : ''}`}
+                  >
+                    Disabled
+                    {disabledFacilityCount > 0 && (
+                      <span style={{ marginLeft: 6, color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11 }}>
+                        {disabledFacilityCount}
+                      </span>
+                    )}
                   </button>
                 </div>
 
@@ -6096,17 +6179,83 @@ export const AutoDialer = () => {
                       </div>
 
                       {/* External Transfer Number */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                        <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
-                        <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                          Transfer
-                        </span>
-                        {facility.external_transfer_number ? (
-                          <span className="dialer-num" style={{ color: 'var(--ink)' }}>
-                            {formatPhoneDisplay(facility.external_transfer_number)}
-                          </span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 13,
+                          minHeight: 28,
+                        }}
+                      >
+                        {editingExternalTransferFacility === facility.id ? (
+                          <>
+                            <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
+                            <input
+                              type="text"
+                              value={externalTransferNumberInput}
+                              onChange={(e) => setExternalTransferNumberInput(e.target.value)}
+                              placeholder="+18441234567"
+                              className="dialer-input"
+                              style={{ flex: 1, padding: '6px 10px', fontSize: 12.5, fontFamily: 'var(--f-mono)', color: 'var(--ink)' }}
+                              autoFocus
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveExternalTransferNumber(facility)
+                                if (e.key === 'Escape') {
+                                  setEditingExternalTransferFacility(null)
+                                  setExternalTransferNumberInput('')
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveExternalTransferNumber(facility)}
+                              disabled={savingExternalTransferNumber}
+                              className="dialer-btn-icon"
+                              style={{ width: 32, height: 32, color: 'var(--ok)' }}
+                              title="Save"
+                            >
+                              {savingExternalTransferNumber ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExternalTransferFacility(null)
+                                setExternalTransferNumberInput('')
+                              }}
+                              className="dialer-btn-icon"
+                              style={{ width: 32, height: 32 }}
+                              title="Cancel"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
                         ) : (
-                          <span style={{ color: 'var(--accent-2)', fontStyle: 'italic', fontSize: 12 }}>Missing</span>
+                          <>
+                            <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
+                            <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                              Transfer
+                            </span>
+                            {facility.external_transfer_number ? (
+                              <span className="dialer-num" style={{ color: 'var(--ink)' }}>
+                                {formatPhoneDisplay(facility.external_transfer_number)}
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--accent-2)', fontStyle: 'italic', fontSize: 12 }}>Missing</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExternalTransferFacility(facility.id)
+                                setExternalTransferNumberInput(facility.external_transfer_number || '')
+                              }}
+                              className="dialer-btn-icon"
+                              style={{ width: 28, height: 28, marginLeft: 'auto' }}
+                              title="Edit transfer number"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </div>
 
@@ -6146,14 +6295,32 @@ export const AutoDialer = () => {
 
                       {/* Action Buttons — anchored to the card bottom by the
                           flex: 1 reps section above. */}
-                      <div className="dialer-facility-foot">
+                      <div className="dialer-facility-foot" style={{ display: 'flex', gap: 8 }}>
                         <button
                           type="button"
                           onClick={() => handleOpenRepAssignment(facility)}
-                          className="dialer-btn dialer-btn-primary dialer-btn-block"
+                          className="dialer-btn dialer-btn-primary"
+                          style={{ flex: 1 }}
                         >
                           <UserPlus className="w-4 h-4" />
                           Assign Reps
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFacilityActive(facility)}
+                          disabled={togglingFacilityId === facility.id}
+                          className="dialer-btn dialer-btn-secondary"
+                          style={{
+                            color: facility.is_active ? 'var(--accent-2)' : 'var(--ok)',
+                          }}
+                          title={facility.is_active ? 'Disable facility' : 'Enable facility'}
+                        >
+                          {togglingFacilityId === facility.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Power className="w-4 h-4" />
+                          )}
+                          {facility.is_active ? 'Disable' : 'Enable'}
                         </button>
                       </div>
                     </div>
@@ -6189,9 +6356,9 @@ export const AutoDialer = () => {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span className="dialer-pill dialer-pill-mute" style={{ padding: '2px 8px', fontSize: 9 }}>
-                  Inactive
+                  Disabled
                 </span>
-                <span>facility disabled</span>
+                <span>facility turned off</span>
               </div>
             </div>
           </div>
