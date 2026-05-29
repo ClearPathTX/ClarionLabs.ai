@@ -181,7 +181,7 @@ const PatientQuickRef = ({ phone, email, address, city, state, zip }: PatientQui
 
   return (
     <aside
-      className="hidden xl:block fixed right-4 top-32 z-30 w-64 rounded-lg border border-(--hairline) bg-(--surface-2)/95 backdrop-blur-sm p-4 space-y-3 shadow-lg"
+      className="hidden xl:block fixed right-4 top-[22rem] z-30 w-64 rounded-lg border border-(--hairline) bg-(--surface-2)/95 backdrop-blur-sm p-4 space-y-3 shadow-lg"
       aria-label="Patient Quick Reference"
     >
       <h3 className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-semibold border-b border-(--hairline) pb-2">
@@ -967,7 +967,13 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 {/* LEFT — Identity + ownership/handoff */}
                 <div className="space-y-4">
-                  <EditableField label="Account Name" value={lead.facility_name || lead.contact_name} fieldKey="facility_name" onSave={handleFieldSave} />
+                  {/* Account Name = facility/account, NOT the patient. Fall
+                      back to "—" (rendered empty by EditableField) when
+                      facility_name is null instead of leaking contact_name
+                      into the field — that fallback confused reps because
+                      Account Name should describe the org/facility, not the
+                      person (Flagler client feedback 2026-05-29 verification). */}
+                  <EditableField label="Account Name" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
                   <div>
                     <label className="block text-xs font-medium text-(--ink-soft) mb-1">Opportunity ID</label>
                     <p className="text-sm text-(--ink) font-mono px-3 py-2 bg-(--surface-3)/40 rounded-lg border border-(--hairline-2)/30">
@@ -1189,8 +1195,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 to display names. */}
             <CollapsibleSection title="Manager" icon={<Shield className="w-5 h-5" />} accentColor="purple">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Pending / Approved / Denied" />
-                <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Pending / Approved / Denied" />
+                <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Select VOB approval status" />
+                <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Select PA approval status" />
                 <EditableField label="VOB Approved/Denied By" value={resolveUserName(lead.vob_approved_denied_by_user_id)} fieldKey="vob_approved_denied_by_user_id" onSave={handleFieldSave} disabled />
                 <EditableField label="PA Reviewed By" value={resolveUserName(lead.pa_reviewed_by_user_id)} fieldKey="pa_reviewed_by_user_id" onSave={handleFieldSave} disabled />
                 <EditableField label="VOB Denial Reason" value={lead.vob_denial_reason} fieldKey="vob_denial_reason" onSave={handleFieldSave} type="textarea" />

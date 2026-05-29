@@ -109,6 +109,18 @@ export const EditableField: React.FC<EditableFieldProps> = ({
     if (fieldType === 'url' && typeof val === 'string') {
       return val.length > 40 ? val.substring(0, 40) + '...' : val
     }
+    // Select fields: show the human-friendly picklist label, not the raw
+    // machine value (e.g. "Needs F/U" instead of "needs_followup"). Fall back
+    // to the raw value if no matching option (which can happen for
+    // legacy/migrated data). Flagler 2026-05-29 verification flagged
+    // `needs_followup` showing in read mode where the badge above the page
+    // shows the friendly label — fix is to look up the label here too.
+    if (fieldType === 'select' && typeof val === 'string') {
+      const match = options.find((opt) => opt.value === val)
+      if (match) return match.label
+      // Pretty up snake_case fallback so unmapped values still read cleanly.
+      return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    }
     return String(val)
   }
 
