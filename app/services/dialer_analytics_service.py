@@ -316,15 +316,20 @@ def get_facility_breakdown(
     Per-facility call + lead breakdown for the date range.
 
     Every column is date-scoped to [d_start, d_end]:
-      - total_calls / transfers: count of dialer_call_attempts where
-        started_at falls in the range.
-      - total_leads: leads CREATED in the range (created_time with
-        created_at fallback — same field the dialer uses for age groups).
-      - claimed_leads: leads CLAIMED in the range (claimed_at in range).
-        Independent of when the lead was created — a lead created last
+      - total_calls: count of dialer_call_attempts where started_at falls
+        in the range.
+      - connected_calls / connection_rate: subset of total_calls where
+        the call was answered and talk_time >= MIN_TALK_SECONDS.
+      - transfers / transfer_rate: subset of total_calls where the rep
+        initiated a blind or warm transfer (outcome='external_transfer').
+      - total_leads: COUNT(DISTINCT dca.lead_id) for the range — i.e. the
+        number of UNIQUE leads dialed at this facility today. A lead
+        called five times counts once. This is the denominator that
+        makes claim_rate read as "what fraction of leads we actually
+        worked today did we claim today."
+      - claimed_leads: leads CLAIMED in the range (claimed_at in range),
+        independent of when the lead was created. A lead created last
         month and claimed today counts toward today's claim total.
-      - new_leads: leads created in the range that are still in
-        dialer_status='new' (un-worked backlog from the range).
 
     `dialer_call_attempts.facility_name` was previously NULL on rows
     written by the live dialer (fixed 2026-05-29 + migration 226
@@ -339,6 +344,7 @@ def get_facility_breakdown(
     call_rows = db.query(
         facility_expr,
         func.count(DCA.id).label('total_calls'),
+        func.count(func.distinct(DCA.lead_id)).label('unique_leads'),
         func.sum(is_transfer_case(DCA)).label('transfers'),
         func.sum(_is_connected_case()).label('connected'),
     ).outerjoin(
@@ -348,32 +354,18 @@ def get_facility_breakdown(
     ).group_by(facility_expr).having(facility_expr != None).all()
 
     facility_calls = {
-        r.facility_name: (r.total_calls, r.transfers or 0, r.connected or 0)
+        r.facility_name: (
+            r.total_calls,
+            r.transfers or 0,
+            r.connected or 0,
+            r.unique_leads or 0,
+        )
         for r in call_rows
     }
 
-    # Leads created in the date range, grouped by facility.
-    # `total_leads`, `new_leads` both date-scope on creation. Use COALESCE
-    # of created_time/created_at to match the dialer's effective-created
-    # convention (Meta Ads submission time falls back to DB insert time).
-    effective_created = func.coalesce(
-        PowerDialerLead.created_time, PowerDialerLead.created_at
-    )
-    created_rows = db.query(
-        PowerDialerLead.facility_name,
-        func.count(PowerDialerLead.id).label('total'),
-        func.sum(case((PowerDialerLead.dialer_status == 'new', 1), else_=0)).label('new_leads'),
-    ).filter(
-        PowerDialerLead.organization_id == org_id,
-        PowerDialerLead.facility_name != None,
-        effective_created >= start_dt,
-        effective_created < end_dt,
-    ).group_by(PowerDialerLead.facility_name).all()
-    created_map = {r.facility_name: r for r in created_rows}
-
     # Leads CLAIMED in the date range, grouped by facility. Independent
-    # from creation — a lead claimed today but created last month still
-    # counts as a claim today.
+    # from when the lead was created — a lead claimed today but created
+    # last month still counts as a claim today.
     claimed_rows = db.query(
         PowerDialerLead.facility_name,
         func.count(PowerDialerLead.id).label('claimed'),
@@ -385,16 +377,11 @@ def get_facility_breakdown(
     ).group_by(PowerDialerLead.facility_name).all()
     claimed_map = {r.facility_name: r.claimed for r in claimed_rows}
 
-    all_facilities = (
-        set(facility_calls.keys()) | set(created_map.keys()) | set(claimed_map.keys())
-    )
+    all_facilities = set(facility_calls.keys()) | set(claimed_map.keys())
 
     result = []
     for fac in all_facilities:
-        calls, transfers, connected = facility_calls.get(fac, (0, 0, 0))
-        created_info = created_map.get(fac)
-        total_leads = created_info.total if created_info else 0
-        new_leads = (created_info.new_leads if created_info else 0) or 0
+        calls, transfers, connected, unique_leads = facility_calls.get(fac, (0, 0, 0, 0))
         claimed_leads = claimed_map.get(fac, 0)
 
         result.append({
@@ -404,10 +391,9 @@ def get_facility_breakdown(
             "connection_rate": _safe_rate(connected, calls),
             "transfers": transfers,
             "transfer_rate": _safe_rate(transfers, calls),
-            "total_leads": total_leads,
+            "total_leads": unique_leads,
             "claimed_leads": claimed_leads,
-            "claim_rate": _safe_rate(claimed_leads, total_leads),
-            "new_leads": new_leads,
+            "claim_rate": _safe_rate(claimed_leads, unique_leads),
         })
 
     result.sort(key=lambda x: x["total_calls"], reverse=True)

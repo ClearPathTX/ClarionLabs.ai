@@ -88,10 +88,10 @@ export interface FacilityBreakdownEntry {
   connection_rate: number
   transfers: number
   transfer_rate: number
+  // total_leads = unique leads dialed in range (COUNT DISTINCT lead_id).
   total_leads: number
   claimed_leads: number
   claim_rate: number
-  new_leads: number
 }
 
 export interface HourlyHeatmapEntry {

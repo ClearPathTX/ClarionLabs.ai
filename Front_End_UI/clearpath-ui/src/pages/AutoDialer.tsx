@@ -7398,7 +7398,7 @@ export const AutoDialer = () => {
                     <table className="dialer-table">
                       <thead>
                         <tr>
-                          {['Facility', 'Calls', 'Connected', 'Connect %', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
+                          {['Facility', 'Calls', 'Connected', 'Connect %', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %'].map(h => (
                             <th key={h}>{h}</th>
                           ))}
                         </tr>
@@ -7435,11 +7435,6 @@ export const AutoDialer = () => {
                                 </div>
                                 <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{fac.claim_rate}%</span>
                               </div>
-                            </td>
-                            <td>
-                              <span className={fac.new_leads > 0 ? 'dialer-badge warn' : 'dialer-badge'}>
-                                {fac.new_leads}
-                              </span>
                             </td>
                           </tr>
                         ))}
