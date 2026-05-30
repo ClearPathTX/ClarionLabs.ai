@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from loguru import logger
 from sqlalchemy import func, cast, Date, distinct, case, text, Integer as IntType
 from sqlalchemy.orm import Session
@@ -29,6 +29,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import CallLevelData, Organization, OrganizationMember, User
 from app.services.cache_service import cache_get, cache_set, generate_cache_key
+from app.services.facility_resolver import FacilityResolver
 
 router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
@@ -82,6 +83,23 @@ def _resolve_scope(
     return org_id, None
 
 
+def _resolve_facility_scope(x_facility_id: Optional[str]) -> Optional[str]:
+    """Normalize the X-Facility-Id header to a facility_id or None.
+
+    Epic 12 Phase B — mirrors synth_report_api / dashboard scope resolution.
+    'all' / 'aggregate' / '*' / '' / whitespace → None (org-aggregate, no
+    facility filter). `apiFetch` attaches this header from the global facility
+    selector or the per-view ?facility= override, so CTM honors both without
+    extra query params.
+    """
+    if x_facility_id is None:
+        return None
+    raw = x_facility_id.strip()
+    if not raw or raw.lower() in {"all", "aggregate", "*"}:
+        return None
+    return raw
+
+
 def _resolve_org_tz(db: Session, org_id: str) -> str:
     """Fetch the IANA timezone configured on the organization's settings."""
     from app.models.sqlalchemy_models import Organization
@@ -126,11 +144,22 @@ def _base_filters(
     org_id: str,
     client: Optional[str],
     tz_name: str = "America/New_York",
+    *,
+    db: Optional[Session] = None,
+    facility_id: Optional[str] = None,
 ):
     """Build base filter list: org scope + inbound + date range + no dialer data.
 
     Date boundaries are converted from the org TZ to UTC in Python so the
     index on call_datetime is used directly (sargable).
+
+    Epic 12 Phase B — when `facility_id` is set (a specific facility is in
+    scope), a CTM tracking-number clause is appended so the query only returns
+    that facility's calls. `call_level_data.tracking_number IN (<facility's
+    numbers>)`, or a `__no_ctm__` sentinel when the facility has none (zero
+    rows, never an org-wide leak). `facility_id=None` (all-facilities) adds no
+    clause. Requires `db` to build the resolver; callers that pass a
+    facility_id must also pass db.
     """
     start_utc = _local_to_utc(start, tz_name)
     end_utc = _local_to_utc(end + timedelta(days=1), tz_name)
@@ -144,6 +173,14 @@ def _base_filters(
     ]
     if client:
         filters.append(func.lower(CallLevelData.source).like(f"%{client.lower()}%"))
+    if facility_id is not None and db is not None:
+        resolver = FacilityResolver(db, org_id, prewarmed=False)
+        numbers = resolver.get_facility_tracking_numbers(facility_id)
+        if numbers:
+            filters.append(CallLevelData.tracking_number.in_(numbers))
+        else:
+            # Facility has no CTM numbers — zero rows, never the org's data.
+            filters.append(CallLevelData.tracking_number == "__no_ctm__")
     return filters
 
 
@@ -189,6 +226,12 @@ async def get_ctm_clients(
     """Return distinct client names derived from the source column.
 
     Only available to internal users. SaaS users are auto-scoped to their org.
+
+    Intentionally org-level (NOT facility-scoped): this is the client-selector
+    dropdown source for internal users — facility scoping it would hide
+    clients the user can otherwise select. Mirrors how synth_report_api leaves
+    /filter-options org-level. The data endpoints (/kpis, /all, etc.) ARE
+    facility-scoped.
     """
     if not _is_internal_user(current_user, db):
         return []  # SaaS users don't need the client list
@@ -242,12 +285,16 @@ async def get_ctm_kpis(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Aggregate KPI metrics from call_level_data (single query)."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         row = db.query(
@@ -305,12 +352,16 @@ async def get_volume_trend(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Daily call volume over the date range."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -355,12 +406,16 @@ async def get_call_status(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Breakdown by call_status field."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -401,12 +456,16 @@ async def get_call_outcomes(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Breakdown by call_outcome field."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -448,12 +507,16 @@ async def get_tracking_sources(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Performance by tracking_source."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -500,12 +563,16 @@ async def get_tracking_numbers(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Performance by tracking_number."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -552,12 +619,16 @@ async def get_top_keywords(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Top keywords by call volume."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -597,15 +668,31 @@ def _get_agent_wait_times(
     start: date,
     end: date,
     resolved_client: Optional[str],
+    facility_id: Optional[str] = None,
 ) -> dict[str, int]:
     """Compute per-agent wait time using window functions (cached 5 min).
 
     Uses raw SQL with LAG() to find gaps between consecutive calls per agent.
     Gaps > 10 min are excluded (breaks/off-hours).
+
+    Epic 12 Phase B — when `facility_id` is set, restricts to the facility's
+    CTM tracking numbers (resolved via the FacilityResolver cache) so the
+    wait-time window is computed only over that facility's calls. The facility
+    is part of the cache key so a scoped request never serves an org-wide
+    cached result. A facility with no numbers yields zero agents.
     """
+    facility_numbers: Optional[list[str]] = None
+    if facility_id is not None:
+        resolver = FacilityResolver(db, org_id, prewarmed=False)
+        facility_numbers = resolver.get_facility_tracking_numbers(facility_id)
+        if not facility_numbers:
+            # No numbers mapped → no calls for this facility.
+            return {}
+
     cache_key = generate_cache_key(
         "ctm:agent_wait",
-        org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        org=org_id, start=start.isoformat(), end=end.isoformat(),
+        client=resolved_client or "", facility=facility_id or "all",
     )
     cached = cache_get(cache_key)
     if cached is not None:
@@ -630,6 +717,7 @@ def _get_agent_wait_times(
               AND call_datetime < :end_utc
               AND agent_name IS NOT NULL AND agent_name != ''
               {client_filter}
+              {facility_filter}
         ),
         gaps AS (
             SELECT agent_name,
@@ -641,6 +729,7 @@ def _get_agent_wait_times(
         FROM gaps GROUP BY agent_name
     """.format(
         client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
+        facility_filter="AND tracking_number = ANY(:facility_numbers)" if facility_numbers else "",
     ))
     params: dict = {
         "org_id": org_id, "outbound_pat": "%outbound%",
@@ -649,6 +738,8 @@ def _get_agent_wait_times(
     }
     if resolved_client:
         params["client_pat"] = f"%{resolved_client.lower()}%"
+    if facility_numbers:
+        params["facility_numbers"] = facility_numbers
 
     wait_rows = db.execute(wait_sql, params).fetchall()
     result = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
@@ -664,12 +755,16 @@ async def get_agent_performance(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Call metrics grouped by agent_name, including idle wait time between calls."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -689,7 +784,10 @@ async def get_agent_performance(
             .all()
         )
 
-        wait_by_agent = _get_agent_wait_times(db, org_id, start, end, resolved_client)
+        wait_by_agent = _get_agent_wait_times(
+            db, org_id, start, end, resolved_client,
+            facility_id=_resolve_facility_scope(x_facility_id),
+        )
 
         return [
             {
@@ -726,12 +824,16 @@ async def get_geo_distribution(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Call distribution by state."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -776,12 +878,16 @@ async def get_attribution(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """UTM / GA attribution breakdown from call records."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         utm_rows = (
@@ -841,12 +947,16 @@ async def get_first_call_analysis(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """First-time vs repeat caller analysis."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         rows = (
@@ -898,12 +1008,16 @@ async def get_recent_calls(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Paginated recent call log with key fields."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     if call_status:
         f.append(CallLevelData.call_status == call_status)
@@ -993,12 +1107,16 @@ async def get_likelihood_distribution(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Distribution of CTM likelihood scores (0-100) in buckets of 10."""
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+    )
 
     try:
         bucket_expr = case(
@@ -1041,6 +1159,7 @@ async def get_agent_profile(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Full profile for a single agent: KPIs, daily trend, status breakdown,
     top keywords, top sources, geo, hourly heatmap, and recent calls.
@@ -1052,17 +1171,23 @@ async def get_agent_profile(
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
 
-    # Check cache first
+    # Check cache first. Facility is part of the key (Epic 12 Phase B) so a
+    # facility-scoped request never serves an org-wide cached profile.
+    facility_id = _resolve_facility_scope(x_facility_id)
     cache_key = generate_cache_key(
         "ctm:agent_profile",
         org=org_id, agent=agent_name,
         start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        facility=facility_id or "all",
     )
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
 
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=facility_id,
+    )
     f.append(CallLevelData.agent_name == agent_name)
 
     try:
@@ -1366,6 +1491,7 @@ async def get_all_dashboard_data(
     client: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
 ):
     """Return ALL dashboard sections in a single response.
 
@@ -1376,16 +1502,22 @@ async def get_all_dashboard_data(
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
 
-    # Check cache first
+    # Check cache first. Facility is part of the key (Epic 12 Phase B) so a
+    # facility-scoped request never serves an org-wide cached dashboard.
+    facility_id = _resolve_facility_scope(x_facility_id)
     cache_key = generate_cache_key(
         "ctm:all",
         org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        facility=facility_id or "all",
     )
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
 
-    f = _base_filters(start, end, org_id, resolved_client, tz_name)
+    f = _base_filters(
+        start, end, org_id, resolved_client, tz_name,
+        db=db, facility_id=facility_id,
+    )
 
     try:
         # ── KPIs: one query instead of six ────────────────────────────
@@ -1558,7 +1690,10 @@ async def get_all_dashboard_data(
             .all()
         )
 
-        wait_by_agent = _get_agent_wait_times(db, org_id, start, end, resolved_client)
+        wait_by_agent = _get_agent_wait_times(
+            db, org_id, start, end, resolved_client,
+            facility_id=_resolve_facility_scope(x_facility_id),
+        )
 
         agents = [
             {
