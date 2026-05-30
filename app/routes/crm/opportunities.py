@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, asc, or_, and_, func
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
+from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access, is_admin_user
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMOpportunity, CRMPicklistValue, OpportunityContactRole
 from app.models.sqlalchemy_models import CRMEnhancement
@@ -925,6 +925,42 @@ async def opportunities_by_stage(
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
 
+    # 2026-05-29 perf rewrite. Original query did a Seq Scan over all
+    # crm_enhancement rows because the inline lead_id NOT LIKE 'SF-IMPORT-%'
+    # predicate isn't index-coverable at Flagler scale (~750-1100ms).
+    # The migration-228 is_pipeline_visible generated column + the partial
+    # index ix_crm_enh_pipeline_recent now satisfy the same filter shape
+    # via Index Only Scan. Keeping the SF-IMPORT exclusion as a residual
+    # filter — those rows can still slip in if their status is workable —
+    # but after the partial index narrows the candidate set to ~95k rows,
+    # checking them inline is cheap.
+    #
+    # Plus a 60s Redis cache. Stage counts populate the kanban summary bar
+    # which redraws on every leads-list visit; cache spares the GROUP BY
+    # on repeat visits. Cache key includes the rep's user id + facility-
+    # admin flag so reps with different facility scoping don't share each
+    # other's counts.
+    cache_key = f"opps_stage_counts:{org_id}:{1 if is_admin_user(auth, db) else 0}:{auth.id if auth else 'apikey'}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        # Recompute labels from the org's picklist in case the picklist
+        # changed since we cached (cheap — no DB round trip for the agg).
+        merged = {stage: {"count": 0, "total_amount": 0.0} for stage in CANONICAL_PIPELINE_STAGES}
+        for status, count, total_amount in cached:
+            label = normalize_status_to_stage(status, status_to_label)
+            if label is None or label not in merged:
+                continue
+            merged[label]["count"] += count
+            if total_amount:
+                merged[label]["total_amount"] += float(total_amount)
+        return [
+            {"stage_name": stage, "count": merged[stage]["count"], "total_amount": merged[stage]["total_amount"]}
+            for stage in CANONICAL_PIPELINE_STAGES
+        ]
+
+    # Live aggregate. is_pipeline_visible narrows the scan to the ~95k
+    # workable rows via ix_crm_enh_pipeline_recent; the SF-IMPORT
+    # residual filter checks the leftover candidates in a quick post-pass.
     stage_q = (
         db.query(
             CRMEnhancement.status,
@@ -933,12 +969,27 @@ async def opportunities_by_stage(
         )
         .filter(
             CRMEnhancement.organization_id == org_id,
+            CRMEnhancement.is_pipeline_visible.is_(True),
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
             ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
         )
     )
     stage_q = apply_facility_filter(stage_q, auth, db, CRMEnhancement)
     rows = stage_q.group_by(CRMEnhancement.status).all()
+
+    # Cache the raw (status, count, total_amount) tuples. We don't cache
+    # the final labelled response because the picklist mapping can change
+    # independently of the underlying counts — recomputing labels from
+    # cached counts is a few hundred microseconds vs. recomputing the
+    # whole GROUP BY at ~1s.
+    try:
+        cache_set(
+            cache_key,
+            [(r.status, int(r.count), float(r.total_amount or 0.0)) for r in rows],
+            ttl_seconds=60,
+        )
+    except Exception as cache_err:
+        logger.warning(f"[opps_stage_counts] cache write failed: {cache_err}")
 
     # Normalize every raw status into a canonical pipeline stage.
     # Rows that don't map to a canonical stage are excluded from the pipeline view.
