@@ -8,7 +8,7 @@ import {
   Mail, ArrowRight,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from '../components/crm'
-import { crmApi, contactApi } from '../services/crmApi'
+import { crmApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
 import { usePicklists } from '../hooks/usePicklists'
 import { CRMProvider, useCRM } from '../contexts/CRMContext'
@@ -226,36 +226,39 @@ const CRMHomeInner = () => {
 
     ;(async () => {
       try {
-        // Pitch notes are manager-only — fetched in a separate effect that
-        // depends on isManager, so the main fetch isn't re-run when the role
-        // resolves from the default 'member' after the config API responds.
-        const [a, qa, allTasks, ts, cs, ml, spark7, stages] = await Promise.all([
-          crmApi.getAnalytics().catch(() => null),
-          crmApi.getAnalytics(quarterStart, today).catch(() => null),
-          crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
-          crmApi.getTaskStats().catch(() => null),
-          contactApi.getStats().catch(() => null),
-          crmApi.getMyLeads({ page_size: 50, owner: 'all', created: 'all' }).catch(() => null),
-          crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
-          crmApi.getOpportunitiesByStage().catch(() => []),
-        ])
+        // 2026-05-29 perf Win 4: single bundle call replaces 8 parallel
+        // fetches. Server runs all sub-queries against one DB session +
+        // benefits from each sub-call's individual caches (analytics 60s,
+        // opps_by_stage 60s, etc.). Same shape per widget as before —
+        // null fields when a sub-call errored, same as the old
+        // `.catch(() => null)` chain.
+        const bundle = await crmApi.getHomeBundle({
+          quarter_start: quarterStart,
+          today,
+          spark_from: spark7From,
+          spark_interval: 'day',
+          my_tasks_page_size: 200,
+          my_leads_page_size: 50,
+        })
         if (!cancelled) {
-          setAnalytics(a)
-          setQuarterAnalytics(qa)
-          const tasks: CRMTask[] = (allTasks as any).tasks || []
+          setAnalytics(bundle.analytics_overall as any)
+          setQuarterAnalytics(bundle.analytics_quarter as any)
+          const tasks: CRMTask[] = (bundle.my_tasks as any)?.tasks || []
           setOverdueTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done'))
           setTodaysTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done'))
-          setTaskStats(ts)
-          setContactStats(cs)
+          setTaskStats(bundle.task_stats as any)
+          setContactStats(bundle.contact_stats as any)
+          const ml = bundle.my_leads
           if (ml) {
             if ((ml as any).buckets) setMyLeadsBuckets((ml as any).buckets)
             if ((ml as any).leads) setWorklistLeads((ml as any).leads)
           }
+          const spark7 = bundle.conversion_spark7
           if (spark7 && spark7.series && spark7.series.length >= 2) {
             setSparkPipeline(spark7.series.map((p: any) => p.total_leads ?? 0))
             setSparkAdmitted(spark7.series.map((p: any) => p.admitted ?? 0))
           }
-          if (stages) setStageStats(stages)
+          if (bundle.opps_by_stage) setStageStats(bundle.opps_by_stage as any)
         }
       } finally {
         if (!cancelled) setLoading(false)

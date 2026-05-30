@@ -2277,6 +2277,60 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // CRM Home bundle (perf Win 4)
+  // =========================================================================
+  // Single round-trip replacement for the 8 parallel calls CRMHome used to
+  // fire on mount. Each sub-result mirrors the shape of the original
+  // endpoint, with null when that sub-call errored. Caller handles null
+  // the same way the old `.catch(() => null)` chain did.
+  async getHomeBundle(params: {
+    quarter_start?: string
+    today?: string
+    spark_from?: string
+    spark_interval?: 'day' | 'week' | 'month'
+    my_tasks_page_size?: number
+    my_leads_page_size?: number
+  } = {}): Promise<{
+    analytics_overall: CRMAnalytics | null
+    analytics_quarter: CRMAnalytics | null
+    my_tasks: { tasks: CRMTask[]; total?: number; has_more?: boolean } | null
+    task_stats: TaskStats | null
+    contact_stats: ContactStats | null
+    my_leads: any | null
+    conversion_spark7: { interval: string; series: Array<{ period: string; total_leads: number; contacted: number; vob_verified: number; admitted: number; contact_rate: number; vob_rate: number; admit_rate: number }> } | null
+    opps_by_stage: Array<{ stage_name: string; count: number; total_amount: number }> | null
+  }> {
+    const qs = new URLSearchParams()
+    if (params.quarter_start) qs.append('quarter_start', params.quarter_start)
+    if (params.today) qs.append('today', params.today)
+    if (params.spark_from) qs.append('spark_from', params.spark_from)
+    if (params.spark_interval) qs.append('spark_interval', params.spark_interval)
+    if (params.my_tasks_page_size) qs.append('my_tasks_page_size', String(params.my_tasks_page_size))
+    if (params.my_leads_page_size) qs.append('my_leads_page_size', String(params.my_leads_page_size))
+    const url = qs.toString()
+      ? `${this.baseUrl}/home/bundle?${qs}`
+      : `${this.baseUrl}/home/bundle`
+    const response = await apiFetch(url, { headers: this.getHeaders() })
+    if (!response.ok) {
+      // Bundle failure means the whole page would be blank if we threw —
+      // return all-nulls and let the existing per-widget null handling
+      // in CRMHome render its empty states. Less catastrophic than a
+      // top-level uncaught exception.
+      return {
+        analytics_overall: null,
+        analytics_quarter: null,
+        my_tasks: null,
+        task_stats: null,
+        contact_stats: null,
+        my_leads: null,
+        conversion_spark7: null,
+        opps_by_stage: null,
+      }
+    }
+    return response.json()
+  }
+
+  // =========================================================================
   // SELLER HUB — Signals, Quota, Narration
   // =========================================================================
 
