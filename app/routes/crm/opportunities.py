@@ -780,87 +780,112 @@ async def list_opportunities(
         else asc(sort_col).nullslast()
     )
 
-    # --- DEDUP path (2026-05-29 rewrite) ------------------------------------
+    # --- DEDUP path (2026-05-30 — scan-and-dedup-in-Python) ----------------
     # Salesforce sync creates many duplicate Lead records per real person
     # (~10% of Flagler leads have a phone_hash duplicate). When dedup is on,
-    # we collapse them by dedup_key (the stored generated column, =
-    # COALESCE(phone_hash, email_hash, name_hash) — see migration 228) and
-    # keep the most-recently-touched row per key.
+    # we collapse them by dedup_key (generated col = COALESCE(phone_hash,
+    # email_hash, name_hash) — migration 228).
     #
-    # CRITICAL PERFORMANCE NOTE: the dedup CTE includes ONLY index-coverable
-    # predicates so it can satisfy the `DISTINCT ON (dedup_key)` from
-    # ix_crm_enh_dedup_pipeline alone (org_id + dedup_key + COALESCE ordering).
-    # All other filters (search, hotlist, stage_name, lead_id NOT LIKE
-    # 'SF-IMPORT-%', status NOT IN EXCLUDED, etc.) are applied to the OUTER
-    # query AFTER dedup. Behavior: if a person's dedup-winner row is
-    # filtered out (e.g. latest status is 'admitted' but rep is in hotlist
-    # mode), that person is hidden — older rows don't fall through. This is
-    # the 2026-05-29 product call: "if their newest state is excluded, they
-    # shouldn't appear in the active-pipeline list."
+    # Why we don't use pure SQL DISTINCT ON here:
+    #   DISTINCT ON (dedup_key) ORDER BY (dedup_key, sort_col DESC, id DESC)
+    #   LIMIT 50 is 8ms (Parallel Index Scan via ix_crm_enh_dedup_pipeline),
+    #   but returns 50 rows ordered by dedup_key — not by recency. Wrapping
+    #   it in an outer ORDER BY sort_col DESC LIMIT 50 forces PG to
+    #   materialize all 378k deduped rows before the outer sort (Seq Scan +
+    #   Sort, 2.8s at Flagler scale). The previous rewrite (077ee2a6) hit
+    #   4.5s in prod, ALB-timed-out, and surfaced as CORS errors in the
+    #   browser. Validated 2026-05-30 against the prod DB.
     #
-    # Previous code (q.with_entities(...).distinct(...)) applied all filters
-    # inside the dedup pass, which prevented PG from using ix_crm_enh_dedup
-    # and forced a 3+ second Seq Scan + Sort at Flagler scale. Pinning the
-    # dedup to a narrow predicate set drops the query to ~50ms.
+    # Approach (validated 43-50ms across no-filter / hotlist / search / page-2):
+    #   1. Scan the filtered query ordered by the user's sort column
+    #      (ix_crm_enh_pipeline_recent serves this as Index Scan).
+    #   2. Fetch (id, dedup_key) for the first N = needed*overshoot rows.
+    #   3. Dedup in Python in scan order — first-seen per dedup_key wins.
+    #   4. Slice [offset:offset+page_size], re-fetch full ORM rows by id.
+    #
+    # Overshoot factor: Flagler raw:dedup ≈ 1.09:1; we use 3x as a safety
+    # pad in case a sort window contains a local cluster of same-person
+    # rows (e.g. Salesforce bulk-converted Leads that all share one
+    # lead_created_at timestamp). At max page_size=200 and page=5, scan
+    # is 200*5*3 = 3000 rows — measured 53ms.
     if dedup:
-        from sqlalchemy import func as sa_func, select
+        from sqlalchemy import func as sa_func, distinct
 
-        # Dedup CTE: minimal predicates matching ix_crm_enh_dedup_pipeline's
-        # partial WHERE clause exactly. The index satisfies DISTINCT ON +
-        # ORDER BY in one index scan.
-        deduped_ids_subq = (
-            db.query(CRMEnhancement.id)
-              .filter(
-                  CRMEnhancement.organization_id == org_id,
-                  CRMEnhancement.is_pipeline_visible.is_(True),
-                  or_(
-                      CRMEnhancement.is_deleted == False,
-                      CRMEnhancement.is_deleted.is_(None),
-                  ),
-                  CRMEnhancement.dedup_key.isnot(None),
-              )
-              .distinct(CRMEnhancement.dedup_key)
-              .order_by(
-                  CRMEnhancement.dedup_key,
-                  desc(sa_func.coalesce(
-                      CRMEnhancement.last_activity_at,
-                      CRMEnhancement.lead_created_at,
-                  )).nullslast(),
-                  desc(CRMEnhancement.id),
-              )
-              .subquery()
+        OVERSHOOT_FACTOR = 3
+        needed = page * page_size
+        scan_limit = max(needed * OVERSHOOT_FACTOR, 500)
+
+        # Step 1: scan filtered rows ordered by the user's sort, fetch only
+        # (id, dedup_key). Narrow projection lets PG serve from the partial
+        # index without a heap visit per row.
+        id_dedup_rows = (
+            q.with_entities(
+                CRMEnhancement.id,
+                CRMEnhancement.dedup_key,
+            )
+            .order_by(primary, desc(CRMEnhancement.id))
+            .limit(scan_limit)
+            .all()
         )
 
-        # Now constrain `q` (the fully-filtered query) to only the deduped ids.
-        # The dedup CTE is index-served (~50ms); the outer filter operates on
-        # the deduped set, which at Flagler scale is ~378k ids out of 428k —
-        # still a sizable set, but the COUNT now scans a temp-table of ids
-        # instead of materializing the whole DISTINCT ON.
-        q = q.filter(CRMEnhancement.id.in_(select(deduped_ids_subq.c.id)))
+        # Step 2: Python-side dedup. Rows with NULL dedup_key (no hashable
+        # PII) each stand as their own "person" — never collapsed.
+        seen_keys: set = set()
+        ordered_ids: list = []
+        for lead_id, dkey in id_dedup_rows:
+            if dkey is None:
+                ordered_ids.append(lead_id)
+                continue
+            if dkey in seen_keys:
+                continue
+            seen_keys.add(dkey)
+            ordered_ids.append(lead_id)
 
-        # Count the deduped+filtered set. Cached for 30s. Uses the same
-        # filtered query so reps see "X items" reflecting all their active
-        # filters, not just the dedup pre-count.
+        # Step 3: deduped TOTAL across the entire filtered set. Cached 30s
+        # so the 2.6s cold compute (COUNT(DISTINCT dedup_key) at Flagler
+        # scale) happens once per filter-set per cache window.
         deduped_total_key = _opps_count_cache_key(
             "deduped_total", org_id, **_count_cache_key_kwargs
         )
         total = cache_get(deduped_total_key)
         if total is None:
-            total = q.with_entities(sa_func.count(CRMEnhancement.id)).scalar()
+            distinct_keys = (
+                q.with_entities(sa_func.count(distinct(CRMEnhancement.dedup_key)))
+                 .scalar() or 0
+            )
+            null_key_count = (
+                q.with_entities(sa_func.count())
+                 .filter(CRMEnhancement.dedup_key.is_(None))
+                 .scalar() or 0
+            )
+            total = distinct_keys + null_key_count
             cache_set(deduped_total_key, total, ttl_seconds=_COUNT_CACHE_TTL_SECONDS)
 
-        # Also count the deduped-but-unfiltered set so we can show the rep
-        # "X items (raw_total - total duplicates hidden)" honestly. Same
-        # 30s cache. When dedup is on but no other filters are applied, this
-        # equals total.
-        q = q.order_by(primary, desc(CRMEnhancement.id))
-        # NB: dedup_key column is small text, dedup_ids subquery is just ids.
+        # Step 4: slice for the current page, then re-fetch full rows.
+        offset = (page - 1) * page_size
+        page_ids = ordered_ids[offset:offset + page_size]
+        if page_ids:
+            rows_by_id = {
+                row.id: row
+                for row in db.query(CRMEnhancement)
+                             .options(load_only(*_LIST_COLUMNS))
+                             .filter(CRMEnhancement.id.in_(page_ids))
+                             .all()
+            }
+            # Preserve the order_ids ordering — the IN(...) re-fetch doesn't
+            # guarantee result order.
+            leads = [rows_by_id[i] for i in page_ids if i in rows_by_id]
+        else:
+            leads = []
     else:
         total = raw_total
-        q = q.order_by(primary, desc(CRMEnhancement.id))
-
-    offset = (page - 1) * page_size
-    leads = q.offset(offset).limit(page_size).all()
+        offset = (page - 1) * page_size
+        leads = (
+            q.order_by(primary, desc(CRMEnhancement.id))
+             .offset(offset)
+             .limit(page_size)
+             .all()
+        )
 
     return {
         "opportunities": [

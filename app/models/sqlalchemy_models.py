@@ -291,6 +291,15 @@ class CRMEnhancement(Base):
     # backed by a pg_trgm GIN index (see migration 216_*).
     contact_name_search = Column(String(255), nullable=True, index=False)
 
+    # Postgres GENERATED columns (migration 228). DB-side computed; the
+    # ORM reads but never writes them.
+    #   dedup_key           = COALESCE(phone_hash, email_hash, name_hash)
+    #   is_pipeline_visible = NOT in EXCLUDED_STATUSES, NOT soft-deleted
+    # Used by list_opportunities() to dedup the leads list and skip
+    # non-pipeline rows without scanning the whole table.
+    dedup_key = Column(Text, nullable=True)
+    is_pipeline_visible = Column(Boolean, nullable=True)
+
     # Assignment & Follow-up Tracking (Feature 1.7)
     assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
     next_follow_up_at = Column(DateTime)
