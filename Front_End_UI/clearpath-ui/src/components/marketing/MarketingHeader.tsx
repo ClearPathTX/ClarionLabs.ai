@@ -45,7 +45,7 @@ const NAV: NavEntry[] = [
   { label: 'Pricing',              route: '/pricing' },
 ]
 
-export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderProps) {
+export function MarketingHeader({ onDemoClick }: MarketingHeaderProps) {
   const { COLOR } = useAuthPalette()
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
@@ -243,11 +243,11 @@ export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderP
 
           {isNarrow ? (
             <Btn kind="primary" iconRight="arrow-right" onClick={onDemoClick}>
-              {isDemoLoading ? 'Loading…' : 'Demo'}
+              Book a demo
             </Btn>
           ) : (
             <Btn kind="primary" iconRight="arrow-right" onClick={onDemoClick}>
-              {isDemoLoading ? 'Loading demo…' : 'Try the demo'}
+              Book a demo
             </Btn>
           )}
         </div>

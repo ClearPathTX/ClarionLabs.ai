@@ -51,7 +51,7 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
   ]
 
   const accountLinks: FooterLink[] = [
-    { label: 'Interactive demo', onClick: onDemoClick },
+    { label: 'Book a demo', onClick: onDemoClick },
     { label: 'Sign in',          routerTo: '/login' },
     { label: 'Create account',   routerTo: '/saas/register' },
   ]

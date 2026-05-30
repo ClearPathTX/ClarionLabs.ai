@@ -17,7 +17,7 @@ interface ClosingCallProps {
   isDemoLoading?: boolean
 }
 
-export function ClosingCall({ onDemoClick, isDemoLoading }: ClosingCallProps) {
+export function ClosingCall({ onDemoClick }: ClosingCallProps) {
   const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
   const [ref, revealed] = useReveal<HTMLDivElement>()
@@ -98,12 +98,13 @@ export function ClosingCall({ onDemoClick, isDemoLoading }: ClosingCallProps) {
             maxWidth: '54ch',
           }}
         >
-          Open the demo. Walk the morning briefing, the Analyst, and the admissions
-          queue with seeded data. No signup, no card, ninety seconds in.
+          See how Clarion stitches your morning briefing, the Analyst, and the
+          admissions queue into one signal. We'll walk you through a working
+          deployment in thirty minutes.
         </p>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', justifyContent: 'center' }}>
           <Btn kind="primary" iconRight="arrow-right" onClick={onDemoClick}>
-            {isDemoLoading ? 'Loading demo…' : 'Try the interactive demo'}
+            Book a demo
           </Btn>
           <Btn kind="secondary" onClick={() => navigate('/login')}>
             Sign in
