@@ -28,6 +28,44 @@ from app.db.session import get_db
 from app.models.crm_models import CRMPicklistValue
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.services.cache_service import cache_get, cache_set, cache_delete
+
+
+# 2026-05-29 Win 3 — Smart seed cache.
+#
+# Every CRM page mount hits GET /picklists which unconditionally invokes
+# seed_org_picklists(). On an already-seeded org, that function does ~150
+# rows of DB reads, walks all 19 default picklists, checks renames /
+# deactivates / default-flips, and returns without writing anything. At
+# Flagler scale this adds ~100ms to every page navigation in the CRM.
+#
+# Caching strategy: after seed_org_picklists() runs and concludes no
+# changes were needed, set a Redis flag "this org's picklists are at
+# canonical state" with a 5-minute TTL. Next call short-circuits the
+# whole function before touching the DB.
+#
+# Cache is invalidated explicitly by any picklist mutation route (POST /
+# PATCH / DELETE / /seed) so admin edits take effect immediately, and
+# implicitly by the TTL so out-of-band DB edits self-heal within 5 min.
+_PICKLIST_SEED_FRESH_TTL_SECONDS = 300
+
+
+def _picklist_seed_fresh_key(org_id: str) -> str:
+    return f"crm_picklist_seed_fresh:{org_id}"
+
+
+def invalidate_picklist_seed_cache(org_id: Optional[str]) -> None:
+    """Bust the 'this org is already at canonical state' marker.
+
+    Called by every picklist mutation endpoint. Safe to call with
+    org_id=None — turns into a no-op.
+    """
+    if not org_id:
+        return
+    try:
+        cache_delete(_picklist_seed_fresh_key(org_id))
+    except Exception as exc:
+        logger.warning(f"[picklists] cache invalidate failed for org {org_id}: {exc}")
 
 
 router = APIRouter(tags=["CRM - Picklists"])
@@ -318,7 +356,15 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     position. Used when the seed order is load-bearing for UI ordering.
 
     Returns the number of new values inserted.
+
+    Short-circuit (2026-05-29 Win 3): if Redis says this org is already at
+    canonical state (set 5 min ago after a no-op run), we skip every DB
+    read and return 0. Any picklist mutation route invalidates this flag
+    so admin edits take effect immediately.
     """
+    if cache_get(_picklist_seed_fresh_key(org_id)) is not None:
+        return 0
+
     existing = (
         db.query(CRMPicklistValue)
         .filter(CRMPicklistValue.organization_id == org_id)
@@ -452,6 +498,19 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     if inserted or db.dirty:
         db.commit()
         logger.info(f"Seeded {inserted} new picklist values for org {org_id} (+ pipeline upgrades)")
+    else:
+        # Nothing changed — mark this org "fresh" so the next 5 minutes
+        # of GET /picklists requests skip the whole seed pass. Any
+        # mutation route (POST/PATCH/DELETE/seed) calls
+        # invalidate_picklist_seed_cache() to bust this immediately.
+        try:
+            cache_set(
+                _picklist_seed_fresh_key(org_id),
+                "1",
+                ttl_seconds=_PICKLIST_SEED_FRESH_TTL_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning(f"[picklists] cache write failed for org {org_id}: {exc}")
 
     return inserted
 
@@ -618,6 +677,10 @@ async def create_picklist_value(
     db.commit()
     db.refresh(row)
 
+    # Bust the "this org is at canonical state" cache so the next GET
+    # /picklists re-reads from DB and picks up this new value.
+    invalidate_picklist_seed_cache(org_id)
+
     log_audit(db, org_id, user.id if user else None,
               ACTION_CREATE, "picklist_value", resource_id=row.id,
               ip_address=get_client_ip(request),
@@ -675,6 +738,9 @@ async def update_picklist_value(
     db.commit()
     db.refresh(row)
 
+    # Bust the seed-fresh cache so the next GET picks up the new state.
+    invalidate_picklist_seed_cache(row.organization_id)
+
     if changes:
         log_audit(db, org_id, user.id if user else None,
                   ACTION_UPDATE, "picklist_value", resource_id=row.id,
@@ -706,6 +772,9 @@ async def delete_picklist_value(
     row.updated_at = datetime.utcnow()
     db.commit()
 
+    # Deactivation counts as a state change — invalidate seed-fresh cache.
+    invalidate_picklist_seed_cache(row.organization_id)
+
     log_audit(db, org_id, user.id if user else None,
               ACTION_DELETE, "picklist_value", resource_id=row.id,
               ip_address=get_client_ip(request))
@@ -723,5 +792,9 @@ async def seed_picklists(
     if not org_id:
         raise HTTPException(status_code=403, detail="Organization required")
 
+    # Force a fresh seed run — bypass the seed-fresh cache. After this
+    # explicit /seed call the function will re-mark fresh if no changes
+    # were needed, but right now we want it to actually run.
+    invalidate_picklist_seed_cache(org_id)
     count = seed_org_picklists(db, org_id)
     return {"seeded": count, "organization_id": org_id}
