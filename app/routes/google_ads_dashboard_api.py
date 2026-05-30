@@ -21,6 +21,7 @@ from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context
 from app.core.facility_context import FacilityContext, get_facility_context
 from app.services.facility_resolver import FacilityResolver, get_facility_resolver
+from app.services.facility_derivation import derive_keyword_perf_facility
 from app.models.sqlalchemy_models import (
     GoogleAdsCampaign,
     CampaignPerformance,
@@ -849,6 +850,8 @@ async def get_optimization_score(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Spend-weighted optimization score across active campaigns.
 
@@ -861,7 +864,13 @@ async def get_optimization_score(
     end = datetime.now()
     start = end - timedelta(days=30)
 
-    spend_subq = (
+    # Epic 12 Phase A — facility scope (both the spend subquery and the
+    # campaign query must be scoped, or a facility user sees org-wide scores).
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+
+    spend_q = (
         db.query(
             CampaignPerformance.campaign_id.label("campaign_id"),
             func.coalesce(func.sum(CampaignPerformance.cost_micros), 0).label("cost_micros"),
@@ -872,8 +881,9 @@ async def get_optimization_score(
             CampaignPerformance.date <= end,
         )
         .group_by(CampaignPerformance.campaign_id)
-        .subquery()
     )
+    spend_q = _apply_facility_scope(spend_q, CampaignPerformance, facility_customer_ids, override_campaigns)
+    spend_subq = spend_q.subquery()
     q = (
         db.query(
             GoogleAdsCampaign.optimization_score,
@@ -885,6 +895,7 @@ async def get_optimization_score(
             GoogleAdsCampaign.optimization_score.isnot(None),
         )
     )
+    q = _apply_facility_scope(q, GoogleAdsCampaign, facility_customer_ids, override_campaigns)
     if customer_id is not None:
         q = q.filter(GoogleAdsCampaign.customer_id == customer_id)
     rows = q.all()
@@ -1606,6 +1617,8 @@ async def get_match_type_performance(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
     q = (
@@ -1623,6 +1636,10 @@ async def get_match_type_performance(
         )
         .group_by(KeywordPerformance.match_type)
     )
+    # Epic 12 Phase A — facility scope. KeywordPerformance.customer_id is a
+    # String column, so use the type-aware shared helper rather than the
+    # int-coercing _apply_facility_scope used for BigInteger tables.
+    q = derive_keyword_perf_facility(q, fctx.facility_id, resolver)
     if customer_id is not None:
         q = q.filter(KeywordPerformance.customer_id == str(customer_id))
     if campaign_id is not None:
@@ -1705,6 +1722,8 @@ async def get_conversion_value_by_channel(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
     q = (
@@ -1721,6 +1740,11 @@ async def get_conversion_value_by_channel(
         )
         .group_by(CampaignPerformance.campaign_type)
     )
+    # Epic 12 Phase A — facility scope.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, CampaignPerformance, facility_customer_ids, override_campaigns)
     if customer_id is not None:
         q = q.filter(CampaignPerformance.customer_id == customer_id)
     out = []
@@ -1745,6 +1769,8 @@ async def get_lost_budget_estimator(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     For each campaign estimate revenue lost to budget constraint:
@@ -1770,6 +1796,11 @@ async def get_lost_budget_estimator(
         )
         .group_by(CampaignPerformance.campaign_id, CampaignPerformance.campaign_name)
     )
+    # Epic 12 Phase A — facility scope.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, CampaignPerformance, facility_customer_ids, override_campaigns)
     if customer_id is not None:
         q = q.filter(CampaignPerformance.customer_id == customer_id)
     out = []
@@ -2052,6 +2083,8 @@ async def ga4_sessions_vs_clicks(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Tracking-health widget. Compares GA4 sessions (from Google Ads CPC traffic)
@@ -2062,6 +2095,12 @@ async def ga4_sessions_vs_clicks(
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
     try:
+        # NOTE (Epic 12 Phase A): the GA4 half (ga4_google_ads_daily) is NOT
+        # facility-scoped yet — GA4 tables have no facility key. It stays
+        # org-wide until the GA4->facility mapping lands (Phase F). The
+        # Google Ads clicks half below IS scoped, so the match_rate is only
+        # exact in all-facilities mode; for a single facility the GA4
+        # sessions remain org-wide. Surfaced in the UI as "GA4 scoping pending".
         rows = db.execute(
             text(
                 """
@@ -2087,6 +2126,11 @@ async def ga4_sessions_vs_clicks(
             CampaignPerformance.date >= start,
             CampaignPerformance.date <= end,
         ).group_by(func.date(CampaignPerformance.date))
+        # Epic 12 Phase A — facility scope on the Google Ads clicks half.
+        facility_customer_ids, override_campaigns = _facility_customer_scope(
+            db, tenant.org_id, fctx.facility_id, resolver=resolver
+        )
+        cp_q = _apply_facility_scope(cp_q, CampaignPerformance, facility_customer_ids, override_campaigns)
         if customer_id is not None:
             cp_q = cp_q.filter(CampaignPerformance.customer_id == customer_id)
 

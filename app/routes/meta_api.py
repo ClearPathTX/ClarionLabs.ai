@@ -80,6 +80,41 @@ def _facility_meta_scope(
     return bare_accounts, list(override_campaigns)
 
 
+def _account_in_facility_scope(
+    account_id: str,
+    facility_accounts: Optional[List[str]],
+    override_campaigns: List[str],
+    *,
+    allow_override: bool = True,
+) -> bool:
+    """Whether a single ad account is visible under the current facility scope.
+
+    Epic 12 Phase A — guard for `{account_id}`-path endpoints. A facility user
+    could otherwise pass any account_id in the URL and read another facility's
+    data. `facility_accounts is None` is the all-facilities sentinel (always
+    visible). When scoped, the account is visible if it is one of the facility's
+    own accounts. `account_id` is matched after stripping the `act_` prefix to
+    align with how the insights/ads tables store it.
+
+    `allow_override` controls the shared-account case. When True (the default),
+    a facility that owns campaign overrides on a *shared* account is also
+    admitted — but ONLY safe when the caller then applies
+    `_apply_meta_facility_scope` to narrow the row-level query to the facility's
+    campaigns. Endpoints backed by `MetaAdsImage` or the raw S3 folder have no
+    `campaign_id` to narrow on, so they MUST pass `allow_override=False`:
+    otherwise an override-only facility on a shared account would see the whole
+    account's media (a cross-facility leak — caught in Phase A review).
+    """
+    if facility_accounts is None:
+        return True
+    bare = _strip_act(account_id)
+    if bare in facility_accounts:
+        return True
+    # Shared-account case: facility owns specific campaigns on some account.
+    # Only grant when the caller can narrow rows by campaign afterward.
+    return bool(override_campaigns) and allow_override
+
+
 def _apply_meta_facility_scope(filters: list, model, account_ids: Optional[List[str]], override_campaigns: List[str]) -> list:
     """Append a (account_id IN ... OR campaign_id IN ...) clause to `filters`.
 
@@ -1440,7 +1475,9 @@ async def get_ads_gallery(
     status: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, or all"),
     limit: int = Query(100, ge=1, le=200),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Get all ads for an account with their images and performance data.
@@ -1451,18 +1488,33 @@ async def get_ads_gallery(
     try:
         start, end = get_date_range(days)
 
+        # Epic 12 Phase A — facility scope. Guard the account against the
+        # facility scope, then scope the row-level insights query so a shared
+        # account doesn't leak other facilities' campaigns.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        if not _account_in_facility_scope(account_id, facility_accounts, override_campaigns):
+            return {
+                "account_id": account_id,
+                "date_range": {"start": start.isoformat(), "end": end.isoformat()},
+                "total_ads": 0, "sort_by": sort_by, "sort_order": sort_order, "ads": [],
+            }
+
         # OPTIMIZED: Fetch all insights for this account in ONE query
+        insights_filters = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.account_id == account_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+        ]
+        _apply_meta_facility_scope(insights_filters, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
         all_insights = db.query(
             MetaAdsInsightsDaily.ad_id,
             MetaAdsInsightsDaily.spend,
             MetaAdsInsightsDaily.impressions,
             MetaAdsInsightsDaily.clicks,
             MetaAdsInsightsDaily.actions
-        ).filter(
-            MetaAdsInsightsDaily.organization_id == ctx.org_id,
-            MetaAdsInsightsDaily.account_id == account_id,
-            MetaAdsInsightsDaily.date.between(start, end)
-        ).all()
+        ).filter(*insights_filters).all()
 
         # Aggregate metrics by ad_id
         ad_metrics = {}
@@ -2952,6 +3004,8 @@ async def list_account_media(
     media_type: str = Query("images", regex="^(images|videos|thumbnails)$"),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """List all media files for an account"""
     account = db.query(OrganizationMetaAdsAccount).filter(
@@ -2961,6 +3015,16 @@ async def list_account_media(
     ).first()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
+    # Epic 12 Phase A — facility scope guard. S3 folder listing has no
+    # campaign-level narrowing, so override-only facilities must not be
+    # admitted to a shared account (allow_override=False).
+    facility_accounts, override_campaigns = _facility_meta_scope(
+        db, ctx.org_id, fctx.facility_id, resolver=resolver
+    )
+    if not _account_in_facility_scope(
+        account_id, facility_accounts, override_campaigns, allow_override=False
+    ):
+        raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media as list_media
     return list_media(account_id, media_type)
 
@@ -2969,16 +3033,24 @@ async def list_account_media(
 async def get_ad_media(
     ad_id: str,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get media URLs for a specific ad"""
     from app.services.s3_meta_media import get_ad_media_urls
 
-    # Get ad info from database
-    ad = db.query(MetaAdsAd).filter(
+    # Get ad info from database, scoped to the facility (Epic 12 Phase A) so a
+    # facility user can't read an ad belonging to another facility by id.
+    ad_filters = [
         MetaAdsAd.organization_id == ctx.org_id,
-        MetaAdsAd.ad_id == ad_id
-    ).first()
+        MetaAdsAd.ad_id == ad_id,
+    ]
+    facility_accounts, override_campaigns = _facility_meta_scope(
+        db, ctx.org_id, fctx.facility_id, resolver=resolver
+    )
+    _apply_meta_facility_scope(ad_filters, MetaAdsAd, facility_accounts, override_campaigns)
+    ad = db.query(MetaAdsAd).filter(*ad_filters).first()
     if not ad:
         raise HTTPException(status_code=404, detail="Ad not found")
 
@@ -3012,6 +3084,8 @@ async def get_media_gallery(
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get presigned URLs for all images in an account's S3 folder"""
     account = db.query(OrganizationMetaAdsAccount).filter(
@@ -3020,6 +3094,15 @@ async def get_media_gallery(
         OrganizationMetaAdsAccount.is_active == True,
     ).first()
     if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+    # Epic 12 Phase A — facility scope guard. S3 folder gallery has no
+    # campaign-level narrowing → allow_override=False.
+    facility_accounts, override_campaigns = _facility_meta_scope(
+        db, ctx.org_id, fctx.facility_id, resolver=resolver
+    )
+    if not _account_in_facility_scope(
+        account_id, facility_accounts, override_campaigns, allow_override=False
+    ):
         raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media, get_image_url
 
@@ -3058,7 +3141,9 @@ async def get_creative_performance(
     end_date: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Get ad creatives with their S3 images and performance data.
@@ -3068,6 +3153,18 @@ async def get_creative_performance(
 
     try:
         start, end = get_date_range(days, start_date, end_date)
+
+        # Epic 12 Phase A — guard the account against the facility scope.
+        # MetaAdsImage has account_id but no campaign_id, so there is no
+        # row-level campaign narrowing available: an override-only facility
+        # must NOT be admitted to a shared account here (allow_override=False).
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        if not _account_in_facility_scope(
+            account_id, facility_accounts, override_campaigns, allow_override=False
+        ):
+            raise HTTPException(status_code=404, detail="Account not found")
 
         # Query images with their creative data and aggregate insights
         # Since ads.creative_id is not populated, we aggregate by image_hash
@@ -3140,7 +3237,9 @@ async def get_image_performance(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Get performance data for a specific image.
@@ -3158,6 +3257,17 @@ async def get_image_performance(
 
     try:
         start, end = get_date_range(days, start_date, end_date)
+
+        # Epic 12 Phase A — guard the account against the facility scope so a
+        # facility user can't read another facility's image by account_id.
+        # No campaign-level narrowing on MetaAdsImage → allow_override=False.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        if not _account_in_facility_scope(
+            account_id, facility_accounts, override_campaigns, allow_override=False
+        ):
+            raise HTTPException(status_code=404, detail=f"Image {image_hash} not found")
 
         # Get image info
         image = db.query(MetaAdsImage).filter(
