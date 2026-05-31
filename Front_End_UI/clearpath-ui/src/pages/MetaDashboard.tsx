@@ -30,6 +30,9 @@ import {
 } from '../services/metaAdsApi'
 import { clearMetaDashboardV2Cache } from '../services/metaDashboardV2Api'
 import { useCurrentFacility } from '../context/FacilityContext'
+import { useFacilityFilter } from '../hooks/useFacilityFilter'
+import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
+import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
 
 type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads'
 
@@ -94,8 +97,14 @@ export const MetaDashboard = () => {
   // Epic 12 Phase 3.9 — when a facility is selected, the backend already
   // restricts /meta/accounts to that facility. The "All accounts" sentinel
   // is only meaningful in all-facilities mode (org admins).
-  const { currentFacility, isOrgAdmin } = useCurrentFacility()
-  const inAllFacilitiesMode = currentFacility === null && isOrgAdmin
+  const { isOrgAdmin } = useCurrentFacility()
+  // Epic 12 Phase C — per-view facility override. `effective` is the scope
+  // reads use; the picker writes ?facility= which apiFetch sends as
+  // X-Facility-Id. `facilityKey` re-keys the tab body and the accounts
+  // fetch so both refetch when the scope narrows/clears.
+  const facilityFilter = useFacilityFilter()
+  const facilityKey = facilityFilter.effective ?? 'aggregate'
+  const inAllFacilitiesMode = facilityFilter.effective === facilityFilter.ALL && isOrgAdmin
 
   useEffect(() => {
     let cancelled = false
@@ -105,6 +114,13 @@ export const MetaDashboard = () => {
       .then(a => {
         if (cancelled) return
         setAccounts(a)
+        // If the selected account isn't in the (possibly facility-narrowed)
+        // list, clear it — otherwise we'd query an account the current
+        // facility doesn't own (now 404/empty under the Phase A guard).
+        if (accountId && !a.some(x => x.account_id === accountId)) {
+          setParam('account_id', null)
+          return
+        }
         // Only auto-select when the user has >1 account. Single-account
         // orgs see the same data with `account_id=''` (no filter, scoped to
         // the org via tenant context). Auto-selecting in the single-account
@@ -125,8 +141,11 @@ export const MetaDashboard = () => {
     return () => {
       cancelled = true
     }
+    // Re-fetch the account list when the facility scope changes — the
+    // backend returns a different account set per facility. account_id from
+    // a prior facility is cleared below if it's no longer valid.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [facilityKey])
 
   const accountOptions = useMemo(
     () => [
@@ -189,6 +208,14 @@ export const MetaDashboard = () => {
             )
           })}
         </div>
+        {(facilityFilter.showPicker || facilityFilter.isOverride) && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginLeft: 'auto' }}>
+            {facilityFilter.isOverride && (
+              <FacilityFilterBanner style={{ minWidth: 240 }} />
+            )}
+            <FacilityFilterPicker />
+          </div>
+        )}
       </div>
 
       {/* Filter bar: account, date range, placement + Refresh */}
@@ -239,8 +266,11 @@ export const MetaDashboard = () => {
             already triggers each panel's useEffect to refetch via deps; if
             we also rekeyed the entire subtree we'd remount and throw away
             in-progress drawer / drill-down state. The cache wipe in the
-            Refresh button's onClick above is what makes the refetch real. */}
-        <div className="ma-tabbody" key={activeTab}>
+            Refresh button's onClick above is what makes the refetch real.
+            facilityKey IS in the key (Epic 12 Phase C): a scope change is a
+            real data-set change, so remounting the body to refetch is
+            correct — and it changes only on facility switch, not tab. */}
+        <div className="ma-tabbody" key={`${activeTab}-${facilityKey}`}>
           {activeTab === 'overview' && (
             <OverviewTab
               accountId={accountId}

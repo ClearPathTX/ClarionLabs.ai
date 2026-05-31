@@ -37,6 +37,9 @@ import {
   Cell,
 } from 'recharts'
 import { GlobalNav } from '../components/navigation/GlobalNav'
+import { useFacilityFilter } from '../hooks/useFacilityFilter'
+import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
+import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
 import { ctmDashboardApi } from '../services/ctmDashboardApi'
 import type {
   CTMKPIs,
@@ -249,6 +252,17 @@ export const CTMDashboard = () => {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Epic 12 Phase C — per-view facility scope. The picker writes ?facility=
+  // to the URL, which ctmDashboardApi (via apiFetch) sends as X-Facility-Id;
+  // the backend (Phase B) filters calls to that facility's tracking numbers.
+  // `facilityScope` is added to the data-load deps so a scope change refetches.
+  const facilityFilter = useFacilityFilter()
+  const facilityScope = facilityFilter.effective
+  // True when a SPECIFIC facility is selected (not 'all'/aggregate/none) — used
+  // to show the "no tracking numbers mapped" guidance instead of a bare zero.
+  const isSpecificFacility =
+    facilityScope !== null && facilityScope !== facilityFilter.ALL
+
   // Org selector
   const [clients, setClients] = useState<CTMClient[]>([])
   const [selectedClient, setSelectedClient] = useState<string>('')
@@ -290,7 +304,11 @@ export const CTMDashboard = () => {
       return { ...base, startDate: appliedStart, endDate: appliedEnd }
     }
     return { ...base, days }
-  }, [isCustom, appliedStart, appliedEnd, days, selectedClient])
+    // facilityScope isn't sent in the body (apiFetch attaches X-Facility-Id
+    // from the URL), but it's a dep so a scope change rebuilds apiOptions and
+    // re-triggers loadAll/loadCallLog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCustom, appliedStart, appliedEnd, days, selectedClient, facilityScope])
 
   const loadAll = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true)
@@ -1081,6 +1099,14 @@ export const CTMDashboard = () => {
               )
             })}
           </div>
+          {(facilityFilter.showPicker || facilityFilter.isOverride) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginLeft: 'auto' }}>
+              {facilityFilter.isOverride && (
+                <FacilityFilterBanner style={{ minWidth: 240 }} />
+              )}
+              <FacilityFilterPicker />
+            </div>
+          )}
         </div>
       </div>
 
@@ -1100,6 +1126,42 @@ export const CTMDashboard = () => {
               ))}
             </div>
             <div className="ctm-skeleton" style={{ height: 256 }} />
+          </div>
+        ) : isSpecificFacility && kpis != null && kpis.total_calls === 0 ? (
+          /* Epic 12 Phase C — a specific facility is selected but it has zero
+           * calls in range. The most common cause is no CTM tracking numbers
+           * mapped to this facility (the backend short-circuits to zero rows
+           * rather than leaking the org's calls). Guide the user to the
+           * mapping screen instead of showing a bare empty dashboard. */
+          <div className="ctm-panel" style={{ textAlign: 'center', padding: '48px 24px' }}>
+            <div
+              style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 48, height: 48, borderRadius: 12, marginBottom: 16,
+                background: 'color-mix(in srgb, var(--mod-ctm) 14%, transparent)',
+                color: 'var(--mod-ctm)',
+              }}
+            >
+              <PhoneOff size={22} />
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
+              No call data for {facilityFilter.effectiveLabel}
+            </h3>
+            <p style={{ margin: '0 auto 20px', maxWidth: 440, color: 'var(--ink-mute)', fontSize: 13, lineHeight: 1.5 }}>
+              This facility has no CTM tracking numbers mapped to it, so there are
+              no calls to show. Map its tracking numbers in Settings to populate
+              this dashboard.
+            </p>
+            <button
+              type="button"
+              className="ctm-btn-apply"
+              onClick={() => {
+                const isSaas = window.location.pathname.startsWith('/saas/')
+                navigate(isSaas ? '/saas/settings?tab=facilities' : '/settings?tab=facilities')
+              }}
+            >
+              Map tracking numbers
+            </button>
           </div>
         ) : (
           <>

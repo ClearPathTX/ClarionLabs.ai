@@ -37,7 +37,14 @@ export const buildOptions = (scope: PanelScope): GoogleAdsApiOptions => {
   return opts
 }
 
-/* For drill-down link query strings: preserves the customer + date scope. */
+/* For drill-down link query strings: preserves the customer + date scope.
+ *
+ * Epic 12 Phase C — also carries the per-view facility filter (`?facility=`)
+ * into the detail page so a facility-scoped drill-in stays scoped. The
+ * detail pages read the param via apiFetch's X-Facility-Id auto-attach, so
+ * preserving the URL param is all that's needed. Sniffs the live URL (same
+ * approach as getDashboardBasePath) rather than threading a prop through
+ * every panel. */
 export const buildDrillQuery = (scope: PanelScope): string => {
   const p = new URLSearchParams()
   if (scope.customerId) p.set('customer_id', scope.customerId)
@@ -48,6 +55,10 @@ export const buildDrillQuery = (scope: PanelScope): string => {
     p.set('days', 'all')
   } else {
     p.set('days', scope.days || '30')
+  }
+  if (typeof window !== 'undefined') {
+    const facility = new URLSearchParams(window.location.search).get('facility')
+    if (facility) p.set('facility', facility)
   }
   return p.toString()
 }
