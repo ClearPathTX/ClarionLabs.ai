@@ -198,6 +198,35 @@ def _apply_facility_scope(
     return query.filter(_or(*clauses))
 
 
+def _ga4_facility_sql(
+    fctx: Optional[FacilityContext],
+    resolver: Optional[FacilityResolver],
+    *,
+    column: str = "property_mapping_id",
+    param: str = "ga4_mapping_ids",
+) -> tuple[str, dict]:
+    """Build the GA4 facility WHERE fragment for raw-SQL /ga4/* endpoints.
+
+    Epic 12 Phase F — GA4 daily tables key off `property_mapping_id` (FK to
+    ga4_property_mapping.id). A facility owns a set of those ids (resolved via
+    organization_ga4_accounts.facility_id → ga4_property_mapping by GA4
+    property id). Returns:
+      - ("", {})                          for all-facilities mode (no scope).
+      - (" AND <col> = ANY(:param)", {..}) when the facility owns properties.
+      - (" AND <col> = ANY(:param)", {param: [-1]}) when it owns none — an
+        impossible id so the query returns zero rows instead of org-wide data.
+    `column` is the qualified column (e.g. "lp.property_mapping_id") for
+    aliased queries.
+    """
+    facility_id = fctx.facility_id if fctx else None
+    if facility_id is None or resolver is None:
+        return "", {}
+    ids = resolver.get_facility_ga4_property_mapping_ids(facility_id)
+    if not ids:
+        ids = [-1]  # zero-rows sentinel — facility has no GA4 property mapped
+    return f" AND {column} = ANY(:{param})", {param: ids}
+
+
 def _ga4_connected(db: Session, org_id: str) -> tuple[bool, List[str]]:
     """Check if the org has at least one active GA4 property connected."""
     rows = (
@@ -1849,15 +1878,19 @@ async def ga4_landing_pages(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    # Epic 12 Phase F — scope to the facility's GA4 properties.
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver, column="lp.property_mapping_id")
     try:
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT lp.landing_page,
                        SUM(lp.sessions) AS sessions,
                        SUM(lp.active_users) AS active_users,
@@ -1868,12 +1901,13 @@ async def ga4_landing_pages(
                 FROM ga4_landing_pages_extended_daily lp
                 WHERE lp.date >= :start AND lp.date <= :end
                   AND lp.organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY lp.landing_page
                 ORDER BY SUM(lp.sessions) DESC
                 LIMIT :limit
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id, "limit": limit},
+            {"start": start, "end": end, "org_id": tenant.org_id, "limit": limit, **ga4_params},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -1902,15 +1936,18 @@ async def ga4_geo_sessions(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver)  # Phase F
     try:
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT region AS state,
                        SUM(sessions) AS sessions,
                        SUM(conversions) AS conversions
@@ -1918,11 +1955,12 @@ async def ga4_geo_sessions(
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
                   AND country = 'United States'
+                  {ga4_sql}
                 GROUP BY region
                 ORDER BY SUM(sessions) DESC
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id},
+            {"start": start, "end": end, "org_id": tenant.org_id, **ga4_params},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -1947,26 +1985,30 @@ async def ga4_scroll_depth(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver)  # Phase F
     try:
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT page_path, percent_scrolled,
                        SUM(event_count) AS events
                 FROM ga4_scroll_depth_daily
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY page_path, percent_scrolled
                 ORDER BY SUM(event_count) DESC
                 LIMIT 200
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id},
+            {"start": start, "end": end, "org_id": tenant.org_id, **ga4_params},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -1991,26 +2033,30 @@ async def ga4_hourly(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver)  # Phase F
     try:
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT hour, day_of_week_name,
                        SUM(sessions) AS sessions,
                        SUM(conversions) AS conversions
                 FROM ga4_hourly_patterns_daily
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY hour, day_of_week_name
                 ORDER BY hour
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id},
+            {"start": start, "end": end, "org_id": tenant.org_id, **ga4_params},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -2037,27 +2083,31 @@ async def ga4_site_search(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver)  # Phase F
     try:
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT search_term,
                        SUM(event_count) AS events,
                        SUM(total_users) AS users
                 FROM ga4_site_search_daily
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY search_term
                 ORDER BY SUM(event_count) DESC
                 LIMIT :limit
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id, "limit": limit},
+            {"start": start, "end": end, "org_id": tenant.org_id, "limit": limit, **ga4_params},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -2094,27 +2144,25 @@ async def ga4_sessions_vs_clicks(
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    # Epic 12 Phase F — the GA4 half is now facility-scoped too (via the
+    # property→facility mapping), so the match_rate is exact per facility.
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver, column="g.property_mapping_id")
     try:
-        # NOTE (Epic 12 Phase A): the GA4 half (ga4_google_ads_daily) is NOT
-        # facility-scoped yet — GA4 tables have no facility key. It stays
-        # org-wide until the GA4->facility mapping lands (Phase F). The
-        # Google Ads clicks half below IS scoped, so the match_rate is only
-        # exact in all-facilities mode; for a single facility the GA4
-        # sessions remain org-wide. Surfaced in the UI as "GA4 scoping pending".
         rows = db.execute(
             text(
-                """
+                f"""
                 SELECT g.date,
                        SUM(g.sessions) AS ga4_sessions,
                        SUM(g.google_ads_clicks) AS ga4_reported_clicks
                 FROM ga4_google_ads_daily g
                 WHERE g.date >= :start AND g.date <= :end
                   AND g.organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY g.date
                 ORDER BY g.date
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id},
+            {"start": start, "end": end, "org_id": tenant.org_id, **ga4_params},
         ).fetchall()
         ga4_map = {r.date: (int(r.ga4_sessions or 0), int(r.ga4_reported_clicks or 0)) for r in rows}
 
@@ -2843,6 +2891,8 @@ async def ga4_landing_page_detail(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Per-URL landing page detail: trend + scroll buckets + hourly pattern."""
     connected, _ = _ga4_connected(db, tenant.org_id)
@@ -2854,10 +2904,11 @@ async def ga4_landing_page_detail(
             "hourly": {"data": [], "landing_page_specific": False},
         }
     start, end = resolve_date_range(days, start_date, end_date)
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver)  # Phase F
     try:
         trend_rows = db.execute(
             text(
-                """
+                f"""
                 SELECT date,
                        SUM(sessions) AS sessions,
                        SUM(active_users) AS active_users,
@@ -2869,11 +2920,12 @@ async def ga4_landing_page_detail(
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
                   AND landing_page = :lp
+                  {ga4_sql}
                 GROUP BY date
                 ORDER BY date
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id, "lp": landing_page},
+            {"start": start, "end": end, "org_id": tenant.org_id, "lp": landing_page, **ga4_params},
         ).fetchall()
         trend = [
             {
@@ -2890,12 +2942,13 @@ async def ga4_landing_page_detail(
 
         scroll_rows = db.execute(
             text(
-                """
+                f"""
                 SELECT percent_scrolled, SUM(event_count) AS events
                 FROM ga4_scroll_depth_daily
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
                   AND (page_path = :lp OR page_path = :lp_alt)
+                  {ga4_sql}
                 GROUP BY percent_scrolled
                 ORDER BY percent_scrolled
                 """
@@ -2906,6 +2959,7 @@ async def ga4_landing_page_detail(
                 "org_id": tenant.org_id,
                 "lp": landing_page,
                 "lp_alt": landing_page.lstrip("/") if landing_page.startswith("/") else f"/{landing_page}",
+                **ga4_params,
             },
         ).fetchall()
         scroll_buckets = [
@@ -2915,18 +2969,19 @@ async def ga4_landing_page_detail(
 
         hourly_rows = db.execute(
             text(
-                """
+                f"""
                 SELECT hour,
                        SUM(sessions) AS sessions,
                        SUM(conversions) AS conversions
                 FROM ga4_hourly_patterns_daily
                 WHERE date >= :start AND date <= :end
                   AND organization_id = :org_id
+                  {ga4_sql}
                 GROUP BY hour
                 ORDER BY hour
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id},
+            {"start": start, "end": end, "org_id": tenant.org_id, **ga4_params},
         ).fetchall()
         hourly = [
             {
@@ -2961,16 +3016,27 @@ async def ga4_landing_page_attribution_endpoint(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Attributed leads/admits for one landing page (mirrors ga4_fetcher SQL)."""
     connected, _ = _ga4_connected(db, tenant.org_id)
     if not connected:
         return _ga4_unavailable_response()
     start, end = resolve_date_range(days, start_date, end_date)
+    # Epic 12 Phase F — scope BOTH halves to the facility: the GA4 CTE by the
+    # facility's property mappings, and the call_level_data CTE by the
+    # facility's CTM tracking numbers (the same key derive_call_facility uses).
+    ga4_sql, ga4_params = _ga4_facility_sql(fctx, resolver, column="lp.property_mapping_id")
+    cld_sql, cld_params = "", {}
+    if fctx and fctx.facility_id is not None:
+        numbers = resolver.get_facility_tracking_numbers(fctx.facility_id)
+        cld_sql = " AND cld.tracking_number = ANY(:cld_numbers)"
+        cld_params = {"cld_numbers": numbers or ["__no_ctm__"]}
     try:
         row = db.execute(
             text(
-                """
+                f"""
                 WITH ga4_page AS (
                     SELECT
                         SUM(lp.sessions) AS sessions,
@@ -2983,6 +3049,7 @@ async def ga4_landing_page_attribution_endpoint(
                       AND lp.date <= :end
                       AND lp.organization_id = :org_id
                       AND lp.landing_page = :lp
+                      {ga4_sql}
                 ),
                 page_leads AS (
                     SELECT
@@ -2997,6 +3064,7 @@ async def ga4_landing_page_attribution_endpoint(
                       AND ce.organization_id = :org_id
                       AND cld.gclid IS NOT NULL
                       AND cld.landing_page_url ILIKE '%%' || :lp || '%%'
+                      {cld_sql}
                 )
                 SELECT
                     gp.sessions,
@@ -3010,7 +3078,7 @@ async def ga4_landing_page_attribution_endpoint(
                 FROM ga4_page gp, page_leads pl
                 """
             ),
-            {"start": start, "end": end, "org_id": tenant.org_id, "lp": landing_page},
+            {"start": start, "end": end, "org_id": tenant.org_id, "lp": landing_page, **ga4_params, **cld_params},
         ).fetchone()
 
         if row is None:

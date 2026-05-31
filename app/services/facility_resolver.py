@@ -82,11 +82,18 @@ class FacilityResolver:
         # phone number as it appears on call_level_data.tracking_number;
         # the value is the owning facility from organization_ctm_tracking_numbers.
         self._tracking_to_facility: Optional[dict[str, str]] = None
+        # GA4 property_mapping_id → facility cache (Epic 12 Phase F). The
+        # ga4_*_daily tables key off property_mapping_id (FK to
+        # ga4_property_mapping.id); facility ownership lives on
+        # organization_ga4_accounts.facility_id, joined by GA4 property id.
+        # Value is the owning facility; only mapped (facility_id NOT NULL) rows.
+        self._ga4_property_mapping_to_facility: Optional[dict[int, str]] = None
         if prewarmed:
             self._load_account_cache()
             self._load_campaign_cache()
             self._load_lead_source_cache()
             self._load_tracking_cache()
+            self._load_ga4_cache()
 
     # ── Construction ──────────────────────────────────────────────────────
 
@@ -224,6 +231,39 @@ class FacilityResolver:
                 cache[phone_number] = facility_id
 
         self._tracking_to_facility = cache
+
+    def _load_ga4_cache(self) -> None:
+        """Load GA4 property_mapping_id → facility_id for the org (Phase F).
+
+        The ga4_*_daily fact tables filter by `property_mapping_id` (FK to
+        ga4_property_mapping.id). Facility ownership is recorded on
+        organization_ga4_accounts.facility_id, keyed by the GA4 property id —
+        so we join organization_ga4_accounts.property_id ==
+        ga4_property_mapping.ga4_property_id (both scoped to the org) to derive
+        which property_mapping rows belong to each facility. Skip unmapped
+        (facility_id IS NULL) rows — those resolve to None (caller treats as
+        include-in-aggregate / exclude-in-specific, same as the CTM cache).
+        """
+        cache: dict[int, str] = {}
+        rows = self.db.execute(
+            text(
+                """
+                SELECT m.id, a.facility_id
+                FROM ga4_property_mapping m
+                JOIN organization_ga4_accounts a
+                  ON a.property_id = m.ga4_property_id
+                 AND a.organization_id = m.organization_id
+                WHERE m.organization_id = :org_id
+                  AND a.facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+        for mapping_id, facility_id in rows:
+            if mapping_id is not None:
+                cache[int(mapping_id)] = facility_id
+
+        self._ga4_property_mapping_to_facility = cache
 
     # ── Phase 3 read-path methods ─────────────────────────────────────────
 
@@ -367,6 +407,24 @@ class FacilityResolver:
         return [
             phone_number
             for phone_number, f_id in (self._tracking_to_facility or {}).items()
+            if f_id == facility_id
+        ]
+
+    def get_facility_ga4_property_mapping_ids(
+        self, facility_id: str
+    ) -> list[int]:
+        """Return the ga4_property_mapping.id values routed to this facility.
+
+        Epic 12 Phase F — used to scope the /ga4/* dashboard endpoints, whose
+        ga4_*_daily fact tables filter by `property_mapping_id`. A facility
+        with no GA4 property mapped returns [] (callers apply a zero-rows
+        sentinel rather than leaking the org's GA4 data).
+        """
+        if self._ga4_property_mapping_to_facility is None:
+            self._load_ga4_cache()
+        return [
+            mapping_id
+            for mapping_id, f_id in (self._ga4_property_mapping_to_facility or {}).items()
             if f_id == facility_id
         ]
 
