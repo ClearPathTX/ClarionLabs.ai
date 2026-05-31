@@ -192,6 +192,22 @@ class TestDeriveMetaInsightsFacility:
         assert "camp-meta-99" in sql
         assert " OR " in sql.upper()
 
+    def test_act_prefix_is_stripped_to_match_bare_account_id(self, db):
+        """Phase E fix — the resolver may return an account WITH the `act_`
+        prefix (organization_meta_ads_accounts stores ids inconsistently), but
+        meta_ads_insights_daily.account_id is always bare. The helper must
+        strip so the default-account filter matches real rows; otherwise the
+        facility's Meta data is silently under-counted (shipped in SynthReport
+        + Pulse before this fix)."""
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (["act_895963460100442"], [])
+        q = db.query(MetaAdsInsightsDaily)
+        out = derive_meta_insights_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        # The compiled filter must use the BARE id, not the act_-prefixed form.
+        assert "895963460100442" in sql
+        assert "act_895963460100442" not in sql
+
 
 # ---------------------------------------------------------------------------
 # derive_meta_leads_facility (organization_meta_leads)
@@ -505,7 +521,10 @@ class TestDeriveMetaDemographicsFacility:
         q = db.query(MetaAdsInsightsDemographics)
         out = derive_meta_demographics_facility(q, "fac-1", resolver)
         sql = _sql(out)
-        assert "act_123" in sql
+        # Phase E: the act_ prefix is stripped to match the bare account_id
+        # stored on the meta_ads_* fact tables.
+        assert "123" in sql
+        assert "act_123" not in sql
         assert "camp_456" in sql
 
 
@@ -558,7 +577,10 @@ class TestDeriveMetaAdFacility:
         q = db.query(MetaAdsAd)
         out = derive_meta_ad_facility(q, "fac-1", resolver)
         sql = _sql(out)
-        assert "act_123" in sql
+        # Phase E: the act_ prefix is stripped to match the bare account_id
+        # stored on the meta_ads_* fact tables.
+        assert "123" in sql
+        assert "act_123" not in sql
         assert "camp_456" in sql
         assert " OR " in sql.upper()
 
@@ -586,5 +608,8 @@ class TestDeriveMetaCampaignFacility:
         q = db.query(MetaAdsCampaign)
         out = derive_meta_campaign_facility(q, "fac-1", resolver)
         sql = _sql(out)
-        assert "act_123" in sql
+        # Phase E: the act_ prefix is stripped to match the bare account_id
+        # stored on the meta_ads_* fact tables.
+        assert "123" in sql
+        assert "act_123" not in sql
         assert "camp_456" in sql

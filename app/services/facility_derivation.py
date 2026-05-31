@@ -62,6 +62,26 @@ from app.models.sqlalchemy_models import (
 from app.services.facility_resolver import FacilityResolver
 
 
+def _bare_meta_accounts(accounts) -> list[str]:
+    """Strip the `act_` prefix from Meta ad-account ids.
+
+    Epic 12 Phase E fix: `organization_meta_ads_accounts.account_id` (what the
+    resolver caches) stores ids INCONSISTENTLY — some with the `act_` prefix
+    Meta's Graph API returns, some bare. But `meta_ads_*` fact tables
+    (insights_daily, campaigns, ads, creatives, demographics) always store the
+    BARE id. Filtering `account_id IN (resolver accounts)` without stripping
+    silently misses every prefixed account → facility-scoped Meta data is
+    under-counted (this shipped in SynthReport + Pulse takeaways). Mirrors
+    `meta_api._strip_act`, which the dashboards already used correctly.
+    """
+    out = []
+    for a in accounts:
+        if not a:
+            continue
+        out.append(a[4:] if a.startswith("act_") else a)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # CTM calls — join through organization_ctm_tracking_numbers
 # ---------------------------------------------------------------------------
@@ -154,6 +174,7 @@ def derive_meta_insights_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(MetaAdsInsightsDaily.account_id == "__no_meta__")
 
@@ -199,6 +220,7 @@ def derive_meta_leads_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(OrganizationMetaLead.campaign_id == "__no_meta__")
 
@@ -252,6 +274,7 @@ def derive_power_dialer_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(PowerDialerLead.campaign_id == "__no_meta__")
 
@@ -488,6 +511,7 @@ def derive_meta_demographics_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(MetaAdsInsightsDemographics.account_id == "__no_meta__")
 
@@ -527,6 +551,7 @@ def derive_meta_creative_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(MetaAdsCreative.account_id == "__no_meta__")
 
@@ -569,6 +594,7 @@ def derive_meta_ad_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(MetaAdsAd.account_id == "__no_meta__")
 
@@ -604,6 +630,7 @@ def derive_meta_campaign_facility(
     default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
         facility_id, "meta"
     )
+    default_accounts = _bare_meta_accounts(default_accounts)
     if not default_accounts and not override_campaigns:
         return query.filter(MetaAdsCampaign.account_id == "__no_meta__")
 
