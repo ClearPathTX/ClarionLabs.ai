@@ -52,6 +52,9 @@ from app.models.sqlalchemy_models import (
     OrganizationSalesforceObject,
     OrganizationSalesforceField,
     OrganizationStageMapping,
+    OrganizationPipelineStage,
+    Facility,
+    AuditLog,
     RevokedToken,
 )
 from app.core.security import get_password_hash
@@ -70,6 +73,11 @@ _TEST_TABLES = [
     OrganizationSalesforceObject.__table__,
     OrganizationSalesforceField.__table__,
     OrganizationStageMapping.__table__,
+    # Epic 12 — endpoints now touch facilities / pipeline stages via OrgSFContext.
+    Facility.__table__,
+    OrganizationPipelineStage.__table__,
+    # Save/complete endpoints write an audit row via log_audit().
+    AuditLog.__table__,
 ]
 
 app = FastAPI()
@@ -260,7 +268,7 @@ class TestGetFields:
         # Lead fixture has 5 fields (Phone, Patient_Phone_Number__c, Status, Email, LeadSource)
         assert len(data["fields"]) == 5
         assert len(data["standard_concepts"]) > 0
-        assert "caller_phone" in data["missing_required"]
+        assert "lead_status" in data["missing_required"]
 
     def test_returns_fields_for_multiple_objects(self, client, setup_data):
         resp = client.get("/saas/salesforce-mapping/fields?object_name=Lead,Opportunity")
@@ -273,7 +281,7 @@ class TestGetFields:
         assert objs == {"Lead", "Opportunity"}
         # Concepts span both objects
         keys = {c["key"] for c in data["standard_concepts"]}
-        assert {"lead_status", "lead_source", "opp_stage", "opp_lead_source", "caller_phone"} <= keys
+        assert {"lead_status", "lead_source", "opp_stage", "opp_lead_source"} <= keys
 
     def test_404_for_missing_object(self, client, setup_data):
         resp = client.get("/saas/salesforce-mapping/fields?object_name=Contact")
@@ -286,10 +294,9 @@ class TestSaveFieldMappings:
             "/saas/salesforce-mapping/field-mappings",
             json={
                 "mappings": [
-                    {"field_id": 11, "mapped_to_standard": "caller_phone"},
+                    {"field_id": 14, "mapped_to_standard": "lead_source"},
                     {"field_id": 12, "mapped_to_standard": "lead_status"},
                 ],
-                "same_as_phone": False,
             },
         )
         assert resp.status_code == 200
@@ -297,36 +304,19 @@ class TestSaveFieldMappings:
 
         # Verify DB
         db_session.expire_all()
-        field = db_session.query(OrganizationSalesforceField).filter_by(id=11).first()
-        assert field.mapped_to_standard == "caller_phone"
+        field = db_session.query(OrganizationSalesforceField).filter_by(id=14).first()
+        assert field.mapped_to_standard == "lead_source"
         assert field.is_auto_mapped is False
         assert field.mapping_confidence == 1.0
-
-    def test_same_as_phone(self, client, setup_data, db_session):
-        resp = client.put(
-            "/saas/salesforce-mapping/field-mappings",
-            json={
-                "mappings": [
-                    {"field_id": 12, "mapped_to_standard": "lead_status"},
-                ],
-                "same_as_phone": True,
-            },
-        )
-        assert resp.status_code == 200
-        # Phone field should now have caller_phone
-        db_session.expire_all()
-        phone_field = db_session.query(OrganizationSalesforceField).filter_by(id=10).first()
-        assert phone_field.mapped_to_standard == "caller_phone"
 
     def test_rejects_duplicate_concepts(self, client, setup_data):
         resp = client.put(
             "/saas/salesforce-mapping/field-mappings",
             json={
                 "mappings": [
-                    {"field_id": 10, "mapped_to_standard": "caller_phone"},
-                    {"field_id": 11, "mapped_to_standard": "caller_phone"},
+                    {"field_id": 12, "mapped_to_standard": "lead_status"},
+                    {"field_id": 14, "mapped_to_standard": "lead_status"},
                 ],
-                "same_as_phone": False,
             },
         )
         assert resp.status_code == 400
@@ -338,7 +328,6 @@ class TestSaveFieldMappings:
                 "mappings": [
                     {"field_id": 10, "mapped_to_standard": "invalid_concept"},
                 ],
-                "same_as_phone": False,
             },
         )
         assert resp.status_code == 422  # Pydantic validation
@@ -401,7 +390,7 @@ class TestMappingStatus:
         assert resp.status_code == 200
         data = resp.json()
         assert data["field_mapping_complete"] is False
-        assert "caller_phone" in data["missing_required_fields"]
+        assert "lead_status" in data["missing_required_fields"]
         assert data["completed_at"] is None
 
 
@@ -412,10 +401,9 @@ class TestCompleteMapping:
         assert "missing" in resp.json()["detail"].lower()
 
     def test_completes_when_required_mapped(self, client, setup_data, db_session):
-        # All five concepts (caller_phone, lead_status, lead_source, opp_stage,
+        # All four concepts (lead_status, lead_source, opp_stage,
         # opp_lead_source) are required. Map them on the fixture rows.
         for fid, concept in [
-            (11, "caller_phone"),
             (12, "lead_status"),
             (14, "lead_source"),
             (20, "opp_stage"),

@@ -12,19 +12,6 @@ Salesforce fields to ClarionLabs standard data model.
 # CPTS Backend reads these to know which SF field to use for each concept.
 
 STANDARD_FIELD_CONCEPTS = {
-    "caller_phone": {
-        "label": "Caller Phone",
-        "description": (
-            "The phone number of the person who actually calls your tracking numbers. "
-            "This is used to match calls to leads for attribution. "
-            "This may NOT be the standard Phone field — it could be a custom field "
-            "like 'Patient Phone', 'Caller Phone', 'Guest Phone', etc."
-        ),
-        "required": True,
-        "expected_field_types": ["phone", "string"],
-        "category": "required",
-        "object_scope": "Lead",
-    },
     "lead_status": {
         "label": "Lead Status (Lead object)",
         "description": (

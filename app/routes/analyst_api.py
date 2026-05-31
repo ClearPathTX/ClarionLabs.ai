@@ -541,6 +541,137 @@ def _build_project_memory_section(
     return body[:PROJECT_MEMORY_SECTION_MAX_CHARS]
 
 
+def _build_facility_structure_section(
+    resolver: "FacilityResolver",
+    facility_id: Optional[str],
+) -> str:
+    """Compose a facility-structure addendum for the system prompt (Epic 12).
+
+    Teaches Clarion that the org is split into facilities and gives a compact
+    roster plus the active scope, so it knows facilities exist (and won't
+    refuse multi-facility questions) and which one — if any — the current
+    view is scoped to.
+
+    Returns "" silently when the org has 0 or 1 facilities (org-level-only
+    orgs behave exactly as before — no token cost, no behavior change). Full
+    per-facility mapping detail is left to the ``get_facility_structure``
+    tool; this section keeps the always-on footprint small.
+
+    Errors are swallowed — losing the addendum is better than breaking chat.
+    """
+    try:
+        structure = resolver.get_org_facility_structure()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"facility-structure section build failed: {e!r}")
+        return ""
+
+    if len(structure) < 2:
+        return ""
+
+    names_by_id = {f["facility_id"]: f["name"] for f in structure}
+
+    roster_lines: List[str] = []
+    for f in structure:
+        bits: List[str] = []
+        if f["google_account_count"]:
+            bits.append(f"{f['google_account_count']} Google account(s)")
+        if f["google_campaign_overrides"]:
+            bits.append(f"{f['google_campaign_overrides']} Google campaign override(s)")
+        if f["meta_account_count"]:
+            bits.append(f"{f['meta_account_count']} Meta account(s)")
+        if f["meta_page_count"]:
+            bits.append(f"{f['meta_page_count']} Meta page(s)")
+        if f["meta_campaign_overrides"]:
+            bits.append(f"{f['meta_campaign_overrides']} Meta campaign override(s)")
+        if f["ctm_number_count"]:
+            bits.append(f"{f['ctm_number_count']} CTM number(s)")
+        if f["sf_lead_source_count"]:
+            bits.append(f"{f['sf_lead_source_count']} SF lead source(s)")
+        mapped = "; ".join(bits) if bits else "no data sources mapped yet"
+        roster_lines.append(f"  - {f['name']}: {mapped}")
+
+    if facility_id is None:
+        scope_line = (
+            "Active scope: **all facilities** (org-aggregate view). You may "
+            "compare across the facilities below when an admin asks."
+        )
+    else:
+        active_name = names_by_id.get(facility_id)
+        if active_name:
+            scope_line = (
+                f"Active scope: **{active_name}** — every tool returns only "
+                "this facility's data. Answer for this facility."
+            )
+        else:
+            # Scoped to a facility not in the active roster (archived, or
+            # not in this resolver's view). Be conservative.
+            scope_line = (
+                "Active scope: a single facility. Tools return only that "
+                "facility's data."
+            )
+
+    body = (
+        "\n\n## FACILITY STRUCTURE\n"
+        "This organization is split into facilities. Each facility owns a "
+        "subset of the org's data sources (Google Ads accounts/campaigns, "
+        "Meta accounts/pages, CTM tracking numbers, Salesforce lead "
+        "sources). Facility-scoped numbers come from that subset.\n\n"
+        f"Facilities ({len(structure)}):\n"
+        + "\n".join(roster_lines)
+        + "\n\n"
+        + scope_line
+        + "\n\nTo see exactly which accounts/pages/numbers/sources map to a "
+        "facility, call `get_facility_structure`. To rank or compare "
+        "facilities by a metric (spend, leads, CPL, admit rate, conversion "
+        "rate), call `compare_facilities` (org admins only)."
+    )
+    return body
+
+
+def _build_baseline_overrides_section(
+    db: Session,
+    org_id: Optional[str],
+    facility_id: Optional[str],
+) -> str:
+    """Compose a "customized benchmarks" addendum (Epic 12 — benchmarks).
+
+    The base prompt already carries the GLOBAL behavioral-health KPI bands
+    (spliced at module load in prompts.py). When this org/facility has set
+    its own benchmarks, this trailing section re-renders only the overridden
+    metrics and tells Clarion they OVERRIDE the global defaults. Appending as
+    a trailing section keeps the base prompt prefix stable + cacheable for
+    override-free orgs (the common case), which return "" here.
+
+    Errors are swallowed — losing the addendum is better than breaking chat.
+    """
+    if not org_id:
+        return ""
+    try:
+        from app.llm.kpi_baselines import (
+            build_baseline_resolver,
+            render_baselines_for_prompt,
+        )
+
+        resolver = build_baseline_resolver(db, org_id, facility_id)
+        if not resolver.has_any_override():
+            return ""
+        rendered = render_baselines_for_prompt(resolver=resolver)
+        if not rendered:
+            return ""
+        scope = "this facility" if facility_id else "this organization"
+        return (
+            "\n\n## CUSTOMIZED BENCHMARKS\n"
+            f"{scope.capitalize()} has set its own definition of good/bad for "
+            "the metrics below. These OVERRIDE the global behavioral-health "
+            "defaults earlier in this prompt — when you classify any of these "
+            "metrics, use these bands as the authoritative rubric.\n\n"
+            + rendered
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"baseline-overrides section build failed: {e!r}")
+        return ""
+
+
 # ---------------------------------------------------------------------------
 # System prompt orchestrator (Phase 4 Track A)
 # ---------------------------------------------------------------------------
@@ -598,10 +729,15 @@ def _assemble_system_prompt(
     request: AnalystChatRequest,
     user_id: int,
     org_id: Optional[str],
+    resolver: Optional[FacilityResolver] = None,
+    facility_id: Optional[str] = None,
 ) -> str:
     """Compose the system prompt from the static addenda (module context,
     project context, grounding artifact). Single seam for Phase 4 Track B
-    to extend with `_build_project_memory_section()`."""
+    to extend with `_build_project_memory_section()`.
+
+    ``resolver`` + ``facility_id`` (Epic 12) drive the optional facility-
+    structure section — silently omitted for org-level-only orgs."""
     system_prompt = AGENTIC_ANALYST_SYSTEM_PROMPT
 
     if request.module_context:
@@ -643,6 +779,20 @@ def _assemble_system_prompt(
     # Phase 4 Track B will append its `_build_project_memory_section()`
     # output here. Keep this comment as the splice anchor.
     system_prompt += _build_project_memory_section(db, request.conversation_id, org_id)
+
+    # Epic 12 — facility-structure section. When the org is split into 2+
+    # facilities, inject a compact roster + the active scope so Clarion
+    # knows facilities exist and can do facility-level reasoning. Silent
+    # no-op for org-level-only orgs (≤1 facility) or when no resolver is
+    # wired (legacy refresh callers).
+    if resolver is not None:
+        system_prompt += _build_facility_structure_section(resolver, facility_id)
+
+    # Epic 12 — customized benchmarks. When this org/facility has overridden
+    # the global KPI bands, append a trailing section that re-renders the
+    # overridden metrics and tells Clarion they supersede the defaults. Silent
+    # no-op (and stable cacheable prefix) for orgs with no overrides.
+    system_prompt += _build_baseline_overrides_section(db, org_id, facility_id)
 
     # Phase 5 Track A — drill-down grounding. When the user clicked a
     # numeric value in a prior block, the structured DataPointer rides
@@ -801,7 +951,9 @@ async def analyst_chat_stream(
     # `_build_project_memory_section()`. The async Phase 2 classifier
     # still runs inline below since it depends on the user message and
     # conversation history at request time.
-    system_prompt = _assemble_system_prompt(db, request, _user_id, _org_id)
+    system_prompt = _assemble_system_prompt(
+        db, request, _user_id, _org_id, resolver=resolver, facility_id=_facility_id
+    )
 
     # Phase 6 Track A — opening this stream with a `context_notification_id`
     # is treated as the user "opening" the anomaly inbox item, so we mark

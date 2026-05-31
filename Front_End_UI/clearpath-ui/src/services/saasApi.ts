@@ -3170,13 +3170,12 @@ class SaaSApiService {
 
   async saveSalesforceFieldMappings(
     mappings: Array<{ field_id: number; mapped_to_standard: string }>,
-    sameAsPhone: boolean = false,
   ): Promise<void> {
     const response = await this.authenticatedFetch(
       `${SAAS_BASE_URL}/salesforce-mapping/field-mappings`,
       {
         method: 'PUT',
-        body: JSON.stringify({ mappings, same_as_phone: sameAsPhone }),
+        body: JSON.stringify({ mappings }),
       }
     )
     if (!response.ok) {
@@ -3556,6 +3555,60 @@ class SaaSApiService {
     if (!response.ok) throw new Error('Failed to update facility cap override')
     return response.json()
   }
+
+  // =========================================================================
+  // Custom Benchmarks (Epic 12 — KPI threshold overrides)
+  // =========================================================================
+
+  /** Global YAML defaults per platform/metric — the editable baseline the UI ghosts. */
+  async getKpiThresholdDefaults(): Promise<KpiThresholdDefaults> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/kpi-thresholds/defaults`)
+    if (!response.ok) throw new Error('Failed to load benchmark defaults')
+    return response.json()
+  }
+
+  /** All active overrides for the org — org-level + per-facility. */
+  async getKpiThresholds(): Promise<KpiThresholdsResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/kpi-thresholds`)
+    if (!response.ok) throw new Error('Failed to load benchmarks')
+    return response.json()
+  }
+
+  /** Upsert an org-wide (facilityId=null) or facility-specific override. */
+  async upsertKpiThreshold(
+    scope: { facilityId: string | null },
+    platform: string,
+    metric: string,
+    payload: KpiThresholdPayload,
+  ): Promise<KpiThresholdOut> {
+    const path = scope.facilityId
+      ? `${SAAS_BASE_URL}/kpi-thresholds/facility/${scope.facilityId}/${platform}/${metric}`
+      : `${SAAS_BASE_URL}/kpi-thresholds/org/${platform}/${metric}`
+    const response = await this.authenticatedFetch(path, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      throw new Error(body?.detail || 'Failed to save benchmark')
+    }
+    return response.json()
+  }
+
+  /** Delete an override — reverts to the org default (facility) or global (org). */
+  async deleteKpiThreshold(
+    scope: { facilityId: string | null },
+    platform: string,
+    metric: string,
+  ): Promise<void> {
+    const path = scope.facilityId
+      ? `${SAAS_BASE_URL}/kpi-thresholds/facility/${scope.facilityId}/${platform}/${metric}`
+      : `${SAAS_BASE_URL}/kpi-thresholds/org/${platform}/${metric}`
+    const response = await this.authenticatedFetch(path, { method: 'DELETE' })
+    if (!response.ok && response.status !== 404) {
+      throw new Error('Failed to remove benchmark')
+    }
+  }
 }
 
 // SSO Types
@@ -3601,6 +3654,52 @@ export interface SSOConfigUpdate {
     scopes?: string[]
   }
 }
+
+// ---------------------------------------------------------------------------
+// Custom Benchmarks (KPI threshold overrides) Types
+// ---------------------------------------------------------------------------
+
+export type KpiBandTier = 'excellent' | 'good' | 'review' | 'action'
+
+export interface KpiBand {
+  tier: KpiBandTier
+  min?: number | null
+  max?: number | null
+  label?: string | null
+}
+
+export interface KpiThresholdPayload {
+  bands: KpiBand[]
+  direction?: string | null
+  rationale?: string | null
+}
+
+export interface KpiThresholdOut {
+  id: string
+  organization_id: string
+  facility_id: string | null
+  platform: string
+  metric: string
+  bands: KpiBand[]
+  direction: string | null
+  rationale: string | null
+  is_active: boolean
+}
+
+export interface KpiThresholdsResponse {
+  org: KpiThresholdOut[]
+  facilities: Record<string, KpiThresholdOut[]>
+}
+
+export interface KpiMetricDefault {
+  unit: string | null
+  direction: string | null
+  rationale: string | null
+  bands: KpiBand[]
+}
+
+/** platform → metric → default band block. */
+export type KpiThresholdDefaults = Record<string, Record<string, KpiMetricDefault>>
 
 // ---------------------------------------------------------------------------
 // Salesforce Mapping Types

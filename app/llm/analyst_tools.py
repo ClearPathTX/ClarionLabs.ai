@@ -244,7 +244,7 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "'source_breakdown', 'leads', 'opportunities', "
                         "'campaigns', 'pipeline', 'lifecycle', 'owners'. "
                         "Defaults to ['funnel', 'source_breakdown']. "
-                        "Use 'funnel' for the 6-stage intake funnel with "
+                        "Use 'funnel' for the 5-stage intake funnel with "
                         "conversion rates. Use 'source_breakdown' to see how "
                         "leads from each source group (Google Ads, Meta Ads, "
                         "Other) progress through the funnel. Use 'owners' for "
@@ -527,6 +527,30 @@ ANALYST_TOOL_DEFINITIONS.append(
                 },
             },
             "required": ["metric", "start_date", "end_date"],
+        },
+    }
+)
+
+
+# Epic 12 — get_facility_structure. Lets the analyst pull the org's
+# facility roster and exactly which data sources roll up to each facility.
+# Available to any user; facility-scoped users still see the full mapping
+# (it's their own org's config, not cross-org data).
+ANALYST_TOOL_DEFINITIONS.append(
+    {
+        "name": "get_facility_structure",
+        "description": (
+            "List this organization's facilities and exactly which Google "
+            "Ads accounts/campaigns, Meta accounts/pages, CTM tracking "
+            "numbers, and Salesforce lead sources roll up to each. Use when "
+            "the user asks what facilities they have, what's mapped to a "
+            "facility, or how facilities are configured. If the org isn't "
+            "split into facilities, this reports that all data is org-level. "
+            "To rank facilities by a metric, use compare_facilities instead."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
         },
     }
 )
@@ -834,6 +858,8 @@ class AnalystToolExecutor:
             "recall_project_thread": self._handle_recall_project_thread,
             # Phase 5.3 — cross-facility ranking for org admins.
             "compare_facilities": self._handle_compare_facilities,
+            # Epic 12 — facility roster + per-facility data-source mappings.
+            "get_facility_structure": self._handle_facility_structure,
         }
 
         handler = handlers.get(name)
@@ -1253,11 +1279,31 @@ class AnalystToolExecutor:
                     }
                 )
         if facility_lead_sources:
+            # Label clearly so Claude knows these are THIS facility's SF
+            # lead sources (the active scope), not the org-wide set.
             data["facility_lead_source_scope"] = facility_lead_sources
 
         # Metadata: org's configured mappings (so Claude understands the org's setup)
+        def _stage_defs(stages):
+            return [
+                {
+                    "stage_key": s.key,
+                    "label": s.label,
+                    "parent_stage_key": s.parent_stage_key,
+                    "is_funnel_stage": s.is_funnel_stage,
+                    "is_enabled": s.is_enabled,
+                    "is_predefined": s.is_predefined,
+                }
+                for s in stages
+            ]
+
         data["org_config"] = {
             "source_groups": ctx.source_groups,
+            # Which mapping concepts have a SF field assigned. When a concept
+            # is False (e.g. opp_lead_source unmapped), any breakdown built on
+            # it buckets everything as "Other" — treat that as a config gap to
+            # flag, NOT a real finding.
+            "field_coverage": ctx.get_field_coverage(),
             "funnel_stages": [
                 {"key": k, "label": v["label"], "description": v.get("description", "")}
                 for k, v in SYNTH_FUNNEL_STAGES.items()
@@ -1272,12 +1318,26 @@ class AnalystToolExecutor:
                     for sf_value, funnel_stage in ctx.opp_value_to_funnel.items()
                 },
             },
+            # Custom pipeline stages + tree topology (parent_stage_key). The
+            # 5 funnel_stages above are the predefined spine; orgs can add
+            # custom branches off them. Surface both Lead and Opportunity
+            # scopes so Claude honors the org's actual stage structure.
+            "pipeline_stages": {
+                "lead": _stage_defs(ctx.lead_pipeline_stages),
+                "opportunity": _stage_defs(ctx.opp_pipeline_stages),
+            },
             "source_mappings": {
                 raw_value: {
                     "group": group_name,
                     "label": ctx.source_group_labels.get(group_name, group_name),
                 }
                 for raw_value, group_name in ctx.source_value_to_group.items()
+            },
+            # SF lead source value → the ad campaign(s) that produce it, so
+            # Claude can tie a Salesforce source back to Google/Meta spend.
+            "lead_source_campaign_mappings": {
+                source_value: campaigns
+                for source_value, campaigns in ctx.source_value_to_campaigns.items()
             },
         }
 
@@ -1747,6 +1807,38 @@ class AnalystToolExecutor:
         return ids or None
 
     # -----------------------------------------------------------------
+    # Epic 12 — get_facility_structure
+    # -----------------------------------------------------------------
+
+    async def _handle_facility_structure(self, params: Dict[str, Any]) -> str:
+        """Return the org's facility roster + per-facility data-source mappings.
+
+        Reuses the per-request FacilityResolver's reverse-cache view. When
+        the org isn't split into facilities (0/1), returns a short string the
+        LLM can paraphrase rather than an empty list.
+        """
+        try:
+            structure = self.resolver.get_org_facility_structure()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"get_facility_structure failed: {e!r}")
+            return json.dumps({"error": "Could not load facility structure."})
+
+        if len(structure) < 2:
+            return (
+                "This organization isn't split into facilities; all data is "
+                "org-level. There are no per-facility mappings to report."
+            )
+
+        return json.dumps(
+            {
+                "facility_count": len(structure),
+                "active_facility_id": self.facility_id,
+                "facilities": structure,
+            },
+            default=str,
+        )
+
+    # -----------------------------------------------------------------
     # Phase 5.3 — compare_facilities
     # -----------------------------------------------------------------
 
@@ -1836,7 +1928,10 @@ class AnalystToolExecutor:
                 {
                     "facility_id": f["id"],
                     "facility_name": f["name"],
-                    "is_default": f["is_default"],
+                    # `is_default` was dropped in migration 234 — the
+                    # benchmark payload no longer carries it (reading it
+                    # used to KeyError). Surface is_active instead.
+                    "is_active": f.get("is_active", True),
                     "value": f["metrics"][metric]["value"],
                     "rank": f["metrics"][metric]["rank"],
                     "percentile": f["metrics"][metric]["percentile"],

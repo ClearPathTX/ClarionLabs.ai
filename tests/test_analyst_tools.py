@@ -66,7 +66,7 @@ class TestToolDefinitions:
             assert tool["input_schema"]["type"] == "object"
 
     def test_tool_count(self):
-        assert len(ANALYST_TOOL_DEFINITIONS) == 5
+        assert len(ANALYST_TOOL_DEFINITIONS) == 11
 
     def test_tool_names(self):
         names = {t["name"] for t in ANALYST_TOOL_DEFINITIONS}
@@ -76,6 +76,12 @@ class TestToolDefinitions:
             "fetch_ga4_website_data",
             "search_call_notes",
             "get_available_ad_accounts",
+            "fetch_salesforce_data",
+            "fetch_dialer_analytics",
+            "emit_takeaways",
+            "recall_project_thread",
+            "compare_facilities",
+            "get_facility_structure",
         }
         assert names == expected
 

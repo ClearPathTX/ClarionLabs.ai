@@ -75,8 +75,6 @@ export interface UseSalesforceMappingDataResult {
   // Editable mappings
   fieldMappings: Record<string, string>
   setFieldMapping: (concept: string, fieldId: string) => void
-  sameAsPhone: boolean
-  setSameAsPhone: (v: boolean) => void
 
   stageMappings: Record<string, string>
   setStageMapping: (sourceValue: string, stage: string) => void
@@ -180,8 +178,6 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
   // --- Editable state ---
   const [fieldMappings, setFieldMappings] = useState<Record<string, string>>({})
   const [initialFieldMappings, setInitialFieldMappings] = useState<Record<string, string>>({})
-  const [sameAsPhone, setSameAsPhone] = useState(false)
-  const [initialSameAsPhone, setInitialSameAsPhone] = useState(false)
 
   const [stageMappings, setStageMappings] = useState<Record<string, string>>({})
   const [initialStageMappings, setInitialStageMappings] = useState<Record<string, string>>({})
@@ -215,8 +211,7 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
 
   // --- Dirty flags ---
   const fieldsDirty =
-    JSON.stringify(fieldMappings) !== JSON.stringify(initialFieldMappings) ||
-    sameAsPhone !== initialSameAsPhone
+    JSON.stringify(fieldMappings) !== JSON.stringify(initialFieldMappings)
   const stagesDirty = JSON.stringify(stageMappings) !== JSON.stringify(initialStageMappings)
   const oppStagesDirty = JSON.stringify(oppStageMappings) !== JSON.stringify(initialOppStageMappings)
   const sourcesDirty = JSON.stringify(leadSourceMappings) !== JSON.stringify(initialLeadSourceMappings)
@@ -241,12 +236,6 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
       for (const cm of fields.current_mappings) initFM[cm.concept] = String(cm.field_id)
       setFieldMappings(initFM)
       setInitialFieldMappings(initFM)
-
-      const callerMapping = fields.current_mappings.find((m) => m.concept === 'caller_phone')
-      const phoneMapping = fields.current_mappings.find((m) => m.concept === 'phone')
-      const samePhone = !!(callerMapping && phoneMapping && callerMapping.field_id === phoneMapping.field_id)
-      setSameAsPhone(samePhone)
-      setInitialSameAsPhone(samePhone)
 
       if (status.has_opportunity_object) setHasOppObject(true)
 
@@ -421,9 +410,8 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
   )
 
   const requiredComplete = useMemo(() => {
-    if (sameAsPhone) return !!fieldMappings['lead_status']
     return requiredConcepts.every((c) => !!fieldMappings[c.key])
-  }, [requiredConcepts, fieldMappings, sameAsPhone])
+  }, [requiredConcepts, fieldMappings])
 
   const stageMappedCount = Object.values(stageMappings).filter((v) => v && v !== 'unmapped').length
   const stageTotalCount = picklistData?.values.length || 0
@@ -495,10 +483,9 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
       const payload = Object.entries(fieldMappings)
         .filter(([, v]) => v)
         .map(([concept, fieldId]) => ({ field_id: Number(fieldId), mapped_to_standard: concept }))
-      await saasApi.saveSalesforceFieldMappings(payload, sameAsPhone)
+      await saasApi.saveSalesforceFieldMappings(payload)
       await saasApi.completeSalesforceMapping()
       setInitialFieldMappings({ ...fieldMappings })
-      setInitialSameAsPhone(sameAsPhone)
       setSectionSuccess('fields')
       setTimeout(() => setSectionSuccess(null), 3000)
     } catch (err) {
@@ -596,7 +583,7 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
   }
 
   // --- Reset handlers ---
-  const resetFields = () => { setFieldMappings({ ...initialFieldMappings }); setSameAsPhone(initialSameAsPhone) }
+  const resetFields = () => { setFieldMappings({ ...initialFieldMappings }) }
   const resetStages = () => setStageMappings({ ...initialStageMappings })
   const resetOppStages = () => setOppStageMappings({ ...initialOppStageMappings })
   const resetLeadSources = () => setLeadSourceMappings({ ...initialLeadSourceMappings })
@@ -670,7 +657,7 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
     loading, error, discoveryPending, discoveryAttempts, hasOppObject, refresh: loadData,
     fieldsData, picklistData, oppPicklistData, leadSourceGroups, leadSourceValues, oppLeadSourceValues,
     availableCampaigns,
-    fieldMappings, setFieldMapping, sameAsPhone, setSameAsPhone,
+    fieldMappings, setFieldMapping,
     stageMappings, setStageMapping,
     oppStageMappings, setOppStageMapping,
     leadSourceMappings, setLeadSourceMapping,

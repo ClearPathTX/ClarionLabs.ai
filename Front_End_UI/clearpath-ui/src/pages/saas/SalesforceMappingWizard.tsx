@@ -621,8 +621,6 @@ export function SalesforceMappingPanel() {
   // Field mapping state
   const [fieldMappings, setFieldMappings] = useState<Record<string, string>>({})
   const [initialFieldMappings, setInitialFieldMappings] = useState<Record<string, string>>({})
-  const [sameAsPhone, setSameAsPhone] = useState(false)
-  const [initialSameAsPhone, setInitialSameAsPhone] = useState(false)
 
   // Lead stage mapping state
   const [stageMappings, setStageMappings] = useState<Record<string, string>>({})
@@ -664,7 +662,7 @@ export function SalesforceMappingPanel() {
   const [sectionError, setSectionError] = useState<string | null>(null)
 
   // Dirty tracking
-  const fieldsDirty = JSON.stringify(fieldMappings) !== JSON.stringify(initialFieldMappings) || sameAsPhone !== initialSameAsPhone
+  const fieldsDirty = JSON.stringify(fieldMappings) !== JSON.stringify(initialFieldMappings)
   const stagesDirty = JSON.stringify(stageMappings) !== JSON.stringify(initialStageMappings)
   const oppStagesDirty = JSON.stringify(oppStageMappings) !== JSON.stringify(initialOppStageMappings)
   const sourcesDirty = JSON.stringify(leadSourceMappings) !== JSON.stringify(initialLeadSourceMappings)
@@ -698,13 +696,6 @@ export function SalesforceMappingPanel() {
       }
       setFieldMappings(initialMappings)
       setInitialFieldMappings(initialMappings)
-
-      // Check same-as-phone
-      const callerMapping = fields.current_mappings.find((m) => m.concept === 'caller_phone')
-      const phoneMapping = fields.current_mappings.find((m) => m.concept === 'phone')
-      const samePhone = !!(callerMapping && phoneMapping && callerMapping.field_id === phoneMapping.field_id)
-      setSameAsPhone(samePhone)
-      setInitialSameAsPhone(samePhone)
 
       // Check Opportunity object — opp_stage field ID is now derived from
       // fieldMappings['opp_stage'] so it stays in sync after the user remaps.
@@ -900,9 +891,8 @@ export function SalesforceMappingPanel() {
 
 
   const requiredComplete = useMemo(() => {
-    if (sameAsPhone) return !!fieldMappings['lead_status']
     return requiredConcepts.every((c) => !!fieldMappings[c.key])
-  }, [requiredConcepts, fieldMappings, sameAsPhone])
+  }, [requiredConcepts, fieldMappings])
 
   const stageMappedCount = Object.values(stageMappings).filter((v) => v && v !== 'unmapped').length
   const stageTotalCount = picklistData?.values.length || 0
@@ -991,10 +981,9 @@ export function SalesforceMappingPanel() {
       const payload = Object.entries(fieldMappings)
         .filter(([, fieldId]) => fieldId)
         .map(([concept, fieldId]) => ({ field_id: Number(fieldId), mapped_to_standard: concept }))
-      await saasApi.saveSalesforceFieldMappings(payload, sameAsPhone)
+      await saasApi.saveSalesforceFieldMappings(payload)
       await saasApi.completeSalesforceMapping()
       setInitialFieldMappings({ ...fieldMappings })
-      setInitialSameAsPhone(sameAsPhone)
       setSectionSuccess('fields')
       setTimeout(() => setSectionSuccess(null), 3000)
     } catch (err) {
@@ -1311,7 +1300,7 @@ export function SalesforceMappingPanel() {
         saving={savingSection === 'fields'}
         dirty={fieldsDirty}
         onSave={handleSaveFields}
-        onUndo={() => { setFieldMappings({ ...initialFieldMappings }); setSameAsPhone(initialSameAsPhone) }}
+        onUndo={() => { setFieldMappings({ ...initialFieldMappings }) }}
       >
         {/* Required fields */}
         <div className="mb-6">
@@ -1331,8 +1320,6 @@ export function SalesforceMappingPanel() {
                 value={fieldMappings[concept.key] || ''}
                 onChange={(v) => handleFieldChange(concept.key, v)}
                 autoDetected={getAutoDetectedInfo(concept.key)}
-                sameAsPhone={concept.key === 'caller_phone' ? sameAsPhone : undefined}
-                onSameAsPhoneChange={concept.key === 'caller_phone' ? setSameAsPhone : undefined}
               />
             ))}
           </div>
@@ -1609,25 +1596,19 @@ function FieldMappingRow({
   value,
   onChange,
   autoDetected,
-  sameAsPhone,
-  onSameAsPhoneChange,
 }: {
   concept: StandardConcept
   fieldOptions: SearchableSelectOption[]
   value: string
   onChange: (value: string) => void
   autoDetected?: CurrentMapping
-  sameAsPhone?: boolean
-  onSameAsPhoneChange?: React.Dispatch<React.SetStateAction<boolean>>
 }) {
-  const isCallerPhone = concept.key === 'caller_phone'
-  const isDisabledBySameAsPhone = isCallerPhone && sameAsPhone
-  const isMapped = !!value && !isDisabledBySameAsPhone
+  const isMapped = !!value
 
   return (
     <div className={cn(
       'rounded-xl border px-4 py-3 transition-colors',
-      isMapped || (isCallerPhone && sameAsPhone)
+      isMapped
         ? 'border-(--ok-line) bg-(--ok-soft)'
         : 'border-(--hairline) bg-(--surface)'
     )}>
@@ -1635,7 +1616,7 @@ function FieldMappingRow({
         {/* Left: concept info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            {isMapped || (isCallerPhone && sameAsPhone) ? (
+            {isMapped ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-(--ok) shrink-0" />
             ) : (
               <div className="w-3.5 h-3.5 rounded-full border border-(--hairline-2) shrink-0" />
@@ -1661,45 +1642,12 @@ function FieldMappingRow({
         <div className="sm:w-64 shrink-0">
           <SearchableSelect
             options={fieldOptions}
-            value={isDisabledBySameAsPhone ? '' : value}
+            value={value}
             onChange={onChange}
             placeholder="Select field..."
-            disabled={isDisabledBySameAsPhone}
           />
         </div>
       </div>
-
-      {/* Caller phone: same as Phone checkbox */}
-      {isCallerPhone && onSameAsPhoneChange && (
-        <div className="mt-3 pt-3 border-t border-(--hairline)">
-          <label className="flex items-start gap-2.5 cursor-pointer group">
-            <input
-              type="checkbox"
-              checked={sameAsPhone || false}
-              onChange={(e) => onSameAsPhoneChange(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded border-(--hairline) bg-(--surface-2) text-(--accent) focus:ring-(--accent-line) focus:ring-offset-0"
-            />
-            <div>
-              <span className="text-sm text-(--ink-soft) group-hover:text-(--ink) transition-colors">
-                Same as standard Phone field
-              </span>
-              <p className="text-[11px] text-(--ink-mute) mt-0.5">
-                Check this if Lead.Phone already contains the caller's actual phone number
-              </p>
-            </div>
-          </label>
-
-          {!sameAsPhone && (
-            <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line)">
-              <Info className="w-3.5 h-3.5 text-(--warn) shrink-0 mt-0.5" />
-              <p className="text-[11px] text-(--warn)/80 leading-relaxed">
-                Which field stores the patient's phone number? This is often a custom field
-                like "Patient Phone" \u2014 it may not be the standard Phone field.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }

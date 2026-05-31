@@ -413,7 +413,6 @@ class FieldMappingItem(BaseModel):
 
 class SaveFieldMappingsRequest(BaseModel):
     mappings: List[FieldMappingItem]
-    same_as_phone: bool = False
 
 
 class PicklistValueOut(BaseModel):
@@ -542,7 +541,7 @@ async def get_salesforce_fields(
             mapped_concepts.add(f.mapped_to_standard)
 
     # Concepts in scope = those whose object_scope matches a requested object.
-    # Concepts without a scope default to Lead (caller_phone).
+    # Concepts without a scope default to Lead.
     requested_set = set(requested_objects)
     def _concept_in_scope(_key: str, defn: dict) -> bool:
         scope = defn.get("object_scope") or "Lead"
@@ -613,26 +612,6 @@ async def save_field_mappings(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Field ID {m.field_id} not found for this organization."
             )
-
-    # Handle same_as_phone: if caller_phone not separately mapped, map Phone field
-    if request.same_as_phone:
-        caller_phone_mapped = any(m.mapped_to_standard == "caller_phone" for m in request.mappings)
-        if not caller_phone_mapped:
-            # Find the standard Phone field for this org's Lead object
-            phone_field = db.query(OrganizationSalesforceField).join(
-                OrganizationSalesforceObject
-            ).filter(
-                OrganizationSalesforceField.organization_id == org_id,
-                OrganizationSalesforceObject.object_api_name == "Lead",
-                OrganizationSalesforceField.field_api_name == "Phone",
-            ).first()
-            if phone_field:
-                field_ids.append(phone_field.id)
-                field_map[phone_field.id] = phone_field
-                request.mappings.append(FieldMappingItem(
-                    field_id=phone_field.id,
-                    mapped_to_standard="caller_phone",
-                ))
 
     # Each concept should resolve to exactly one field. Clear any prior
     # mapping (auto or user-set) on a *different* field for every concept
@@ -711,7 +690,6 @@ async def save_field_mappings(
         changes={
             "concept_count": len(request.mappings),
             "concepts": [m.mapped_to_standard for m in request.mappings],
-            "same_as_phone": request.same_as_phone,
             "value_mapping_migration": migration_summary or None,
         },
     )
@@ -725,8 +703,7 @@ async def save_field_mappings(
         )
 
     logger.info(
-        f"Saved {len(request.mappings)} field mappings for org {org_id} "
-        f"(same_as_phone={request.same_as_phone})"
+        f"Saved {len(request.mappings)} field mappings for org {org_id}"
     )
 
     return {

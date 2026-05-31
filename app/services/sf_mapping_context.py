@@ -208,6 +208,22 @@ class OrgSFContext:
         """Get raw SF lead_source values that belong to a source group."""
         return [sv for sv, gn in self.source_value_to_group.items() if gn == group_name]
 
+    def get_field_coverage(self) -> Dict[str, bool]:
+        """Return which mapping concepts have a SF field assigned.
+
+        Keys: lead_status, lead_source, opp_stage, opp_lead_source.
+        Value is True when the org has mapped a SF field to that concept.
+
+        Consumed by the analyst's org_config so Claude can warn when a
+        breakdown is built on an UNMAPPED field (e.g. opp_lead_source not
+        mapped → opportunity source-breakdown silently buckets everything
+        as "Other"; that's a config gap, not a real finding).
+        """
+        return {
+            concept: concept in self._concept_field_meta
+            for concept in ("lead_status", "lead_source", "opp_stage", "opp_lead_source")
+        }
+
     # ------------------------------------------------------------------
     # Field-aware column expressions
     # ------------------------------------------------------------------

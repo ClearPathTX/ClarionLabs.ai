@@ -312,6 +312,28 @@ class FacilityResolver:
             return override
         return self.resolve_account_to_facility(platform, account_id)
 
+    def resolve_campaign_id_to_facility(
+        self, platform: str, campaign_id: str
+    ) -> Optional[str]:
+        """Resolve a facility from a campaign_id alone (no account_id known).
+
+        Epic 12 Phase D — the anomaly detector carries only (platform,
+        campaign_id) on a candidate, not the account. The campaign-override
+        cache is keyed (platform, account_id, campaign_id); we scan it for any
+        entry matching (platform, campaign_id) and return that facility. This
+        only finds CAMPAIGN-LEVEL OVERRIDES — a campaign that lives on a
+        facility-owned account (no explicit override) isn't resolvable without
+        the account, and returns None (the notification stays org-level, which
+        is the safe default). Account-type entities should use
+        resolve_account_to_facility directly with the account id.
+        """
+        if self._campaign_to_facility is None:
+            self._load_campaign_cache()
+        for (pf, _acct_id, c_id), f_id in (self._campaign_to_facility or {}).items():
+            if pf == platform and c_id == campaign_id:
+                return f_id
+        return None
+
     def resolve_tracking_number_to_facility(
         self, phone_number: str
     ) -> Optional[str]:
@@ -347,6 +369,122 @@ class FacilityResolver:
             for phone_number, f_id in (self._tracking_to_facility or {}).items()
             if f_id == facility_id
         ]
+
+    # ── Reverse view (analyst grounding — Epic 12) ────────────────────────
+
+    def get_org_facility_structure(self) -> list[dict]:
+        """Reverse view: each active facility with the data sources mapped to it.
+
+        Built by inverting the already-warmed account / campaign-override /
+        lead-source / tracking caches and bucketing by facility_id — no
+        extra queries against the mapping tables (one extra SELECT each for
+        the facility roster and Meta pages, which aren't cached elsewhere).
+
+        Consumed by the analyst's facility-structure prompt section and the
+        ``get_facility_structure`` tool so Clarion can explain what rolls up
+        to each facility and do facility-level comparisons.
+
+        Returns an empty list when the org has 0 or 1 facilities — the
+        caller decides whether to omit the section / short-circuit the tool.
+        Lists of names/numbers are capped so the payload stays compact.
+        """
+        # Facility roster — single org-scoped query. is_default was dropped
+        # in migration 234; org-level attribution is facility_id IS NULL.
+        facility_rows = self.db.execute(
+            text(
+                """
+                SELECT id, name
+                FROM facilities
+                WHERE organization_id = :org_id
+                  AND is_active = true
+                ORDER BY name
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+        if len(facility_rows) < 2:
+            return []
+
+        # Prime the caches we invert below.
+        if self._account_to_facility is None:
+            self._load_account_cache()
+        if self._campaign_to_facility is None:
+            self._load_campaign_cache()
+        if self._lead_source_rows is None:
+            self._load_lead_source_cache()
+        if self._tracking_to_facility is None:
+            self._load_tracking_cache()
+
+        # Meta pages aren't in any cache — small org-scoped lookup.
+        meta_page_rows = self.db.execute(
+            text(
+                """
+                SELECT facility_id, page_name
+                FROM organization_meta_pages
+                WHERE organization_id = :org_id
+                  AND facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+
+        _CAP = 25  # keep example lists compact for the prompt / tool payload
+
+        structure: list[dict] = []
+        for fac_id, fac_name in facility_rows:
+            google_accounts = [
+                acct_id
+                for (pf, acct_id), f_id in (self._account_to_facility or {}).items()
+                if pf == "google" and f_id == fac_id
+            ]
+            meta_accounts = [
+                acct_id
+                for (pf, acct_id), f_id in (self._account_to_facility or {}).items()
+                if pf == "meta" and f_id == fac_id
+            ]
+            google_campaign_overrides = sum(
+                1
+                for (pf, _a, _c), f_id in (self._campaign_to_facility or {}).items()
+                if pf == "google" and f_id == fac_id
+            )
+            meta_campaign_overrides = sum(
+                1
+                for (pf, _a, _c), f_id in (self._campaign_to_facility or {}).items()
+                if pf == "meta" and f_id == fac_id
+            )
+            ctm_numbers = [
+                phone
+                for phone, f_id in (self._tracking_to_facility or {}).items()
+                if f_id == fac_id
+            ]
+            sf_lead_sources = sorted(
+                {
+                    sv
+                    for sv, _ff, _fv, f_id in (self._lead_source_rows or [])
+                    if f_id == fac_id
+                }
+            )
+            meta_pages = [pn for f_id, pn in meta_page_rows if f_id == fac_id and pn]
+
+            structure.append(
+                {
+                    "facility_id": fac_id,
+                    "name": fac_name,
+                    "google_accounts": google_accounts[:_CAP],
+                    "google_account_count": len(google_accounts),
+                    "google_campaign_overrides": google_campaign_overrides,
+                    "meta_accounts": meta_accounts[:_CAP],
+                    "meta_account_count": len(meta_accounts),
+                    "meta_campaign_overrides": meta_campaign_overrides,
+                    "meta_pages": meta_pages[:_CAP],
+                    "meta_page_count": len(meta_pages),
+                    "ctm_numbers": ctm_numbers[:_CAP],
+                    "ctm_number_count": len(ctm_numbers),
+                    "sf_lead_sources": sf_lead_sources[:_CAP],
+                    "sf_lead_source_count": len(sf_lead_sources),
+                }
+            )
+        return structure
 
     def resolve_lead_source_to_facility(
         self,

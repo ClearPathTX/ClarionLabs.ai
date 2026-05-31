@@ -500,7 +500,7 @@ class SalesforceFetcherMixin:
     ) -> Dict:
         """Combined lead funnel view with conversion rates.
 
-        Returns the 6-stage funnel with cumulative counts, rates,
+        Returns the 5-stage funnel with cumulative counts, rates,
         and stage-to-stage conversion rates.
         """
         leads_data = await self.fetch_salesforce_leads(

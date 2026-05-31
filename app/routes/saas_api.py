@@ -4495,15 +4495,12 @@ _SF_SUPPORTED_OBJECTS = [
 _SF_API_VERSION = "v59.0"
 
 # Auto-mapping rules: standard SF field → ClarionLabs standard concept.
-# Conservative — high confidence on exact matches to standard SF picklists,
-# lower on phone fields (orgs commonly use a custom Patient_Phone__c that
-# would need manual override). Users tweak the rest in the mapping wizard.
+# Conservative — high confidence on exact matches to standard SF picklists.
+# Users tweak the rest in the mapping wizard.
 _SF_AUTO_MAP_RULES = {
     # (object_api_name, field_api_name) → (standard_concept, confidence)
     ("Lead", "Status"):              ("lead_status", 0.95),
     ("Lead", "LeadSource"):          ("lead_source", 0.95),
-    ("Lead", "Phone"):               ("caller_phone", 0.6),
-    ("Contact", "Phone"):            ("caller_phone", 0.6),
     ("Opportunity", "StageName"):    ("opp_stage", 0.95),
     ("Opportunity", "LeadSource"):   ("opp_lead_source", 0.95),
 }
