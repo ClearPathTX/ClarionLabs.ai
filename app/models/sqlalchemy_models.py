@@ -1178,6 +1178,11 @@ class Notification(Base):
     related_campaign_id = Column(BigInteger, nullable=True, index=True)
     related_alert_id = Column(Integer, ForeignKey('campaign_alerts.id', ondelete='SET NULL'), nullable=True)
     extra_data = Column(JSONB, nullable=True)  # Additional data like metric values, comparisons (renamed from metadata to avoid conflict)
+    # Epic 12 Phase D — facility attribution for anomaly notifications. NULL =
+    # not facility-attributable (org-level notification) or legacy row written
+    # before this column existed. The anomaly detector stamps this by resolving
+    # the alert's campaign/account to a facility; Pulse filters /anomalies by it.
+    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='SET NULL'), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     read_at = Column(DateTime, nullable=True)
 
@@ -1651,7 +1656,17 @@ class CommandCenterSnapshot(Base):
     """
     __tablename__ = "command_center_snapshots"
 
-    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), primary_key=True)
+    # Epic 12 Phase D — per-facility snapshots. We moved off the org-only PK to
+    # a surrogate id + a unique index on (organization_id, COALESCE(facility_id,
+    # '__org__')), mirroring synth_report_takeaways. A composite PK can't work:
+    # facility_id is NULL for the org-aggregate row and Postgres PKs reject
+    # NULL. The COALESCE unique index keeps the NULL-aggregate row unique and
+    # lets the upsert target the right (org, facility) row.
+    # BigInteger to match migration 238's BIGSERIAL-backed id column.
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False, index=True)
+    # NULL = org-aggregate row (the "All facilities" view + zero-facility orgs).
+    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=True, index=True)
     payload = Column(JSONB, nullable=False)
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

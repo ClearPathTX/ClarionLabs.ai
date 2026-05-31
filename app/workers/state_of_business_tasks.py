@@ -22,12 +22,14 @@ Writes: Redis key `state_of_business:{organization_id}` (TTL 20 min).
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from loguru import logger
 from sqlalchemy import text
 
 from app.db.session import get_org_scoped_session, get_unscoped_session
 from app.services.cache_service import get_redis_client
+from app.services.facility_resolver import FacilityResolver
 from app.workers.celery_app import celery_app
 
 
@@ -76,60 +78,142 @@ def refresh_state_of_business_cache(self):
 
 
 def _refresh_for_org(org_id: str, org_name: str) -> None:
-    """Compute and cache one org's State-of-Business payload.
+    """Compute and cache one org's State-of-Business payloads.
 
-    Writes to two places:
+    Epic 12 Phase D — writes one payload per facility PLUS the org-aggregate
+    (facility_id=None) payload. The aggregate row is always written so the
+    "All facilities" admin view and zero-facility orgs keep working exactly as
+    before. Each payload goes to two places:
       - Redis  (hot cache, 20-min TTL — primary read path)
-      - Postgres `command_center_snapshots` (warm fallback for Redis miss
-        so the API never has to recompute synchronously on cold loads)
+      - Postgres `command_center_snapshots` (warm fallback for Redis miss)
+
+    Keyed by (org, facility) on both: Redis key gains a `:{facility|all}`
+    suffix; the Postgres row keys on (organization_id, COALESCE(facility_id,
+    '__org__')).
     """
-    payload = compute_state_of_business(org_id)
-    serialized = json.dumps(payload)
+    # facility_id=None is the org-aggregate; then one entry per active facility.
+    facility_ids: list[Optional[str]] = [None]
+    db = get_unscoped_session()
+    try:
+        rows = db.execute(text("""
+            SELECT id FROM facilities
+            WHERE organization_id = :org AND is_active = true
+            ORDER BY name
+        """), {"org": org_id}).fetchall()
+        facility_ids.extend(r[0] for r in rows)
+        # Warm one resolver per org and reuse it across every facility — the
+        # internal org has 35 facilities, so this saves 35 cache warmups/cycle.
+        resolver = FacilityResolver.warm_for_org(db, org_id) if len(facility_ids) > 1 else None
+    finally:
+        db.close()
 
     redis = get_redis_client()
-    if redis is not None:
-        try:
-            redis.setex(f"state_of_business:{org_id}", _CACHE_TTL_SECONDS, serialized)
-        except Exception as e:
-            logger.warning(f"Redis cache write failed for org {org_name}: {e}")
-    else:
+    for facility_id in facility_ids:
+        payload = compute_state_of_business(org_id, facility_id=facility_id, resolver=resolver)
+        serialized = json.dumps(payload)
+        suffix = facility_id or "all"
+        if redis is not None:
+            try:
+                redis.setex(
+                    f"state_of_business:{org_id}:{suffix}",
+                    _CACHE_TTL_SECONDS,
+                    serialized,
+                )
+            except Exception as e:
+                logger.warning(f"Redis cache write failed for org {org_name} / facility {suffix}: {e}")
+        _upsert_snapshot(org_id, payload, facility_id=facility_id)
+
+    if redis is None:
         logger.warning(f"Redis unavailable; relying on Postgres snapshot for org {org_name}")
 
-    _upsert_snapshot(org_id, payload)
 
+def _upsert_snapshot(org_id: str, payload: dict, facility_id: Optional[str] = None) -> None:
+    """UPSERT one (org, facility) State-of-Business payload.
 
-def _upsert_snapshot(org_id: str, payload: dict) -> None:
-    """UPSERT the latest State-of-Business payload into command_center_snapshots.
-
-    Best-effort — a failure here doesn't fail the refresh; it just means the
-    API endpoint will fall back to its empty payload on the next Redis miss.
+    Best-effort — a failure here doesn't fail the refresh; the API endpoint
+    falls back to a live compute / empty payload on the next Redis miss.
+    Conflict target is the COALESCE unique index from migration 238 so the
+    NULL-facility aggregate row dedups correctly (Postgres treats raw NULLs as
+    distinct, which would otherwise let duplicate aggregate rows accumulate).
     """
     db = get_unscoped_session()
     try:
         db.execute(text("""
-            INSERT INTO command_center_snapshots (organization_id, payload, updated_at)
-            VALUES (:org, CAST(:payload AS JSONB), NOW())
-            ON CONFLICT (organization_id) DO UPDATE
+            INSERT INTO command_center_snapshots (organization_id, facility_id, payload, updated_at)
+            VALUES (:org, :facility, CAST(:payload AS JSONB), NOW())
+            ON CONFLICT (organization_id, COALESCE(facility_id, '__org__')) DO UPDATE
               SET payload = EXCLUDED.payload,
                   updated_at = NOW()
-        """), {"org": org_id, "payload": json.dumps(payload)})
+        """), {"org": org_id, "facility": facility_id, "payload": json.dumps(payload)})
         db.commit()
     except Exception as e:
-        logger.warning(f"command_center_snapshots upsert failed for {org_id}: {e}")
+        logger.warning(f"command_center_snapshots upsert failed for {org_id} / {facility_id}: {e}")
         db.rollback()
     finally:
         db.close()
 
 
-def compute_state_of_business(org_id: str) -> dict:
+def _facility_ad_scope(
+    org_id: str,
+    facility_id: Optional[str],
+    resolver: Optional["FacilityResolver"] = None,
+) -> Optional[dict]:
+    """Resolve a facility's Meta + Google account/campaign scope for the SQL
+    rollups, or None for the org-aggregate view (no scoping).
+
+    Returns a dict the rollup builders splice into their WHERE clauses:
+      {
+        "meta_accounts": [..bare account ids..],   "meta_campaigns": [..],
+        "google_accounts": [..int customer ids..], "google_campaigns": [..int..],
+      }
+    An empty list for a platform means "this facility owns nothing on that
+    platform" → the rollup must return zero for it (not the org total). Meta
+    account ids are stripped of the `act_` prefix to match the insights tables.
+
+    `resolver` may be passed pre-warmed so a multi-facility refresh warms the
+    caches once per org instead of once per facility (the internal org has 35
+    facilities — that's 35 cache warmups saved per cycle).
+    """
+    if facility_id is None:
+        return None
+    owns_session = resolver is None
+    db = get_unscoped_session() if owns_session else None
+    try:
+        if resolver is None:
+            resolver = FacilityResolver.warm_for_org(db, org_id)
+        meta_accts, meta_camps = resolver.get_facility_campaign_scope(facility_id, "meta")
+        goog_accts, goog_camps = resolver.get_facility_campaign_scope(facility_id, "google")
+        return {
+            "meta_accounts": [a[4:] if a.startswith("act_") else a for a in meta_accts if a],
+            "meta_campaigns": list(meta_camps),
+            "google_accounts": [int(a) for a in goog_accts if str(a).isdigit()],
+            "google_campaigns": [int(c) for c in goog_camps if str(c).isdigit()],
+        }
+    finally:
+        if owns_session and db is not None:
+            db.close()
+
+
+def compute_state_of_business(
+    org_id: str,
+    facility_id: Optional[str] = None,
+    resolver: Optional["FacilityResolver"] = None,
+) -> dict:
     """Compute the ads-focused ribbon payload for an org. Pure SQL.
 
     v2.1 chips: Spend, Meta CPM, Google CPL, Conversions, Active Campaigns.
     All five lean into the page's paid-ads-optimization theme.
 
+    Epic 12 Phase D — `facility_id` scopes every rollup to that facility's
+    Meta/Google accounts + campaign overrides. `facility_id=None` is the
+    org-aggregate (unchanged historical behavior). Connection chips reflect
+    whether the *facility* (not the org) has any accounts on each platform.
+
     Public so the API endpoint can call it as a fallback on cache miss
-    without going through Celery.
+    without going through Celery. `resolver` may be passed pre-warmed by the
+    Celery refresh loop to avoid re-warming per facility.
     """
+    scope = _facility_ad_scope(org_id, facility_id, resolver=resolver)
     db = get_org_scoped_session(org_id)
     try:
         now = datetime.now(timezone.utc)
@@ -138,16 +222,24 @@ def compute_state_of_business(org_id: str) -> dict:
 
         # ---- Connection presence (drives empty-state chips) ----
         # Only the ad sources matter for v2.1 chips. Salesforce/CTM/B.E.N.
-        # connection probes were dropped along with their chips.
-        connections = {
-            "meta": _scalar_bool(db, """
+        # connection probes were dropped along with their chips. When scoped
+        # to a facility, "connected" means the facility owns ≥1 account on
+        # that platform (an empty scope list → not connected for it).
+        if scope is not None:
+            meta_connected = len(scope["meta_accounts"]) > 0 or len(scope["meta_campaigns"]) > 0
+            google_connected = len(scope["google_accounts"]) > 0 or len(scope["google_campaigns"]) > 0
+        else:
+            meta_connected = _scalar_bool(db, """
                 SELECT EXISTS(SELECT 1 FROM organization_meta_ads_accounts
                               WHERE organization_id = :org AND is_active = true)
-            """, {"org": org_id}),
-            "googleads": _scalar_bool(db, """
+            """, {"org": org_id})
+            google_connected = _scalar_bool(db, """
                 SELECT EXISTS(SELECT 1 FROM organization_google_ads_accounts
                               WHERE organization_id = :org AND is_active = true)
-            """, {"org": org_id}),
+            """, {"org": org_id})
+        connections = {
+            "meta": meta_connected,
+            "googleads": google_connected,
             # Kept in the response shape for frontend stability; downstream
             # callers may still inspect them. Not used by the v2.1 chip set.
             "salesforce": _scalar_bool(db, """
@@ -163,10 +255,10 @@ def compute_state_of_business(org_id: str) -> dict:
         # ---- Aggregate window rollups (one query per platform per window) ----
         # Meta and Google rollups are computed once, then chips are derived
         # from those aggregates. Cuts query count from 12 → 4.
-        meta_now = _meta_rollup(db, org_id, window_start, now)
-        meta_prior = _meta_rollup(db, org_id, prior_start, window_start)
-        google_now = _google_rollup(db, org_id, window_start.date(), now.date())
-        google_prior = _google_rollup(db, org_id, prior_start.date(), window_start.date())
+        meta_now = _meta_rollup(db, org_id, window_start, now, scope)
+        meta_prior = _meta_rollup(db, org_id, prior_start, window_start, scope)
+        google_now = _google_rollup(db, org_id, window_start.date(), now.date(), scope)
+        google_prior = _google_rollup(db, org_id, prior_start.date(), window_start.date(), scope)
 
         # ---- Combined Spend ----
         spend_now = meta_now["spend"] + google_now["spend"]
@@ -190,11 +282,16 @@ def compute_state_of_business(org_id: str) -> dict:
         # ---- Active Campaigns (count, snapshot — no delta).
         # Meta: campaigns whose effective_status is ACTIVE *and* spent > 0 in window.
         # Google: campaigns with campaign_status='ENABLED' and any rows in window.
-        active_meta = _scalar_int(db, """
+        # Facility scope (Phase D) narrows by the facility's accounts/campaigns;
+        # an empty scope for a platform yields 0 active campaigns there.
+        meta_scope_sql, meta_scope_params = _meta_scope_clause(scope, alias="c")
+        google_scope_sql, google_scope_params = _google_scope_clause(scope)
+        active_meta = _scalar_int(db, f"""
             SELECT COUNT(DISTINCT c.campaign_id)
             FROM meta_ads_campaigns c
             WHERE c.organization_id = :org
               AND COALESCE(c.effective_status, c.status) = 'ACTIVE'
+              {meta_scope_sql}
               AND EXISTS (
                   SELECT 1 FROM meta_ads_insights_daily i
                   WHERE i.organization_id = :org
@@ -202,15 +299,16 @@ def compute_state_of_business(org_id: str) -> dict:
                     AND i.date >= :start AND i.date < :end
                     AND COALESCE(i.spend, 0) > 0
               )
-        """, {"org": org_id, "start": window_start, "end": now})
-        active_google = _scalar_int(db, """
+        """, {"org": org_id, "start": window_start, "end": now, **meta_scope_params})
+        active_google = _scalar_int(db, f"""
             SELECT COUNT(DISTINCT campaign_id)
             FROM campaign_performance
             WHERE organization_id = :org
               AND date >= :start AND date < :end
               AND COALESCE(campaign_status, '') IN ('ENABLED', 'ACTIVE')
               AND COALESCE(cost_micros, 0) > 0
-        """, {"org": org_id, "start": window_start.date(), "end": now.date()})
+              {google_scope_sql}
+        """, {"org": org_id, "start": window_start.date(), "end": now.date(), **google_scope_params})
         active_now = active_meta + active_google
 
         chips = [
@@ -401,7 +499,52 @@ def _compute_supplemental_module_metrics(db, org_id: str, now: datetime) -> dict
     }
 
 
-def _meta_rollup(db, org_id: str, start, end) -> dict:
+def _meta_scope_clause(scope: Optional[dict], alias: str = "") -> tuple[str, dict]:
+    """Build the facility WHERE fragment for Meta tables (account_id/campaign_id).
+
+    Returns ("", {}) for the org-aggregate (scope=None). Otherwise an
+    `AND (account_id IN (...) OR campaign_id IN (...))` fragment bound to
+    distinct param names. An entirely empty scope yields `AND FALSE` so the
+    facility's rollup is zero rather than the org total.
+    `alias` prefixes the columns (e.g. 'c.' for meta_ads_campaigns c).
+    """
+    if scope is None:
+        return "", {}
+    p = f"{alias}." if alias else ""
+    accts = scope["meta_accounts"]
+    camps = scope["meta_campaigns"]
+    if not accts and not camps:
+        return " AND FALSE", {}
+    ors, params = [], {}
+    if accts:
+        params["m_accts"] = accts
+        ors.append(f"{p}account_id = ANY(:m_accts)")
+    if camps:
+        params["m_camps"] = camps
+        ors.append(f"{p}campaign_id = ANY(:m_camps)")
+    return f" AND ({' OR '.join(ors)})", params
+
+
+def _google_scope_clause(scope: Optional[dict], alias: str = "") -> tuple[str, dict]:
+    """Build the facility WHERE fragment for Google tables (customer_id/campaign_id)."""
+    if scope is None:
+        return "", {}
+    p = f"{alias}." if alias else ""
+    accts = scope["google_accounts"]
+    camps = scope["google_campaigns"]
+    if not accts and not camps:
+        return " AND FALSE", {}
+    ors, params = [], {}
+    if accts:
+        params["g_accts"] = accts
+        ors.append(f"{p}customer_id = ANY(:g_accts)")
+    if camps:
+        params["g_camps"] = camps
+        ors.append(f"{p}campaign_id = ANY(:g_camps)")
+    return f" AND ({' OR '.join(ors)})", params
+
+
+def _meta_rollup(db, org_id: str, start, end, scope: Optional[dict] = None) -> dict:
     """One-shot window aggregate for Meta. Returns spend/impressions/clicks.
 
     Meta `conversions` is JSONB (array of {action_type, value}) and there's
@@ -409,15 +552,19 @@ def _meta_rollup(db, org_id: str, start, end) -> dict:
     follow the same convention as the existing weekly digest task and
     omit Meta conversions from the cross-platform Conversions chip.
     The chip ends up Google-only, which is the honest signal we have.
+
+    `scope` (Phase D) narrows to a facility's Meta accounts/campaigns.
     """
-    row = db.execute(text("""
+    scope_sql, scope_params = _meta_scope_clause(scope)
+    row = db.execute(text(f"""
         SELECT
             COALESCE(SUM(spend), 0)        AS spend,
             COALESCE(SUM(impressions), 0)  AS impressions,
             COALESCE(SUM(clicks), 0)       AS clicks
         FROM meta_ads_insights_daily
         WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": start, "end": end}).fetchone()
+          {scope_sql}
+    """), {"org": org_id, "start": start, "end": end, **scope_params}).fetchone()
     return {
         "spend":       float(row[0] or 0),
         "impressions": int(row[1] or 0),
@@ -426,9 +573,13 @@ def _meta_rollup(db, org_id: str, start, end) -> dict:
     }
 
 
-def _google_rollup(db, org_id: str, start, end) -> dict:
-    """One-shot window aggregate for Google. Returns spend/impressions/clicks/conversions."""
-    row = db.execute(text("""
+def _google_rollup(db, org_id: str, start, end, scope: Optional[dict] = None) -> dict:
+    """One-shot window aggregate for Google. Returns spend/impressions/clicks/conversions.
+
+    `scope` (Phase D) narrows to a facility's Google accounts/campaigns.
+    """
+    scope_sql, scope_params = _google_scope_clause(scope)
+    row = db.execute(text(f"""
         SELECT
             COALESCE(SUM(cost_micros), 0) / 1000000.0 AS spend,
             COALESCE(SUM(impressions), 0)             AS impressions,
@@ -436,7 +587,8 @@ def _google_rollup(db, org_id: str, start, end) -> dict:
             COALESCE(SUM(conversions), 0)             AS conversions
         FROM campaign_performance
         WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": start, "end": end}).fetchone()
+          {scope_sql}
+    """), {"org": org_id, "start": start, "end": end, **scope_params}).fetchone()
     return {
         "spend":       float(row[0] or 0),
         "impressions": int(row[1] or 0),

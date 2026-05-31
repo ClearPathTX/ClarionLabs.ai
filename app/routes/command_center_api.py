@@ -95,26 +95,30 @@ async def state_of_business(
       - `warming` — nothing cached yet; refresh task was kicked, frontend
                     can keep its last-known data and retry shortly
 
-    Phase 3.4: the response carries a `facility_scope` block describing
-    the active facility (or `null` for org-admin all-facilities mode).
-    The state-of-business writer (`state_of_business_tasks.py`) is not yet
-    facility-aware — the chip values are still org-aggregate. The frontend
-    uses `facility_scope.name` to render the hero greeting and starter
-    chip context only.
+    Phase 3.4 / Phase D: the response carries a `facility_scope` block
+    describing the active facility (or `null` for org-admin all-facilities
+    mode). As of Phase D the writer (`state_of_business_tasks.py`) IS
+    facility-aware — it writes one snapshot per facility plus a NULL-facility
+    aggregate row, and the chip values reflect the selected facility. The
+    read path keys both the Redis cache and the snapshot row by facility,
+    falling back to the org-aggregate when no specific facility is in scope.
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
         return _empty_state_of_business(facility_ctx=facility_ctx)
 
-    payload = _read_state_of_business_cache(org_id)
+    # Phase D — facility_id from the request scope (None = org-aggregate row).
+    facility_id = facility_ctx.facility_id if facility_ctx else None
+
+    payload = _read_state_of_business_cache(org_id, facility_id)
     source = "redis"
     if payload is None:
-        payload = _read_state_of_business_snapshot(db, org_id)
+        payload = _read_state_of_business_snapshot(db, org_id, facility_id)
         source = "snapshot" if payload is not None else None
 
     if payload is None:
-        logger.info(f"State-of-business cold for org {org_id}; enqueueing async refresh")
+        logger.info(f"State-of-business cold for org {org_id} / facility {facility_id}; enqueueing async refresh")
         _enqueue_async_refresh(org_id)
         payload = _empty_state_of_business(facility_ctx=facility_ctx)
         payload["state"] = "warming"
@@ -127,14 +131,20 @@ async def state_of_business(
     return payload
 
 
-def _read_state_of_business_snapshot(db: Session, org_id: str) -> dict | None:
-    """Read the latest snapshot for the org from command_center_snapshots."""
+def _read_state_of_business_snapshot(db: Session, org_id: str, facility_id: str | None = None) -> dict | None:
+    """Read the snapshot for (org, facility) from command_center_snapshots.
+
+    Phase D — matches the per-facility row, or the NULL-facility aggregate
+    row when facility_id is None. `IS NOT DISTINCT FROM` handles the NULL
+    comparison so the aggregate row matches when no facility is in scope.
+    """
     try:
         row = db.execute(text("""
             SELECT payload FROM command_center_snapshots
             WHERE organization_id = :org
+              AND facility_id IS NOT DISTINCT FROM :facility
             LIMIT 1
-        """), {"org": org_id}).fetchone()
+        """), {"org": org_id, "facility": facility_id}).fetchone()
     except Exception as e:
         logger.warning(f"command_center_snapshots read failed for {org_id}: {e}")
         return None
@@ -163,11 +173,20 @@ def _enqueue_async_refresh(org_id: str) -> None:
         logger.warning(f"Failed to enqueue async state-of-business refresh for {org_id}: {e}")
 
 
-def _read_state_of_business_cache(org_id: str) -> dict | None:
+def _sob_cache_key(org_id: str, facility_id: str | None) -> str:
+    """Redis key for a (org, facility) state-of-business payload (Phase D).
+
+    Must match the key the worker writes in state_of_business_tasks.py:
+    `state_of_business:{org_id}:{facility_id or 'all'}`.
+    """
+    return f"state_of_business:{org_id}:{facility_id or 'all'}"
+
+
+def _read_state_of_business_cache(org_id: str, facility_id: str | None = None) -> dict | None:
     redis = get_redis_client()
     if redis is None:
         return None
-    raw = redis.get(f"state_of_business:{org_id}")
+    raw = redis.get(_sob_cache_key(org_id, facility_id))
     if not raw:
         return None
     try:
@@ -176,12 +195,12 @@ def _read_state_of_business_cache(org_id: str) -> dict | None:
         return None
 
 
-def _write_state_of_business_cache(org_id: str, payload: dict) -> None:
+def _write_state_of_business_cache(org_id: str, payload: dict, facility_id: str | None = None) -> None:
     redis = get_redis_client()
     if redis is None:
         return
     try:
-        redis.setex(f"state_of_business:{org_id}", 20 * 60, json.dumps(payload))
+        redis.setex(_sob_cache_key(org_id, facility_id), 20 * 60, json.dumps(payload))
     except Exception as e:
         logger.warning(f"State-of-business cache write failed for {org_id}: {e}")
 
@@ -296,11 +315,10 @@ async def ads_insights(
       2. Else, latest `google_ads` + latest `meta_ads` — merge into one payload.
       3. Else, empty state (frontend renders the "Generate one in SynthReport" CTA).
 
-    Phase 3.4: synth_report_takeaways has no facility_id column today —
-    takeaways are org-level. The response is unchanged structurally; the
-    `facility_scope` block tells the frontend which facility the user is
-    viewing so it can disclose the org-level nature of the takeaway when
-    needed.
+    Phase D: synth_report_takeaways now carries facility_id and the worker
+    generates per-facility takeaways, so reads are scoped to the active
+    facility (NULL-facility aggregate row when no facility is in scope). The
+    `facility_scope` block still tells the frontend which facility is shown.
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
@@ -309,16 +327,18 @@ async def ads_insights(
         out["facility_scope"] = _facility_scope(facility_ctx)
         return out
 
+    facility_id = facility_ctx.facility_id if facility_ctx else None
+
     # Step 1: prefer combined.
-    combined = _latest_takeaway(db, org_id, "combined")
+    combined = _latest_takeaway(db, org_id, "combined", facility_id)
     if combined:
         out = _shape_takeaway(combined, "combined")
         out["facility_scope"] = _facility_scope(facility_ctx)
         return out
 
     # Step 2: merge google_ads + meta_ads if either exists.
-    google = _latest_takeaway(db, org_id, "google_ads")
-    meta = _latest_takeaway(db, org_id, "meta_ads")
+    google = _latest_takeaway(db, org_id, "google_ads", facility_id)
+    meta = _latest_takeaway(db, org_id, "meta_ads", facility_id)
     if google or meta:
         out = _merge_takeaways(google, meta)
         out["facility_scope"] = _facility_scope(facility_ctx)
@@ -330,13 +350,18 @@ async def ads_insights(
     return out
 
 
-def _latest_takeaway(db: Session, org_id: str, report_type: str):
+def _latest_takeaway(db: Session, org_id: str, report_type: str, facility_id: str | None = None):
     """Return the most-recent non-stale takeaway row for the given report type.
 
     Selects `id` last (as row[7]) so the existing _shape_takeaway / _merge
     indexers don't shift. The id is exposed on the API response so the
     frontend can pass it back to /analyst/chat as `context_takeaway_id` and
     have Clarion ground its expansion in the original takeaway.
+
+    Phase D — the synth-takeaway worker already generates per-facility rows
+    (facility_id column + per-facility loop). Filter by the requested facility,
+    matching the NULL-facility aggregate row when no facility is in scope via
+    `IS NOT DISTINCT FROM`.
     """
     return db.execute(text("""
         SELECT report_type, generated_at, period_start, period_end,
@@ -344,12 +369,14 @@ def _latest_takeaway(db: Session, org_id: str, report_type: str):
         FROM synth_report_takeaways
         WHERE organization_id = :org
           AND report_type = :rt
+          AND facility_id IS NOT DISTINCT FROM :facility
           AND generated_at >= NOW() - (:fresh_days || ' days')::INTERVAL
         ORDER BY generated_at DESC
         LIMIT 1
     """), {
         "org": org_id,
         "rt": report_type,
+        "facility": facility_id,
         "fresh_days": _INSIGHTS_FRESHNESS_DAYS,
     }).fetchone()
 
@@ -653,16 +680,31 @@ async def live_anomalies(
     if not org_id:
         return {"anomalies": [], "facility_scope": _facility_scope(facility_ctx)}
 
-    rows = db.execute(text("""
+    facility_id = facility_ctx.facility_id if facility_ctx else None
+
+    # Phase D — anomalies now carry a stamped facility_id (the detector
+    # resolves each alert's campaign/account → facility). When a specific
+    # facility is in scope, match rows stamped for it OR legacy/unattributed
+    # rows (facility_id IS NULL) — the latter still go through the resolver
+    # post-filter below so nothing pre-Phase-D silently vanishes. All-
+    # facilities mode (facility_id is None) keeps the full set.
+    facility_sql = ""
+    params = {"org": org_id, "hours": _ANOMALY_WINDOW_HOURS}
+    if facility_id is not None:
+        facility_sql = "AND (facility_id = :facility OR facility_id IS NULL)"
+        params["facility"] = facility_id
+
+    rows = db.execute(text(f"""
         SELECT DISTINCT ON (extra_data->>'dedupe_key')
-               id, severity, title, message, created_at, extra_data
+               id, severity, title, message, created_at, extra_data, facility_id
         FROM notifications
         WHERE organization_id = :org
           AND notification_type = 'anomaly_detected'
           AND created_at >= NOW() - make_interval(hours => :hours)
           AND created_at <= NOW()
+          {facility_sql}
         ORDER BY extra_data->>'dedupe_key', created_at DESC
-    """), {"org": org_id, "hours": _ANOMALY_WINDOW_HOURS}).fetchall()
+    """), params).fetchall()
 
     severity_rank = {"critical": 0, "warning": 1, "info": 2}
     items: list[dict] = []
@@ -673,7 +715,15 @@ async def live_anomalies(
 
     for row in rows:
         extra = _coerce_extra_data(row[5])
-        if facility_filter is not None and not _anomaly_in_facility(extra, facility_filter):
+        # Rows already stamped with THIS facility are confirmed in-scope — skip
+        # the resolver post-filter for them. Only NULL-facility (legacy /
+        # unattributed) rows still need the campaign-whitelist check.
+        row_facility_id = row[6]
+        if (
+            facility_filter is not None
+            and row_facility_id is None
+            and not _anomaly_in_facility(extra, facility_filter)
+        ):
             continue
         items.append({
             "id": row[0],

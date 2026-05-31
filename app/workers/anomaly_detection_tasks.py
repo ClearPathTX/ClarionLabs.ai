@@ -51,9 +51,17 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from typing import TYPE_CHECKING
+
 from app.db.session import get_unscoped_session
 from app.llm.kpi_baselines import KpiClassification, classify
 from app.workers.celery_app import celery_app
+
+if TYPE_CHECKING:
+    # Type-only import. At runtime FacilityResolver is imported lazily inside
+    # detect_anomalies() — importing it at module top creates a circular import
+    # via the task-module bootstrap (facility_resolver → … → this module).
+    from app.services.facility_resolver import FacilityResolver
 
 
 # ---------------------------------------------------------------------------
@@ -191,12 +199,24 @@ def detect_anomalies(self) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     summary = {"orgs_seen": 0, "candidates": 0, "fired": 0, "deduped": 0, "deferred": 0}
 
+    # Lazy import — see the TYPE_CHECKING note at the top (circular import).
+    from app.services.facility_resolver import FacilityResolver
+
     db = get_unscoped_session()
     try:
         org_ids = _list_active_orgs(db)
         summary["orgs_seen"] = len(org_ids)
 
         for org_id in org_ids:
+            # Epic 12 Phase D — warm one FacilityResolver per org so each
+            # anomaly notification can be stamped with the facility its
+            # campaign/account belongs to. Never let a warm failure break the run.
+            try:
+                facility_resolver = FacilityResolver.warm_for_org(db, org_id)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"facility resolver warm failed for org={org_id}: {e!r}")
+                facility_resolver = None
+
             for spec in _METRIC_SPECS:
                 try:
                     candidates = _detect_for_org_metric(db, org_id, spec)
@@ -209,7 +229,7 @@ def detect_anomalies(self) -> dict[str, Any]:
 
                 for cand in candidates:
                     summary["candidates"] += 1
-                    result = _persist_candidate(db, cand)
+                    result = _persist_candidate(db, cand, facility_resolver)
                     summary[result] = summary.get(result, 0) + 1
 
         db.commit()
@@ -428,7 +448,36 @@ def _is_band_cross_worse(today: KpiClassification, mean: KpiClassification) -> b
 # Persistence (with dedupe + per-user fan-out)
 # ---------------------------------------------------------------------------
 
-def _persist_candidate(db: Session, cand: _Candidate) -> str:
+def _resolve_candidate_facility(
+    cand: _Candidate, resolver: "Optional[FacilityResolver]"
+) -> Optional[str]:
+    """Resolve the facility a candidate's entity belongs to, or None.
+
+    Epic 12 Phase D — `entity_type` is 'campaign' or 'account'. Accounts: the
+    entity_id IS the account id → direct lookup (try both bare + act_-prefixed
+    forms, since Meta account ids carry the prefix in the resolver cache but
+    not in the insights tables). Campaigns: we only have the campaign_id (no
+    account), so resolve via the campaign-override cache; a campaign with no
+    explicit override resolves to None and the notification stays org-level
+    (the safe default). Returns None on any failure — attribution is best-effort.
+    """
+    if resolver is None:
+        return None
+    try:
+        platform = cand.spec.platform
+        if cand.spec.entity_type == "account":
+            return (
+                resolver.resolve_account_to_facility(platform, cand.entity_id)
+                or resolver.resolve_account_to_facility(platform, f"act_{cand.entity_id}")
+            )
+        return resolver.resolve_campaign_id_to_facility(platform, cand.entity_id)
+    except Exception:  # noqa: BLE001 — never let attribution break a notification
+        return None
+
+
+def _persist_candidate(
+    db: Session, cand: _Candidate, facility_resolver: "Optional[FacilityResolver]" = None
+) -> str:
     """Per-user gate, dedupe check, then write Notification rows.
 
     Returns 'fired' / 'deduped' / 'deferred' / 'skipped' for accounting.
@@ -445,6 +494,7 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
     title = _format_title(cand)
     message = _format_message(cand)
     severity = _severity_from_band(cand.today_class.band)
+    facility_id = _resolve_candidate_facility(cand, facility_resolver)
 
     fired_any = False
     deferred_any = False
@@ -480,10 +530,10 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
                 """
                 INSERT INTO notifications
                     (organization_id, user_id, title, message, notification_type,
-                     severity, is_read, extra_data, created_at)
+                     severity, is_read, extra_data, facility_id, created_at)
                 VALUES
                     (:org_id, :uid, :title, :message, 'anomaly_detected',
-                     :severity, false, CAST(:extra AS JSONB), now())
+                     :severity, false, CAST(:extra AS JSONB), :facility_id, now())
                 """
             ), {
                 "org_id": cand.org_id,
@@ -492,6 +542,7 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
                 "message": message,
                 "severity": severity,
                 "extra": _json_dumps(extra),
+                "facility_id": facility_id,
             })
             fired_any = True
         else:
@@ -499,10 +550,10 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
                 """
                 INSERT INTO notifications
                     (organization_id, user_id, title, message, notification_type,
-                     severity, is_read, extra_data, created_at)
+                     severity, is_read, extra_data, facility_id, created_at)
                 VALUES
                     (:org_id, :uid, :title, :message, 'anomaly_detected',
-                     :severity, false, CAST(:extra AS JSONB), :notify_at)
+                     :severity, false, CAST(:extra AS JSONB), :facility_id, :notify_at)
                 """
             ), {
                 "org_id": cand.org_id,
@@ -511,6 +562,7 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
                 "message": message,
                 "severity": severity,
                 "extra": _json_dumps(extra),
+                "facility_id": facility_id,
                 "notify_at": notify_at,
             })
             deferred_any = True
