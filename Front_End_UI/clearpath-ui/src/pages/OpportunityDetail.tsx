@@ -1111,7 +1111,10 @@ import { CRMProvider } from '../contexts/CRMContext'
 
 const OpportunityDetailInner = () => {
   const navigate = useNavigate()
-  const { id } = useParams<{ id: string }>()
+  // Route param is `id` on /crm/prospects/:id and /crm/opportunities/:id, but
+  // `leadId` on /crm/leads/:leadId (the Leads list links here). Accept either
+  // so the detail page loads instead of spinning forever on a missing `id`.
+  const { id, leadId } = useParams<{ id: string; leadId: string }>()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
   const { orgCrmConfig } = useCRM()
@@ -1166,7 +1169,7 @@ const OpportunityDetailInner = () => {
   const [contactSearchResults, setContactSearchResults] = useState<{ id: string; full_name: string; phone: string | null; email: string | null }[]>([])
   const [contactSearchQuery, setContactSearchQuery] = useState('')
 
-  const oppId = id || ''
+  const oppId = id || leadId || ''
 
   useEffect(() => {
     if (!oppId) return
