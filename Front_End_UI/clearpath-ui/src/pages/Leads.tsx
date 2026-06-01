@@ -135,6 +135,29 @@ const daysSince = (dateStr: string | null | undefined): number | null => {
   return Math.max(0, Math.floor((now - then) / 86_400_000))
 }
 
+/**
+ * Format a DB timestamp (e.g. created_at) as Eastern date + time.
+ *
+ * The backend serializes these columns with .isoformat() and NO timezone
+ * suffix — they're UTC-naive. `new Date("2026-06-01T18:30:00")` would parse
+ * that as the browser's LOCAL zone, which is wrong. So we append 'Z' (when no
+ * offset is present) to force UTC, then render in America/New_York — which
+ * auto-handles EST/EDT. Returns '—' for null/garbage.
+ */
+const EASTERN_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  month: 'short', day: 'numeric', year: 'numeric',
+  hour: 'numeric', minute: '2-digit', hour12: true,
+})
+const formatEastern = (dateStr: string | null | undefined): string => {
+  if (!dateStr) return '—'
+  // Add 'Z' only when the string carries no timezone designator already.
+  const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(dateStr)
+  const d = new Date(hasTz ? dateStr : `${dateStr}Z`)
+  if (isNaN(d.getTime())) return '—'
+  return EASTERN_FMT.format(d) + ' ET'
+}
+
 
 /** Lead source icon. Returns null for unknown/null sources so the cell
  *  falls back to the sibling text without a misleading Plus glyph. */
@@ -1394,6 +1417,13 @@ export const Leads = () => {
                     >
                       Last Activity{sortIndicator('last_activity_at')}
                     </th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('created_at')}
+                      title="Sort by when the lead was created in the database"
+                    >
+                      Created{sortIndicator('created_at')}
+                    </th>
                     <th className="px-4 py-2.5 text-left font-medium">Lead Owner</th>
                     <th className="px-3 py-2.5 w-10"></th>
                   </tr>
@@ -1401,14 +1431,14 @@ export const Leads = () => {
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-(--accent) animate-pulse">
+                      <td colSpan={9} className="px-4 py-12 text-center text-(--accent) animate-pulse">
                         Loading leads...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-(--ink-mute)">
+                      <td colSpan={9} className="px-4 py-12 text-center text-(--ink-mute)">
                         No leads match your search.
                       </td>
                     </tr>
@@ -1512,6 +1542,12 @@ export const Leads = () => {
                               if (d < 30) return `${Math.floor(d / 7)}w ago`
                               return `${Math.floor(d / 30)}mo ago`
                             })()}
+                          </td>
+                          {/* Created — DB row-insertion time (created_at), shown
+                              in Eastern. Distinct from "Last Activity" above and
+                              from the source-origin date the list sorts by. */}
+                          <td className="px-4 py-2.5 text-(--ink-soft) text-xs whitespace-nowrap">
+                            {formatEastern(opp.created_at)}
                           </td>
                           <td className="px-4 py-2.5">
                             {opp.owner_user_id ? (
