@@ -984,7 +984,9 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   <UserPickerField label="Insurance Obtained By" value={lead.insurance_obtained_by_user_id} fieldKey="insurance_obtained_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <UserPickerField label="PA Completed By" value={lead.pa_completed_by_user_id} fieldKey="pa_completed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <EditableField label="Pitch 1" value={lead.pitch_1} fieldKey="pitch_1" onSave={handleFieldSave} type="textarea" />
+                  <UserPickerField label="Pitch 1 By" value={lead.pitch_1_by_user_id} fieldKey="pitch_1_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <EditableField label="Pitch 2" value={lead.pitch_2} fieldKey="pitch_2" onSave={handleFieldSave} type="textarea" />
+                  <UserPickerField label="Pitch 2 By" value={lead.pitch_2_by_user_id} fieldKey="pitch_2_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <UserPickerField label="Closer" value={lead.closer_user_id} fieldKey="closer_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <UserPickerField label="Finances Disclosed by" value={lead.finances_disclosed_by_user_id} fieldKey="finances_disclosed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                   <UserPickerField label="Assigned Agent" value={lead.assigned_to_user_id} fieldKey="assigned_to_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
@@ -1077,17 +1079,9 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 3: Address Information — folded into Patient Details
-                above per Issue 8. Block retained as a tombstone so legacy
-                fields that aren't yet relocated (contact_email,
-                patient_email_opt_in) stay reachable until their new homes
-                are confirmed. */}
-            <CollapsibleSection title="Contact Extras" icon={<MapPin className="w-5 h-5" />} accentColor="blue">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Patient Email" value={lead.contact_email} fieldKey="contact_email" onSave={handleFieldSave} type="email" />
-                <EditableField label="Patient Email Opt-in" value={lead.patient_email_opt_in} fieldKey="patient_email_opt_in" onSave={handleFieldSave} type="checkbox" />
-              </div>
-            </CollapsibleSection>
+            {/* Section 3: Contact Extras — removed per Flagler client
+                feedback 2026-06-01. contact_email + patient_email_opt_in
+                columns remain in the DB but are no longer surfaced in the UI. */}
 
             {/* Section 4: Emergency Contacts */}
             <CollapsibleSection title="Emergency Contacts" icon={<Phone className="w-5 h-5" />} accentColor="orange">
@@ -1197,8 +1191,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                 <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Select VOB approval status" />
                 <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Select PA approval status" />
-                <EditableField label="VOB Approved/Denied By" value={resolveUserName(lead.vob_approved_denied_by_user_id)} fieldKey="vob_approved_denied_by_user_id" onSave={handleFieldSave} disabled />
-                <EditableField label="PA Reviewed By" value={resolveUserName(lead.pa_reviewed_by_user_id)} fieldKey="pa_reviewed_by_user_id" onSave={handleFieldSave} disabled />
+                <UserPickerField label="VOB Approved/Denied By" value={lead.vob_approved_denied_by_user_id} fieldKey="vob_approved_denied_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                <UserPickerField label="PA Reviewed By" value={lead.pa_reviewed_by_user_id} fieldKey="pa_reviewed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                 <EditableField label="VOB Denial Reason" value={lead.vob_denial_reason} fieldKey="vob_denial_reason" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Program" value={lead.program} fieldKey="program" onSave={handleFieldSave} type="select" options={programOptions} placeholder="Select program" />
                 <EditableField label="VOB Approved" value={lead.vob_approved} fieldKey="vob_approved" onSave={handleFieldSave} type="checkbox" />

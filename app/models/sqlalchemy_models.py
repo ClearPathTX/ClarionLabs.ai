@@ -334,6 +334,10 @@ class CRMEnhancement(Base):
     # Issue 7 — Lead Information text/freeform columns.
     pitch_1 = Column(Text)
     pitch_2 = Column(Text)
+    # Issue 7 follow-up (Flagler 2026-06-01) — rep who delivered each pitch.
+    # Partial-indexed via migration 228; mirrors closer_user_id pattern.
+    pitch_1_by_user_id = Column(Integer)
+    pitch_2_by_user_id = Column(Integer)
     inbound_referral_org = Column(String(255))
     comments = Column(Text)  # Section-level free-text comments (distinct from notes table).
     call_note = Column(Text)  # Notes from calls

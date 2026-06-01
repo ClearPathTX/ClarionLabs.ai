@@ -153,6 +153,8 @@ class LeadDetail(BaseModel):
     finances_disclosed_by_user_id: Optional[int] = None
     pitch_1: Optional[str] = None
     pitch_2: Optional[str] = None
+    pitch_1_by_user_id: Optional[int] = None
+    pitch_2_by_user_id: Optional[int] = None
     inbound_referral_org: Optional[str] = None
     comments: Optional[str] = None
     call_note: Optional[str] = None
@@ -452,6 +454,8 @@ class LeadUpdateRequest(BaseModel):
     finances_disclosed_by_user_id: Optional[int] = None
     pitch_1: Optional[str] = None
     pitch_2: Optional[str] = None
+    pitch_1_by_user_id: Optional[int] = None
+    pitch_2_by_user_id: Optional[int] = None
     inbound_referral_org: Optional[str] = None
     comments: Optional[str] = None
     call_note: Optional[str] = None

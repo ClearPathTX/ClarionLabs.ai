@@ -298,6 +298,8 @@ export interface LeadDetail {
   finances_disclosed_by_user_id: number | null
   pitch_1: string | null
   pitch_2: string | null
+  pitch_1_by_user_id: number | null
+  pitch_2_by_user_id: number | null
   inbound_referral_org: string | null
   comments: string | null
   call_note: string | null
@@ -919,6 +921,8 @@ export interface LeadUpdateRequest {
   finances_disclosed_by_user_id?: number
   pitch_1?: string
   pitch_2?: string
+  pitch_1_by_user_id?: number
+  pitch_2_by_user_id?: number
   inbound_referral_org?: string
   comments?: string
   call_note?: string
@@ -1168,6 +1172,8 @@ export interface LeadCreateRequest {
   finances_disclosed_by_user_id?: number
   pitch_1?: string
   pitch_2?: string
+  pitch_1_by_user_id?: number
+  pitch_2_by_user_id?: number
   inbound_referral_org?: string
   comments?: string
   call_note?: string
