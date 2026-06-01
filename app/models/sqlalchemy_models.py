@@ -5915,6 +5915,10 @@ class CRMListView(Base):
     sort_order = Column(String(10), nullable=True)
     is_default = Column(Boolean, default=False, server_default='false')
     is_shared = Column(Boolean, default=False, server_default='false')
+    # Discriminator for system views. NULL = ordinary user view;
+    # 'hotlist' = the org's editable Hotlist definition (one per org).
+    # Added in migration 233.
+    view_kind = Column(String(32), nullable=True)
 
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)

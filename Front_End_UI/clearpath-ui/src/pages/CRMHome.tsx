@@ -375,7 +375,7 @@ const CRMHomeInner = () => {
   // ── Quick actions ──────────────────────────────────────────────────
   const quickActions = (
     <div className="flex items-center gap-2">
-      <button onClick={() => navigate(`${crmBase}/prospects`)}
+      <button onClick={() => navigate(`${crmBase}/leads`)}
         className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors">
         <Plus className="w-3.5 h-3.5" /> New Prospect
       </button>
@@ -449,7 +449,7 @@ const CRMHomeInner = () => {
           {/* KPI Strip — unified row with hairline dividers */}
           <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-(--hairline) bg-(--surface-2) rounded-b-xl overflow-hidden">
             {[
-              { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/prospects`) },
+              { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/leads`) },
               { label: 'Admitted', value: quotaCurrent || (analytics?.admitted_count ?? 0), secondary: `${admitRate}% admit rate`, spark: sparkAdmitted, delta: sparkAdmitted.length >= 2 ? sparkAdmitted[sparkAdmitted.length - 1] - sparkAdmitted[0] : null, warn: false, onClick: () => navigate(`${crmBase}/dashboard`) },
               { label: 'Due Today', value: (taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0), secondary: `${taskStats?.overdue ?? 0} overdue`, spark: [], delta: null, warn: (taskStats?.overdue ?? 0) > 0, onClick: () => navigate(`${crmBase}/my-prospects`) },
               { label: 'Contacts', value: contactStats?.total ?? 0, secondary: `${contactStats?.overdue ?? 0} overdue follow-ups`, spark: [], delta: null, warn: false, onClick: () => navigate(`${crmBase}/contacts`) },
@@ -871,7 +871,7 @@ const CRMHomeInner = () => {
             {/* Recent Pitch Notes — manager-only (admin/owner) */}
             {isManager && (
             <GlassCard title="Recent Pitch Notes" subtitle="Latest closer pitch activity" icon={FileText} accent="cyan"
-              footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/prospects`)} />}>
+              footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/leads`)} />}>
               {recentPitchNotes.length > 0 ? (
                 <ul className="w-full space-y-1.5 max-h-[200px] overflow-y-auto">
                   {recentPitchNotes.map(pn => {

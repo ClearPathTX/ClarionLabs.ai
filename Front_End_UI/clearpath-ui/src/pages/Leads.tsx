@@ -22,16 +22,40 @@ import {
   Flame,
   Moon,
   Activity,
+  X,
 } from 'lucide-react'
 import { DndContext, DragOverlay, closestCenter, PointerSensor, useSensor, useSensors, useDroppable, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core'
 import { useDraggable } from '@dnd-kit/core'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import CreateLeadModal from '../components/crm/CreateLeadModal'
+import LeadsFilterDrawer, {
+  countActiveLeadFilters,
+  buildLeadFilterChips,
+  type OwnerOption,
+} from '../components/crm/LeadsFilterDrawer'
+import LeadsViewSwitcher from '../components/crm/LeadsViewSwitcher'
 import { crmApi } from '../services/crmApi'
-import type { OpportunityItem, TeamMember, PicklistValue } from '../services/crmApi'
+import type {
+  OpportunityItem, TeamMember, PicklistValue,
+  LeadsAdvancedFilters, CRMListView,
+} from '../services/crmApi'
 import { authApi } from '../services/authApi'
 import { usePicklists } from '../hooks/usePicklists'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+
+/** Strip empty/undefined keys + sort arrays so filter_json + the SWR cache key
+ *  stay stable (set-equal filters don't fork the cache). */
+function compactFilters(f: LeadsAdvancedFilters): LeadsAdvancedFilters {
+  const out: LeadsAdvancedFilters = {}
+  ;(Object.keys(f) as (keyof LeadsAdvancedFilters)[]).forEach(k => {
+    const v = f[k]
+    if (v === undefined || v === null || v === '') return
+    if (Array.isArray(v) && v.length === 0) return
+    // @ts-expect-error index assignment across the union
+    out[k] = Array.isArray(v) ? [...v].sort() : v
+  })
+  return out
+}
 
 // ---------------------------------------------------------------------------
 // Pipeline stage helpers — derived from org picklists at render time.
@@ -463,7 +487,7 @@ function invalidateLeadsCache(): void {
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const Opportunities = () => {
+export const Leads = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
@@ -542,6 +566,32 @@ export const Opportunities = () => {
 
   const currentUser = useMemo(() => authApi.getUser(), [])
   const currentUserId = currentUser ? Number(currentUser.id) : null
+  // Admin = org owner/admin (membership role) or legacy admin/owner role.
+  // Matches the backend is_admin_user gate that protects Hotlist edits.
+  const isAdmin = useMemo(() => {
+    const mRole = currentUser?.membership?.role
+    if (mRole === 'owner' || mRole === 'admin') return true
+    return currentUser?.role === 'admin' || currentUser?.role === 'owner'
+  }, [currentUser])
+
+  // --- Advanced filters + saved views (2026-06-01) ---
+  const [advFilters, setAdvFilters] = useState<LeadsAdvancedFilters>({})
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [savedViews, setSavedViews] = useState<CRMListView[]>([])
+  const [activeViewId, setActiveViewId] = useState<number | null>(null)
+  const [filterOptions, setFilterOptions] = useState<{ sources: string[]; states: string[] }>({ sources: [], states: [] })
+  const didApplyDefaultView = useRef(false)
+  const activeFilterCount = useMemo(() => countActiveLeadFilters(advFilters), [advFilters])
+  // The active view is "dirty" when current filters/sort differ from what's saved.
+  const activeView = useMemo(() => savedViews.find(v => v.id === activeViewId) ?? null, [savedViews, activeViewId])
+  const viewDirty = useMemo(() => {
+    if (!activeView) return false
+    const savedFilters = compactFilters((activeView.filter_json || {}) as LeadsAdvancedFilters)
+    const curFilters = compactFilters(advFilters)
+    const sameFilters = JSON.stringify(savedFilters) === JSON.stringify(curFilters)
+    const sameSort = (activeView.sort_by ?? 'lead_created_at') === sortBy && (activeView.sort_order ?? 'desc') === sortOrder
+    return !(sameFilters && sameSort)
+  }, [activeView, advFilters, sortBy, sortOrder])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
@@ -569,6 +619,9 @@ export const Opportunities = () => {
       sort_order: sortOrder,
       dedup,
       hotlist: quickFilter === 'hotlist',
+      // Advanced filters from the drawer (compacted so set-equal filters share
+      // a cache key). Arrays serialize comma-joined in buildLeadsCacheKey.
+      ...compactFilters(advFilters),
     }
     const cacheKey = buildLeadsCacheKey(filters)
 
@@ -597,7 +650,7 @@ export const Opportunities = () => {
         // dedup bumps last_activity_at, not created_at) surface at the top
         // instead of getting buried under brand-new intake. User can override
         // via clickable column headers — see toggleSort + <th onClick> below.
-        crmApi.getOpportunities(filters, ac.signal),
+        crmApi.getPipelineLeads(filters, ac.signal),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       // Bail if our request was aborted between issuing the fetch and
@@ -688,6 +741,40 @@ export const Opportunities = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hotlistActive])
 
+  // Stable serialization of the advanced filters — drives both the page reset
+  // and the refetch effect without re-firing on every render (object identity).
+  const advFiltersKey = useMemo(
+    () => buildLeadsCacheKey(compactFilters(advFilters) as unknown as import('../services/crmApi').OpportunitiesFilters),
+    [advFilters],
+  )
+
+  // Changing advanced filters resets to page 1 (the filtered set may be much
+  // smaller — landing on page 7 would show an empty table).
+  useEffect(() => {
+    setPage(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [advFiltersKey])
+
+  // Load saved views + filter-options once on mount. Auto-apply the default
+  // view the first time (didApplyDefaultView guards against re-applying after
+  // the user has navigated away from it).
+  useEffect(() => {
+    crmApi.getListViews()
+      .then(views => {
+        setSavedViews(views)
+        if (!didApplyDefaultView.current) {
+          didApplyDefaultView.current = true
+          const def = views.find(v => v.is_default)
+          if (def) applyView(def)
+        }
+      })
+      .catch(() => { /* views are optional — page works without them */ })
+    crmApi.getLeadsFilterOptions()
+      .then(setFilterOptions)
+      .catch(() => { /* sources/states fall back to empty dropdowns */ })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     fetchData()
     if (typeof window !== 'undefined') {
@@ -696,7 +783,7 @@ export const Opportunities = () => {
     // Clear the "+N new" indicator on manual page nav — diff baseline moved.
     setNewSinceLastRefresh(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch, sortBy, sortOrder, dedup, hotlistActive])
+  }, [page, debouncedSearch, sortBy, sortOrder, dedup, hotlistActive, advFiltersKey])
 
   // Auto-refresh every 30s on page 1 with no active search. We gate on
   // page=1+search='' so paging or typing doesn't yank the rug out from
@@ -754,6 +841,29 @@ export const Opportunities = () => {
     if (!member) return `User #${opp.owner_user_id}`
     return [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email
   }, [teamMembers])
+
+  // Owner options for the filter drawer (+ an "Unassigned" pseudo-option).
+  const ownerOptions: OwnerOption[] = useMemo(() => {
+    const opts: OwnerOption[] = [{ id: 'unassigned', label: 'Unassigned' }]
+    for (const m of teamMembers) {
+      const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+      opts.push({ id: m.user_id, label: name })
+    }
+    return opts
+  }, [teamMembers])
+
+  // Resolve an owner id \u2192 display label (for the active-filter chips).
+  const ownerLabelById = useCallback((id: number | 'unassigned'): string => {
+    if (id === 'unassigned') return 'Unassigned'
+    const m = teamMembers.find(t => t.user_id === id)
+    return m ? ([m.first_name, m.last_name].filter(Boolean).join(' ') || m.email) : `User #${id}`
+  }, [teamMembers])
+
+  // Stage options for the drawer come from the org pipeline picklist (STAGES).
+  const filterChips = useMemo(
+    () => buildLeadFilterChips(advFilters, setAdvFilters, ownerLabelById),
+    [advFilters, ownerLabelById],
+  )
 
   const toggleRow = (id: string) => {
     setSelected((prev) => {
@@ -923,6 +1033,97 @@ export const Opportunities = () => {
     }
   }
 
+  // --- Saved-view handlers (E) ---
+  // Apply a view: load its filter_json into advFilters + its sort, mark active.
+  const applyView = useCallback((view: CRMListView) => {
+    const fj = compactFilters((view.filter_json || {}) as LeadsAdvancedFilters)
+    setAdvFilters(fj)
+    if (view.sort_by) setSortBy(view.sort_by)
+    if (view.sort_order === 'asc' || view.sort_order === 'desc') setSortOrder(view.sort_order)
+    setActiveViewId(view.id)
+    setPage(1)
+  }, [])
+
+  const clearView = useCallback(() => {
+    setActiveViewId(null)
+    setAdvFilters({})
+    setPage(1)
+  }, [])
+
+  const refreshViews = useCallback(async (selectId?: number) => {
+    try {
+      const views = await crmApi.getListViews()
+      setSavedViews(views)
+      if (selectId !== undefined) setActiveViewId(selectId)
+    } catch { /* non-fatal */ }
+  }, [])
+
+  const saveViewAsNew = useCallback(async () => {
+    const name = window.prompt('Name this view:')
+    if (!name?.trim()) return
+    try {
+      const created = await crmApi.createListView({
+        name: name.trim(),
+        filter_json: compactFilters(advFilters),
+        sort_by: sortBy,
+        sort_order: sortOrder,
+      })
+      await refreshViews(created.id)
+    } catch (err) {
+      console.error('Failed to save view', err)
+      window.alert('Could not save the view.')
+    }
+  }, [advFilters, sortBy, sortOrder, refreshViews])
+
+  const saveViewChanges = useCallback(async () => {
+    if (!activeView) return
+    try {
+      await crmApi.updateListView(activeView.id, {
+        filter_json: compactFilters(advFilters),
+        sort_by: sortBy,
+        sort_order: sortOrder,
+      })
+      await refreshViews(activeView.id)
+    } catch (err) {
+      console.error('Failed to update view', err)
+      window.alert('Could not save changes (only the owner / an admin can edit this view).')
+    }
+  }, [activeView, advFilters, sortBy, sortOrder, refreshViews])
+
+  const setViewDefault = useCallback(async (view: CRMListView) => {
+    try {
+      await crmApi.updateListView(view.id, { is_default: true })
+      await refreshViews()
+    } catch (err) { console.error('Failed to set default', err) }
+  }, [refreshViews])
+
+  const toggleViewShare = useCallback(async (view: CRMListView) => {
+    try {
+      await crmApi.updateListView(view.id, { is_shared: !view.is_shared })
+      await refreshViews()
+    } catch (err) { console.error('Failed to toggle share', err) }
+  }, [refreshViews])
+
+  const deleteView = useCallback(async (view: CRMListView) => {
+    if (!window.confirm(`Delete view "${view.name}"?`)) return
+    try {
+      await crmApi.deleteListView(view.id)
+      if (activeViewId === view.id) clearView()
+      await refreshViews()
+    } catch (err) {
+      console.error('Failed to delete view', err)
+      window.alert('Could not delete this view.')
+    }
+  }, [activeViewId, clearView, refreshViews])
+
+  // (G5) Admin edits the Hotlist criteria: load it into the drawer and mark it
+  // active, so "Save changes" PATCHes the hotlist view. The drawer + view
+  // switcher gate the affordance on isAdmin.
+  const editHotlist = useCallback((view: CRMListView) => {
+    applyView(view)
+    setDrawerOpen(true)
+  }, [applyView])
+
   // Quick filter counts
   const filterCounts = useMemo(() => {
     const now = Date.now()
@@ -952,10 +1153,21 @@ export const Opportunities = () => {
               </div>
               <div>
                 <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Leads</p>
-                <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
-                  {viewName}
-                  <ChevronDown className="w-4 h-4" />
-                </button>
+                <LeadsViewSwitcher
+                  views={savedViews}
+                  activeViewId={activeViewId}
+                  fallbackLabel={viewName}
+                  dirty={viewDirty}
+                  isAdmin={isAdmin}
+                  onApply={applyView}
+                  onClearView={clearView}
+                  onSaveAsNew={saveViewAsNew}
+                  onSaveChanges={saveViewChanges}
+                  onSetDefault={setViewDefault}
+                  onToggleShare={toggleViewShare}
+                  onDelete={deleteView}
+                  onEditHotlist={editHotlist}
+                />
               </div>
               <button className="ml-2 text-(--ink-soft) hover:text-(--accent) transition-colors" title="Pin list">
                 <Tag className="w-4 h-4" />
@@ -1087,14 +1299,49 @@ export const Opportunities = () => {
                   <LayoutGrid className="w-4 h-4" />
                 </button>
               </div>
-              <button className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Filter">
+              <button
+                onClick={() => setDrawerOpen(true)}
+                className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                  activeFilterCount > 0
+                    ? 'bg-(--accent-soft) text-(--accent)'
+                    : 'hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink)'
+                }`}
+                title="Filters"
+              >
                 <Filter className="w-4 h-4" />
+                {activeFilterCount > 0 && (
+                  <span className="text-[10px] font-medium">{activeFilterCount}</span>
+                )}
               </button>
               <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Refresh">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
           </div>
+
+          {/* Active advanced-filter chips */}
+          {filterChips.length > 0 && (
+            <div className="px-5 py-2 flex items-center gap-2 flex-wrap border-t border-(--hairline)">
+              <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Filters</span>
+              {filterChips.map(chip => (
+                <span
+                  key={chip.key}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-(--accent-soft) text-(--accent) text-[11px] font-medium border border-(--accent-line)"
+                >
+                  {chip.label}
+                  <button onClick={chip.onRemove} className="hover:text-(--crit) transition-colors" title="Remove filter">
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+              <button
+                onClick={() => setAdvFilters({})}
+                className="text-[11px] text-(--ink-soft) hover:text-(--crit) transition-colors ml-1"
+              >
+                Clear all
+              </button>
+            </div>
+          )}
         </div>
 
         {/* List View */}
@@ -1209,7 +1456,7 @@ export const Opportunities = () => {
                             <div className="flex items-center gap-2">
                               <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
                               <button
-                                onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
+                                onClick={() => navigate(`${crmBase}/leads/${opp.id}`)}
                                 className="text-(--accent) hover:text-(--accent) hover:underline font-medium text-left truncate"
                               >
                                 {prospectName(opp)}
@@ -1294,7 +1541,7 @@ export const Opportunities = () => {
                               new position ahead of Stage (see Issue 4 above). */}
                           <td className="px-3 py-2.5 text-center">
                             <button
-                              onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
+                              onClick={() => navigate(`${crmBase}/leads/${opp.id}`)}
                               className="text-(--ink-soft) hover:text-(--ink)"
                             >
                               <ChevronDown className="w-4 h-4" />
@@ -1371,7 +1618,7 @@ export const Opportunities = () => {
                                 ownerName={ownerNameFn(opp)}
                                 daysInStage={daysInStage}
                                 nextStageName={nextStage}
-                                onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
+                                onClick={() => navigate(`${crmBase}/leads/${opp.id}`)}
                                 onCall={() => handleQuickCall(opp)}
                                 onAdvance={() => handleAdvanceStage(opp)}
                                 onAssign={() => {
@@ -1415,14 +1662,26 @@ export const Opportunities = () => {
         />
       )}
 
-      {/* New Prospect modal */}
+      {/* New Lead modal */}
       <CreateLeadModal
         isOpen={showCreate}
         onClose={() => setShowCreate(false)}
         onSuccess={(lead) => {
           setShowCreate(false)
-          navigate(`${crmBase}/prospects/${lead.id}`)
+          navigate(`${crmBase}/leads/${lead.id}`)
         }}
+      />
+
+      {/* Advanced filter drawer */}
+      <LeadsFilterDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        value={advFilters}
+        onChange={setAdvFilters}
+        onClear={() => setAdvFilters({})}
+        stageOptions={STAGES}
+        sourceOptions={filterOptions.sources}
+        ownerOptions={ownerOptions}
       />
     </CRMLayout>
   )

@@ -175,7 +175,7 @@ export default function MyLeads() {
       subtitle="Activity-bucketed pipeline for your prospects"
       headerActions={
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => navigate(`${getCrmBase()}/prospects`)}>
+          <Button variant="secondary" size="sm" onClick={() => navigate(`${getCrmBase()}/leads`)}>
             All Prospects
           </Button>
           <Button variant="secondary" size="sm" onClick={loadLeads}>

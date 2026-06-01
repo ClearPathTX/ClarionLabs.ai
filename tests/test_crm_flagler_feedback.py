@@ -379,8 +379,13 @@ class TestStageMapping:
         )
 
     def test_canonical_stages_unchanged(self):
-        """Guard against accidental edits to the canonical 8-stage pipeline."""
+        """Guard against accidental edits to the canonical pipeline.
+
+        2026-06-01: "New" prepended as the first stage (freshly-intaken,
+        unworked leads) — now 9 stages.
+        """
         assert CANONICAL_PIPELINE_STAGES == [
+            "New",
             "Needs F/U",
             "Needs Assessment",
             "Pending VOB",
@@ -425,8 +430,11 @@ class TestHotlistFilter:
         result = _statuses_for_stages(HOTLIST_STAGES, status_to_label=picklist)
         assert "urgent_call" in result
         assert "sent_vob_form" in result
-        # Fallback values still present
-        assert "new" in result  # FALLBACK_STATUS_TO_LABEL['new'] = 'Needs F/U'
+        # Fallback values still present. 2026-06-01: use 'needs_followup'
+        # (FALLBACK → 'Needs F/U', in HOTLIST). 'new' now maps to the 'New'
+        # stage which is intentionally NOT a hotlist stage, so it's excluded.
+        assert "needs_followup" in result
+        assert "new" not in result
 
     def test_hotlist_excludes_admitted_and_ltfu(self):
         """Admitted (closed-won) and Long Term Follow Up must NOT match."""
@@ -442,15 +450,18 @@ class TestHotlistFilter:
     ):
         """End-to-end: GET /crm/opportunities/?hotlist=true returns only
         leads whose status maps to one of the 6 active-pipeline stages."""
-        # Hotlist-eligible leads (one per stage)
-        _make_lead(db_session, status="new", contact_name="A_NeedsFU")
+        # Hotlist-eligible leads (one per stage). 2026-06-01: use
+        # 'needs_followup' for the Needs F/U slot — 'new' now maps to the
+        # 'New' stage which is intentionally NOT in the hotlist.
+        _make_lead(db_session, status="needs_followup", contact_name="A_NeedsFU")
         _make_lead(db_session, status="contacted", contact_name="B_NeedsAssess")
         _make_lead(db_session, status="pending_vob", contact_name="C_PendingVOB")
         _make_lead(db_session, status="approved_for_admission", contact_name="D_Approved")
         _make_lead(db_session, status="rebook", contact_name="E_Rebook")
         _make_lead(db_session, status="pending_admit", contact_name="F_PendingAdmit")
         _make_lead(db_session, status="missed call", contact_name="G_MissedCall")
-        # NON-hotlist leads (closed/done)
+        # NON-hotlist leads: closed/done, plus a brand-new 'New'-stage lead.
+        _make_lead(db_session, status="new", contact_name="N_New")
         _make_lead(db_session, status="admitted", contact_name="X_Admitted")
         _make_lead(db_session, status="long_term_follow_up", contact_name="Y_LTFU")
         db_session.commit()
@@ -471,7 +482,11 @@ class TestHotlistFilter:
             "'missed call' lead missing — the status→stage map regression "
             "would silently exclude it"
         )
-        # Closed leads excluded
+        # Closed leads + brand-new 'New'-stage lead excluded from hotlist
+        assert "N_New" not in names, (
+            "'new' lead should NOT be in the hotlist — it maps to the 'New' "
+            "stage, which is intentionally excluded (2026-06-01)"
+        )
         assert "X_Admitted" not in names
         assert "Y_LTFU" not in names
         assert body["total"] == 7

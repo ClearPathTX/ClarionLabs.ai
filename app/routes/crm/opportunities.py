@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, load_only
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access, is_admin_user
 from app.db.session import get_db
-from app.models.crm_models import CRMContact, CRMOpportunity, CRMPicklistValue, OpportunityContactRole
+from app.models.crm_models import CRMContact, CRMListView, CRMOpportunity, CRMPicklistValue, OpportunityContactRole
 from app.models.sqlalchemy_models import CRMEnhancement
 from app.services.audit_service import (
     log_audit, get_client_ip,
@@ -72,7 +72,11 @@ def _opps_count_cache_key(prefix: str, org_id: str, **filters) -> str:
 # Canonical pipeline stages — always shown in this order on the Seller Hub.
 # 2026-05-28: updated to match client F9 wording: "Needs F/U" added as the
 # pre-VOB stage; "Approved to Admit" → "Approved for Admission".
+# 2026-06-01: "New" prepended as the first stage. Freshly-intaken, unworked
+# leads (status new/open) sit on "New"; reps move them to "Needs F/U" once
+# they've attempted contact.
 CANONICAL_PIPELINE_STAGES = [
+    "New",
     "Needs F/U",
     "Needs Assessment",
     "Pending VOB",
@@ -106,13 +110,20 @@ HOTLIST_STAGES = frozenset({
 # mapped to "Pending VOB", which is misleading — "Pending VOB" should mean
 # "insurance info collected, VOB submission in flight", not "exists in the
 # pipeline." Now:
-#   Needs F/U          = untouched / first-contact attempts not yet successful
+#   New                = freshly intaken, rep hasn't touched it yet
+#   Needs F/U          = first-contact attempts made but not yet successful
 #   Needs Assessment   = rep is actively working the lead, collecting clinical info
 #   Pending VOB        = info collected, VOB submission in flight, awaiting verification
+#
+# 2026-06-01: split "New" out of "Needs F/U". `new`/`open` (untouched intake)
+# now map to the new "New" stage. Statuses that imply a contact attempt has
+# happened (needs_followup, attempted contact, added to dialer, missed call)
+# stay on "Needs F/U".
 FALLBACK_STATUS_TO_LABEL = {
-    # Needs F/U — untouched or failed first contact
-    "new": "Needs F/U",
-    "open": "Needs F/U",
+    # New — freshly intaken, rep hasn't worked it yet
+    "new": "New",
+    "open": "New",
+    # Needs F/U — first-contact attempt made but not yet successful
     "needs_followup": "Needs F/U",
     "needs follow up": "Needs F/U",
     "attempted contact": "Needs F/U",
@@ -302,6 +313,316 @@ def _statuses_for_stages(
     for label in targets:
         statuses.add(label.lower())
     return list(statuses)
+
+
+# =============================================================================
+# ADVANCED LIST FILTERS — parsing + application
+# =============================================================================
+#
+# The leads list (Opportunities page) supports a rich filter set: multi-select
+# stage / source / owner (incl. "unassigned"), created / last-activity /
+# next-follow-up date ranges, tri-state VOB + admitted, and the overdue /
+# hotlist-flag / manual-entry booleans. Query params arrive as comma-joined
+# strings (one flat query string, easy for URLSearchParams); the Hotlist system
+# View arrives as a `filter_json` dict. Both funnel through the same
+# `LeadFilterSpec` + `_apply_lead_filters` so a Hotlist View criteria and an
+# ad-hoc panel filter behave identically (and produce matching count keys).
+
+
+def _split_csv(val: Optional[str]) -> List[str]:
+    """Split a comma-joined query param into stripped, non-empty tokens.
+
+    ``None`` / ``""`` → ``[]`` so an absent or blank param means "no filter".
+    """
+    if not val:
+        return []
+    return [tok.strip() for tok in str(val).split(",") if tok.strip()]
+
+
+def _parse_dt(val: Optional[str], *, end_of_day: bool = False) -> Optional[datetime]:
+    """Parse an ISO date or datetime string. Columns are stored UTC-naive.
+
+    A date-only value (``2026-06-01``) becomes midnight, or end-of-day
+    (23:59:59.999999) when ``end_of_day`` so a ``*_to`` upper bound is
+    inclusive of the whole day. ``<input type=date>`` is local-naive on the
+    client; we interpret it as UTC to match the stored columns. Returns None
+    for blank/garbage input (the filter is then skipped).
+    """
+    if not val:
+        return None
+    raw = str(val).strip()
+    if not raw:
+        return None
+    try:
+        if "T" in raw or " " in raw:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+        d = datetime.fromisoformat(raw)
+        if end_of_day:
+            return d.replace(hour=23, minute=59, second=59, microsecond=999999)
+        return d
+    except ValueError:
+        logger.warning("[leads filter] unparseable date %r — ignoring", raw)
+        return None
+
+
+class LeadFilterSpec:
+    """Normalized, validated lead-filter criteria.
+
+    Built once from query params (``from_query``) or from a saved-View
+    ``filter_json`` (``from_filter_json``), then handed to
+    ``_apply_lead_filters`` (mutates the query) and ``cache_tokens`` (feeds the
+    count-cache key). Centralizing here keeps the param path and the Hotlist-
+    View path in lockstep.
+    """
+
+    def __init__(
+        self,
+        *,
+        stage_labels: List[str],
+        sources: List[str],
+        owner_ids: List[int],
+        want_unassigned: bool,
+        created_from: Optional[datetime],
+        created_to: Optional[datetime],
+        last_activity_from: Optional[datetime],
+        last_activity_to: Optional[datetime],
+        next_follow_up_from: Optional[datetime],
+        next_follow_up_to: Optional[datetime],
+        vob_verified: Optional[bool],
+        admitted: Optional[bool],
+        overdue: bool,
+        is_hotlist: Optional[bool],
+        is_manual_entry: Optional[bool],
+    ):
+        self.stage_labels = stage_labels
+        self.sources = sources
+        self.owner_ids = owner_ids
+        self.want_unassigned = want_unassigned
+        self.created_from = created_from
+        self.created_to = created_to
+        self.last_activity_from = last_activity_from
+        self.last_activity_to = last_activity_to
+        self.next_follow_up_from = next_follow_up_from
+        self.next_follow_up_to = next_follow_up_to
+        self.vob_verified = vob_verified
+        self.admitted = admitted
+        self.overdue = overdue
+        self.is_hotlist = is_hotlist
+        self.is_manual_entry = is_manual_entry
+
+    @staticmethod
+    def _parse_owner_tokens(tokens: List[str]) -> Tuple[List[int], bool]:
+        """Split owner tokens into integer ids + an "unassigned" flag."""
+        ids: List[int] = []
+        want_unassigned = False
+        for tok in tokens:
+            if str(tok).lower() == "unassigned":
+                want_unassigned = True
+            elif str(tok).lstrip("-").isdigit():
+                ids.append(int(tok))
+        return ids, want_unassigned
+
+    @classmethod
+    def from_query(
+        cls,
+        *,
+        stage_name: Optional[str],
+        stage_names: Optional[str],
+        lead_source: Optional[str],
+        lead_sources: Optional[str],
+        owner_user_id: Optional[int],
+        owner_user_ids: Optional[str],
+        created_from: Optional[str],
+        created_to: Optional[str],
+        last_activity_from: Optional[str],
+        last_activity_to: Optional[str],
+        next_follow_up_from: Optional[str],
+        next_follow_up_to: Optional[str],
+        vob_verified: Optional[bool],
+        admitted: Optional[bool],
+        overdue: bool,
+        is_hotlist: Optional[bool],
+        is_manual_entry: Optional[bool],
+    ) -> "LeadFilterSpec":
+        # Fold each legacy singular param into its plural list so the old
+        # single-value query string keeps working (backward compat).
+        stage_labels = _split_csv(stage_names) + ([stage_name] if stage_name else [])
+        sources = _split_csv(lead_sources) + ([lead_source] if lead_source else [])
+        owner_tokens = _split_csv(owner_user_ids)
+        ids, want_unassigned = cls._parse_owner_tokens(owner_tokens)
+        if owner_user_id is not None:
+            ids.append(owner_user_id)
+        return cls(
+            stage_labels=stage_labels,
+            sources=sources,
+            owner_ids=ids,
+            want_unassigned=want_unassigned,
+            created_from=_parse_dt(created_from),
+            created_to=_parse_dt(created_to, end_of_day=True),
+            last_activity_from=_parse_dt(last_activity_from),
+            last_activity_to=_parse_dt(last_activity_to, end_of_day=True),
+            next_follow_up_from=_parse_dt(next_follow_up_from),
+            next_follow_up_to=_parse_dt(next_follow_up_to, end_of_day=True),
+            vob_verified=vob_verified,
+            admitted=admitted,
+            overdue=overdue,
+            is_hotlist=is_hotlist,
+            is_manual_entry=is_manual_entry,
+        )
+
+    @classmethod
+    def from_filter_json(cls, fj: Dict[str, Any]) -> "LeadFilterSpec":
+        """Build a spec from a saved-View ``filter_json`` (Hotlist path).
+
+        Accepts the same field names the frontend ``LeadsAdvancedFilters`` type
+        serializes. Unknown keys are ignored; missing keys mean "no filter".
+        """
+        fj = fj or {}
+
+        def _as_list(v: Any) -> List[str]:
+            if not v:
+                return []
+            if isinstance(v, str):
+                return _split_csv(v)
+            return [str(x).strip() for x in v if str(x).strip()]
+
+        owner_raw = _as_list(fj.get("owner_user_ids"))
+        ids, want_unassigned = cls._parse_owner_tokens(owner_raw)
+        return cls(
+            stage_labels=_as_list(fj.get("stage_names")),
+            sources=_as_list(fj.get("lead_sources")),
+            owner_ids=ids,
+            want_unassigned=want_unassigned,
+            created_from=_parse_dt(fj.get("created_from")),
+            created_to=_parse_dt(fj.get("created_to"), end_of_day=True),
+            last_activity_from=_parse_dt(fj.get("last_activity_from")),
+            last_activity_to=_parse_dt(fj.get("last_activity_to"), end_of_day=True),
+            next_follow_up_from=_parse_dt(fj.get("next_follow_up_from")),
+            next_follow_up_to=_parse_dt(fj.get("next_follow_up_to"), end_of_day=True),
+            vob_verified=fj.get("vob_verified"),
+            admitted=fj.get("admitted"),
+            overdue=bool(fj.get("overdue", False)),
+            is_hotlist=fj.get("is_hotlist"),
+            is_manual_entry=fj.get("is_manual_entry"),
+        )
+
+    def cache_tokens(self) -> Dict[str, Any]:
+        """Tokens that uniquely identify this filter set for the count cache.
+
+        IMPORTANT: tri-state booleans become 3-valued strings ("y"/"n"/None)
+        because ``_opps_count_cache_key`` drops any value that is
+        ``None``/``""``/``False`` — a raw ``False`` would collide with "any".
+        Lists are sorted+joined so ordering doesn't fork the key.
+        """
+        def _tri(v: Optional[bool]) -> Optional[str]:
+            return ("y" if v else "n") if v is not None else None
+
+        def _dt(v: Optional[datetime]) -> Optional[str]:
+            return v.isoformat() if v else None
+
+        owner_parts = sorted([str(i) for i in self.owner_ids])
+        if self.want_unassigned:
+            owner_parts.append("unassigned")
+
+        return {
+            "stage": ",".join(sorted(set(self.stage_labels))) or None,
+            "source": ",".join(sorted(set(self.sources))) or None,
+            "owner": ",".join(owner_parts) or None,
+            "created_from": _dt(self.created_from),
+            "created_to": _dt(self.created_to),
+            "last_activity_from": _dt(self.last_activity_from),
+            "last_activity_to": _dt(self.last_activity_to),
+            "next_follow_up_from": _dt(self.next_follow_up_from),
+            "next_follow_up_to": _dt(self.next_follow_up_to),
+            "vob_verified": _tri(self.vob_verified),
+            "admitted": _tri(self.admitted),
+            "overdue": self.overdue,
+            "is_hotlist": _tri(self.is_hotlist),
+            "is_manual_entry": _tri(self.is_manual_entry),
+        }
+
+
+def _apply_lead_filters(q, spec: "LeadFilterSpec", status_to_label: Dict[str, str]):
+    """AND every criterion in ``spec`` into the lead query ``q``; returns it.
+
+    Empty criteria are skipped. Mirrors the owner-resolution rule used
+    elsewhere (lead_owner OR assigned_to; never created_by). Shared by the
+    query-param path and the Hotlist-View path.
+    """
+    if spec.stage_labels:
+        target_statuses = _statuses_for_stages(spec.stage_labels, status_to_label)
+        if target_statuses:
+            q = q.filter(func.lower(CRMEnhancement.status).in_(target_statuses))
+
+    if spec.sources:
+        q = q.filter(CRMEnhancement.lead_source.in_(spec.sources))
+
+    if spec.owner_ids or spec.want_unassigned:
+        owner_clauses = []
+        if spec.owner_ids:
+            owner_clauses.append(CRMEnhancement.lead_owner_user_id.in_(spec.owner_ids))
+            owner_clauses.append(CRMEnhancement.assigned_to_user_id.in_(spec.owner_ids))
+        if spec.want_unassigned:
+            owner_clauses.append(and_(
+                CRMEnhancement.lead_owner_user_id.is_(None),
+                CRMEnhancement.assigned_to_user_id.is_(None),
+            ))
+        q = q.filter(or_(*owner_clauses))
+
+    if spec.created_from:
+        q = q.filter(CRMEnhancement.lead_created_at >= spec.created_from)
+    if spec.created_to:
+        q = q.filter(CRMEnhancement.lead_created_at <= spec.created_to)
+    if spec.last_activity_from:
+        q = q.filter(CRMEnhancement.last_activity_at >= spec.last_activity_from)
+    if spec.last_activity_to:
+        q = q.filter(CRMEnhancement.last_activity_at <= spec.last_activity_to)
+    if spec.next_follow_up_from:
+        q = q.filter(CRMEnhancement.next_follow_up_at >= spec.next_follow_up_from)
+    if spec.next_follow_up_to:
+        q = q.filter(CRMEnhancement.next_follow_up_at <= spec.next_follow_up_to)
+
+    if spec.vob_verified is not None:
+        q = q.filter(CRMEnhancement.vob_verified == spec.vob_verified)
+    if spec.admitted is not None:
+        q = q.filter(CRMEnhancement.admitted == spec.admitted)
+
+    if spec.overdue:
+        q = q.filter(
+            CRMEnhancement.next_follow_up_at.isnot(None),
+            CRMEnhancement.next_follow_up_at < datetime.utcnow(),
+            or_(
+                CRMEnhancement.status.is_(None),
+                ~CRMEnhancement.status.in_(CLOSED_STATUSES),
+            ),
+        )
+    if spec.is_hotlist is not None:
+        q = q.filter(CRMEnhancement.is_hotlist == spec.is_hotlist)
+    if spec.is_manual_entry is not None:
+        q = q.filter(CRMEnhancement.is_manual_entry == spec.is_manual_entry)
+
+    return q
+
+
+def _get_hotlist_view(db: Session, org_id: str) -> Optional[CRMListView]:
+    """Return the org's Hotlist system View (view_kind='hotlist'), or None.
+
+    At most one per org. Lets the list endpoint resolve the Hotlist pill to the
+    View's editable criteria, with a hardcoded fallback when none exists.
+    """
+    try:
+        return (
+            db.query(CRMListView)
+            .filter(
+                CRMListView.organization_id == org_id,
+                CRMListView.view_kind == "hotlist",
+            )
+            .first()
+        )
+    except Exception:
+        logger.warning("[hotlist] _get_hotlist_view lookup failed; using fallback", exc_info=True)
+        db.rollback()
+        return None
 
 
 # =============================================================================
@@ -621,6 +942,27 @@ async def list_opportunities(
     # visible rows and (worse) returned admitted deals — the inverse of
     # what the pill name suggests.
     hotlist: bool = Query(False),
+    # --- Advanced filters (2026-06-01). Plural params accept comma-joined
+    #     values; the legacy singular stage_name / lead_source / owner_user_id
+    #     above still work and are folded into these lists. All funnel through
+    #     LeadFilterSpec + _apply_lead_filters. ---
+    stage_names: Optional[str] = Query(None),
+    lead_sources: Optional[str] = Query(None),
+    owner_user_ids: Optional[str] = Query(None),  # ids + literal "unassigned"
+    created_from: Optional[str] = Query(None),
+    created_to: Optional[str] = Query(None),
+    last_activity_from: Optional[str] = Query(None),
+    last_activity_to: Optional[str] = Query(None),
+    next_follow_up_from: Optional[str] = Query(None),
+    next_follow_up_to: Optional[str] = Query(None),
+    vob_verified: Optional[bool] = Query(None),  # tri-state: None = any
+    admitted: Optional[bool] = Query(None),      # tri-state: None = any
+    overdue: bool = Query(False),
+    # NOTE: `is_hotlist` is the boolean COLUMN flag (lead manually flagged
+    # hot). Distinct from the `hotlist` pill param above, which scopes to the
+    # org's Hotlist View / active-work stages.
+    is_hotlist: Optional[bool] = Query(None),
+    is_manual_entry: Optional[bool] = Query(None),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
 ):
@@ -685,17 +1027,8 @@ async def list_opportunities(
                 )
         q = q.filter(or_(*search_conditions))
 
-    if stage_name:
-        # Reverse-lookup: stage label → lead status(es)
-        target_statuses = [
-            s for s, lbl in status_to_label.items() if lbl == stage_name
-        ]
-        if target_statuses:
-            q = q.filter(CRMEnhancement.status.in_(target_statuses))
-        else:
-            # Try direct match (raw status passed as stage_name)
-            q = q.filter(CRMEnhancement.status == stage_name)
-
+    # is_closed / is_won are legacy standalone toggles (kept for API-key
+    # callers). Stage/source/owner/date/flag filters live in LeadFilterSpec.
     if is_closed is True:
         q = q.filter(CRMEnhancement.status.in_(CLOSED_STATUSES))
     elif is_closed is False:
@@ -706,22 +1039,48 @@ async def list_opportunities(
     elif is_won is False:
         q = q.filter(CRMEnhancement.status != "admitted")
 
-    if lead_source:
-        q = q.filter(CRMEnhancement.lead_source == lead_source)
+    # --- Advanced filters (stage/source/owner/dates/flags) — query-param path.
+    #     Legacy singular stage_name/lead_source/owner_user_id are folded in.
+    filter_spec = LeadFilterSpec.from_query(
+        stage_name=stage_name,
+        stage_names=stage_names,
+        lead_source=lead_source,
+        lead_sources=lead_sources,
+        owner_user_id=owner_user_id,
+        owner_user_ids=owner_user_ids,
+        created_from=created_from,
+        created_to=created_to,
+        last_activity_from=last_activity_from,
+        last_activity_to=last_activity_to,
+        next_follow_up_from=next_follow_up_from,
+        next_follow_up_to=next_follow_up_to,
+        vob_verified=vob_verified,
+        admitted=admitted,
+        overdue=overdue,
+        is_hotlist=is_hotlist,
+        is_manual_entry=is_manual_entry,
+    )
+    q = _apply_lead_filters(q, filter_spec, status_to_label)
 
-    if owner_user_id is not None:
-        # Match the owner-resolution rule in _lead_to_opp_dict — never filter
-        # by created_by_user_id, otherwise "owned by user X" returns CSV-
-        # imported leads that X merely inserted (not actually theirs).
-        q = q.filter(or_(
-            CRMEnhancement.lead_owner_user_id == owner_user_id,
-            CRMEnhancement.assigned_to_user_id == owner_user_id,
-        ))
-
+    # --- Hotlist pill. Resolves to the org's Hotlist system View criteria when
+    #     one exists, else falls back to the hardcoded HOTLIST_STAGES so orgs
+    #     without a seeded view keep original behavior. The view's updated_at
+    #     feeds the count-cache key so admin edits invalidate it.
+    hotlist_cache_token: Optional[str] = None
     if hotlist:
-        hotlist_statuses = _statuses_for_stages(HOTLIST_STAGES, status_to_label)
-        if hotlist_statuses:
-            q = q.filter(func.lower(CRMEnhancement.status).in_(hotlist_statuses))
+        hotlist_view = _get_hotlist_view(db, org_id)
+        if hotlist_view is not None and hotlist_view.filter_json:
+            hotlist_spec = LeadFilterSpec.from_filter_json(hotlist_view.filter_json)
+            q = _apply_lead_filters(q, hotlist_spec, status_to_label)
+            hotlist_cache_token = (
+                hotlist_view.updated_at.isoformat()
+                if hotlist_view.updated_at else "view"
+            )
+        else:
+            hotlist_statuses = _statuses_for_stages(HOTLIST_STAGES, status_to_label)
+            if hotlist_statuses:
+                q = q.filter(func.lower(CRMEnhancement.status).in_(hotlist_statuses))
+            hotlist_cache_token = "default"
 
     # 30s Redis cache on the count(s). At Flagler scale, the raw-total
     # COUNT(*) takes ~750ms and the deduped subquery-COUNT takes another
@@ -730,14 +1089,18 @@ async def list_opportunities(
     # changing the user-visible numbers (totals churn slowly enough that
     # 30s of staleness is fine; the 30s frontend auto-refresh re-fetches
     # the cache key cleanly anyway).
+    #
+    # Every filter that changes the row set MUST appear here, or two different
+    # filter sets share a cached count. Tri-state booleans are 3-valued tokens
+    # (see LeadFilterSpec.cache_tokens) to dodge the False-is-dropped collision
+    # in _opps_count_cache_key.
     _count_cache_key_kwargs = dict(
         search=search,
-        stage_name=stage_name,
         is_closed=is_closed,
         is_won=is_won,
-        lead_source=lead_source,
-        owner_user_id=owner_user_id,
         hotlist=hotlist,
+        hotlist_token=hotlist_cache_token,
+        **filter_spec.cache_tokens(),
     )
     raw_total_key = _opps_count_cache_key("raw_total", org_id, **_count_cache_key_kwargs)
     raw_total = cache_get(raw_total_key)
@@ -1037,6 +1400,71 @@ async def opportunities_by_stage(
         }
         for stage in CANONICAL_PIPELINE_STAGES
     ]
+
+
+# =============================================================================
+# FILTER OPTIONS (for the advanced filter panel) — queries leads
+# Defined BEFORE the {opp_id} parameterized route so FastAPI doesn't capture
+# "filter-options" as an opp_id.
+# =============================================================================
+
+@router.get("/opportunities/filter-options")
+async def opportunities_filter_options(
+    request: Request,
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """Distinct values for the leads-list filter dropdowns.
+
+    Returns `{sources: [...], states: [...]}` from CRMEnhancement, scoped to the
+    org and the caller's facility access (so a rep never sees sources from
+    facilities they can't access). Stage options come from the pipeline_stage
+    picklist on the client (usePicklists), so they're not duplicated here.
+
+    Cached ~5min, keyed by facility scope so two reps with different facility
+    assignments don't share each other's option lists.
+    """
+    org_id = get_org_id_for_user(auth, db)
+
+    # Cache key varies by scope: admins share an org-wide key; non-admins key
+    # on their user id (facility scoping differs per rep).
+    is_admin = is_admin_user(auth, db)
+    scope = "admin" if is_admin else f"u{getattr(auth, 'id', 'apikey')}"
+    cache_key = f"opps_filter_options:{org_id}:{scope}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    base = db.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == org_id,
+        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+    )
+    base = apply_facility_filter(base, auth, db, CRMEnhancement)
+
+    sources = [
+        s for (s,) in base.with_entities(CRMEnhancement.lead_source)
+        .filter(CRMEnhancement.lead_source.isnot(None))
+        .distinct()
+        .all()
+        if s
+    ]
+    states = [
+        s for (s,) in base.with_entities(CRMEnhancement.contact_state)
+        .filter(CRMEnhancement.contact_state.isnot(None))
+        .distinct()
+        .all()
+        if s
+    ]
+
+    result = {
+        "sources": sorted(sources, key=lambda x: x.lower()),
+        "states": sorted(states, key=lambda x: x.lower()),
+    }
+    try:
+        cache_set(cache_key, result, ttl_seconds=300)
+    except Exception as cache_err:
+        logger.warning(f"[opps_filter_options] cache write failed: {cache_err}")
+    return result
 
 
 # =============================================================================

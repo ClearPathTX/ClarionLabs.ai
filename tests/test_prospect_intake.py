@@ -48,7 +48,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base
 from app.models.sqlalchemy_models import (
     Organization, User, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote,
+    CRMEnhancement, CRMLeadNote, CRMContact,
 )
 from app.core.security import get_password_hash
 
@@ -58,6 +58,7 @@ _TEST_TABLES = [
     User.__table__,
     OrganizationMember.__table__,
     AuditLog.__table__,
+    CRMContact.__table__,  # create_prospect_from_source flushes against crm_contacts
     CRMEnhancement.__table__,
     CRMLeadNote.__table__,
 ]
@@ -141,7 +142,7 @@ def test_ctm_creates_prospect(mock_rules, db, seed):
     db.commit()
 
     assert action == "created"
-    assert lead.status == "prospect"
+    assert lead.status == "new"  # 2026-06-01: intake default (was 'prospect'→'open'→'new')
     assert lead.lead_source == "CTM Inbound Call"
     assert lead.attribution_channel == "ctm"
     assert lead.match_method == "phone"
@@ -170,7 +171,7 @@ def test_google_ads_creates_prospect(mock_rules, db, seed):
     db.commit()
 
     assert action == "created"
-    assert lead.status == "prospect"
+    assert lead.status == "new"  # 2026-06-01: intake default (was 'prospect'→'open'→'new')
     assert lead.lead_source == "Google Ads"
     assert lead.attribution_channel == "google_ads"
     assert lead.match_method == "gclid"
@@ -200,7 +201,7 @@ def test_meta_creates_prospect(mock_rules, db, seed):
     db.commit()
 
     assert action == "created"
-    assert lead.status == "prospect"
+    assert lead.status == "new"  # 2026-06-01: intake default (was 'prospect'→'open'→'new')
     assert lead.lead_source == "Meta Ads"
     assert lead.attribution_channel == "meta"
     assert lead.facebook_lead_id == "META-LEAD-456"

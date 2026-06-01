@@ -56,9 +56,43 @@ export interface CRMListView {
   sort_order?: string | null
   is_default: boolean
   is_shared: boolean
+  // NULL/undefined for ordinary user views; 'hotlist' for the org's editable
+  // Hotlist system view. Only admins may edit/delete a 'hotlist' view.
+  view_kind?: string | null
   user_id: number
   created_at?: string | null
   updated_at?: string | null
+}
+
+/**
+ * Advanced filter criteria for the Leads list. This single shape is used for
+ * BOTH the filter-panel state AND the saved-View `filter_json` payload, so
+ * "apply a view" is just an assignment. Persisted views carry `_v` for future
+ * migration; unknown keys are ignored on load. Mirrors the backend
+ * LeadFilterSpec query params (plural names).
+ */
+export interface LeadsAdvancedFilters {
+  _v?: number
+  stage_names?: string[]
+  lead_sources?: string[]
+  // numeric user ids, plus the literal 'unassigned' sentinel
+  owner_user_ids?: (number | 'unassigned')[]
+  created_from?: string
+  created_to?: string
+  last_activity_from?: string
+  last_activity_to?: string
+  next_follow_up_from?: string
+  next_follow_up_to?: string
+  vob_verified?: boolean   // tri-state: undefined = any
+  admitted?: boolean       // tri-state: undefined = any
+  overdue?: boolean
+  is_hotlist?: boolean
+  is_manual_entry?: boolean
+}
+
+export interface LeadsFilterOptions {
+  sources: string[]
+  states: string[]
 }
 
 export interface LeadsListResponse {
@@ -191,6 +225,22 @@ export interface OpportunitiesFilters {
   // QuickFilter pill on Opportunities.tsx. Server-side so the total count
   // is accurate at 1.4M-row scale.
   hotlist?: boolean
+  // 2026-06-01 — advanced filter panel. Plural arrays serialize to comma-
+  // joined query params; tri-states send `false` distinctly from omitted.
+  stage_names?: string[]
+  lead_sources?: string[]
+  owner_user_ids?: (number | 'unassigned')[]
+  created_from?: string
+  created_to?: string
+  last_activity_from?: string
+  last_activity_to?: string
+  next_follow_up_from?: string
+  next_follow_up_to?: string
+  vob_verified?: boolean
+  admitted?: boolean
+  overdue?: boolean
+  is_hotlist?: boolean
+  is_manual_entry?: boolean
 }
 
 export interface OpportunityCreate {
@@ -1749,7 +1799,11 @@ class CRMApiService {
   // OPPORTUNITIES
   // =========================================================================
 
-  async getOpportunities(
+  // Pipeline-leads list — what the "Leads" page renders. (Endpoint path stays
+  // /opportunities/ — leads ARE opportunities server-side; only the client-
+  // facing name was unified to "leads". Distinct from getLeads() above, which
+  // hits the legacy /leads intake-table endpoint.)
+  async getPipelineLeads(
     filters: OpportunitiesFilters = {},
     signal?: AbortSignal,
   ): Promise<OpportunitiesListResponse> {
@@ -1770,6 +1824,25 @@ class CRMApiService {
     // hotlist is opt-in (backend default = false). Only send when the
     // caller explicitly requests it so the query string stays clean.
     if (filters.hotlist) params.append('hotlist', 'true')
+    // --- advanced filters (2026-06-01) ---
+    // Plural arrays → comma-joined, only when non-empty.
+    if (filters.stage_names?.length) params.append('stage_names', filters.stage_names.join(','))
+    if (filters.lead_sources?.length) params.append('lead_sources', filters.lead_sources.join(','))
+    if (filters.owner_user_ids?.length) params.append('owner_user_ids', filters.owner_user_ids.map(String).join(','))
+    if (filters.created_from) params.append('created_from', filters.created_from)
+    if (filters.created_to) params.append('created_to', filters.created_to)
+    if (filters.last_activity_from) params.append('last_activity_from', filters.last_activity_from)
+    if (filters.last_activity_to) params.append('last_activity_to', filters.last_activity_to)
+    if (filters.next_follow_up_from) params.append('next_follow_up_from', filters.next_follow_up_from)
+    if (filters.next_follow_up_to) params.append('next_follow_up_to', filters.next_follow_up_to)
+    // Tri-states: send when defined so `false` ("not verified") is distinct
+    // from omitted ("any"). The backend keys its count cache on the 3-valued
+    // token, so this distinction must survive the wire.
+    if (filters.vob_verified !== undefined) params.append('vob_verified', String(filters.vob_verified))
+    if (filters.admitted !== undefined) params.append('admitted', String(filters.admitted))
+    if (filters.overdue) params.append('overdue', 'true')
+    if (filters.is_hotlist !== undefined) params.append('is_hotlist', String(filters.is_hotlist))
+    if (filters.is_manual_entry !== undefined) params.append('is_manual_entry', String(filters.is_manual_entry))
     // 2026-05-29: signal supports AbortController cancellation so the
     // Leads page can drop in-flight 3-4s queries when the user keeps
     // typing or switches filters. Without this, every keystroke after
@@ -1779,7 +1852,24 @@ class CRMApiService {
       headers: this.getHeaders(),
       signal,
     })
-    if (!response.ok) throw new Error(`Failed to fetch opportunities: ${response.status}`)
+    if (!response.ok) throw new Error(`Failed to fetch leads: ${response.status}`)
+    return response.json()
+  }
+
+  /** @deprecated Use getPipelineLeads. Thin alias kept for lingering callers. */
+  async getOpportunities(
+    filters: OpportunitiesFilters = {},
+    signal?: AbortSignal,
+  ): Promise<OpportunitiesListResponse> {
+    return this.getPipelineLeads(filters, signal)
+  }
+
+  /** Distinct sources/states for the Leads advanced-filter dropdowns. */
+  async getLeadsFilterOptions(): Promise<LeadsFilterOptions> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/filter-options`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch filter options: ${response.status}`)
     return response.json()
   }
 

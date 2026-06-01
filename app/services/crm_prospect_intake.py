@@ -106,17 +106,15 @@ def _get_initial_status(db: Session, org_id: str) -> str:
     """Return the initial lead status for a freshly intake-created lead.
 
     All intake sources (Meta lead form, Google Ads call/form, CTM, etc.)
-    land at ``'open'`` per 2026-05-29 Flagler decision. The legacy
-    prospect/new/convert workflow has been retired — there's a single
-    unified leads list now, no separate Prospects inbox tab. The
-    ``skip_prospect_stage`` org setting and the ``'prospect'``/``'new'``
-    statuses still exist in the DB for historical rows but are no longer
-    used as intake targets.
+    land at ``'new'`` (2026-06-01 — reverted the 2026-05-29 ``'open'``
+    default). ``'new'`` maps to the "New" canonical pipeline stage. The
+    legacy prospect/convert workflow has been retired — there's a single
+    unified leads list now, no separate Prospects inbox tab.
 
     ``db`` and ``org_id`` are retained for signature stability with the
     callers that pass them, in case future per-org defaults return.
     """
-    return "open"
+    return DEFAULT_PROSPECT_STATUS
 
 
 def create_prospect_from_source(

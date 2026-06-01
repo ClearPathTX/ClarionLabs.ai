@@ -446,9 +446,10 @@ async def ctm_lead_sync_webhook(
         else:
             # ── No matching lead — auto-create via prospect intake ──────
             # CTM inbound calls land directly in the leads list as
-            # status='open'. The legacy 'prospect' / 'new' / Prospects-tab
-            # workflow has been retired; all intake sources land at 'open'
-            # and reps work them from the unified leads tab.
+            # status='new' (2026-06-01 — was 'open'). The legacy
+            # 'prospect' / Prospects-tab workflow has been retired; all
+            # intake sources land at 'new' and reps work them from the
+            # unified leads tab.
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -470,13 +471,13 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {ctm_source_name}"
                 ),
-                # 2026-05-29 (Flagler): inbound CTM calls land at "Open".
-                # An untouched intake is "Open" — the rep hasn't worked it
-                # yet. Reps move it to "Needs F/U" once they've attempted
-                # contact. Prior history: pending_vob (too far along) →
-                # needs_followup (still wrong: implied rep had worked it) →
-                # open (correct: fresh untouched intake).
-                initial_status_override="open",
+                # 2026-06-01: inbound CTM calls land at "New" — a fresh
+                # untouched intake the rep hasn't worked yet (maps to the
+                # "New" canonical stage). Reps move it to "Needs F/U" once
+                # they've attempted contact. Prior history: pending_vob (too
+                # far along) → needs_followup (implied rep had worked it) →
+                # open (2026-05-29) → new (2026-06-01).
+                initial_status_override="new",
             )
 
             # Stamp the call note on the new prospect so its activity timeline
