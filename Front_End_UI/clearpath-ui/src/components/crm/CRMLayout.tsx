@@ -31,7 +31,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', path: '', icon: Home },
-  { label: 'Leads', path: '/prospects', icon: Trophy },
+  { label: 'Leads', path: '/leads', icon: Trophy },
   { label: 'My Leads', path: '/my-prospects', icon: UserCircle2 },
   { label: 'Contacts', path: '/contacts', icon: Users },
   { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck, billerVisible: true },

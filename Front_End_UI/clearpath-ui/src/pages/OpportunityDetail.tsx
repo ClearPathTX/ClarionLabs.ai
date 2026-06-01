@@ -1372,7 +1372,7 @@ const OpportunityDetailInner = () => {
     setDeleting(true)
     try {
       await crmApi.deleteOpportunity(oppId)
-      navigate(`${crmBase}/prospects`)
+      navigate(`${crmBase}/leads`)
     } catch (e) {
       console.error(e)
       setDeleting(false)
@@ -1552,7 +1552,7 @@ const OpportunityDetailInner = () => {
       <CRMLayout loading loadingMessage="Loading prospect..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
-          { label: 'Leads', path: `${crmBase}/prospects` },
+          { label: 'Leads', path: `${crmBase}/leads` },
           { label: `Prospect` },
         ]}
       >
@@ -1567,7 +1567,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Leads', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/leads` },
         { label: is403 ? 'Access Denied' : 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
@@ -1581,7 +1581,7 @@ const OpportunityDetailInner = () => {
           {loadError && (
             <p className="text-xs text-(--ink-mute) max-w-md text-center">{loadError}</p>
           )}
-          <button onClick={() => navigate(`${crmBase}/prospects`)}
+          <button onClick={() => navigate(`${crmBase}/leads`)}
             className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
             Back to Prospects
           </button>
@@ -1600,7 +1600,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Leads', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/leads` },
         { label: opportunityName },
       ]}>
         <div className="max-w-[1400px] mx-auto px-6 pt-8">
@@ -1815,7 +1815,7 @@ const OpportunityDetailInner = () => {
   return (
     <CRMLayout breadcrumbs={[
       { label: 'Sales Hub', path: crmBase },
-      { label: 'Prospects', path: `${crmBase}/prospects` },
+      { label: 'Prospects', path: `${crmBase}/leads` },
       { label: opportunityName },
     ]}>
       <div className="p-6 max-w-[1400px] mx-auto">
