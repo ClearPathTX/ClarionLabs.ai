@@ -80,13 +80,15 @@ router = APIRouter(tags=["CRM - Picklists"])
 
 DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     "lead_status": [
-        # ----- 2026-05-29 (revised from 2026-05-28): client-canonical Stage values ---
-        # Default flipped from `needs_followup` → `open` per Flagler request:
-        # new prospects from intake/import should land at "Open" (not yet
-        # touched), and reps move them to "Needs F/U" once they've attempted
-        # contact. `closed` added below for SF "Closed Lost" / "Closed"
-        # opportunity stages and the symmetric lead status.
-        {"value": "open", "label": "Open", "is_default": True, "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        # ----- 2026-06-01: default flipped back to `new` (replaces the
+        # 2026-05-29 `open` default). Freshly-intaken/created leads land at
+        # "New" — the rep hasn't touched them yet — which maps to the new
+        # "New" canonical pipeline stage (CANONICAL_PIPELINE_STAGES in
+        # opportunities.py). Reps move them to "Needs F/U" once they've
+        # attempted contact. `open` is deactivated (kept in the table for
+        # historical rows, hidden from the dropdown).
+        {"value": "new", "label": "New", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "open", "label": "Open", "is_active": False, "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "needs_followup", "label": "Needs F/U", "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
         {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "pending_vob", "label": "Pending VOB", "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
@@ -101,7 +103,8 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         # These pre-date the F9 canonical list. Orgs can deactivate them via
         # CRMSettings if they don't use them. Migration 219 backfills the new
         # values above into all existing orgs.
-        {"value": "new", "label": "New", "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        # ("new" moved to the top of this list 2026-06-01 — it's the default
+        # intake status again.)
         {"value": "contacted", "label": "Contacted", "is_system": True, "color": "bg-indigo-500/15 text-indigo-300", "metadata_json": None},
         {"value": "needs_follow_up", "label": "Needs Follow Up (legacy)", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "ltfu_potential", "label": "LTFU Potential", "is_system": False, "color": "bg-orange-500/15 text-orange-300", "metadata_json": None},
@@ -167,9 +170,16 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "do_not_contact", "label": "Do Not Contact", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
     ],
     "pipeline_stage": [
-        {"value": "pending_vob", "label": "Pending VOB", "is_default": True, "is_system": True,
+        # 2026-06-01: "New" added as the first pipeline stage. Maps to the
+        # `new` lead_status (freshly-intaken, unworked). is_default moved here
+        # from pending_vob so the kanban/picklist surface matches the canonical
+        # stepper (CANONICAL_PIPELINE_STAGES in opportunities.py).
+        {"value": "new", "label": "New", "is_default": True, "is_system": True,
+         "color": "bg-blue-500/15 text-blue-300 border-blue-500/30",
+         "metadata_json": {"maps_to_status": "new", "probability": 5, "border_color": "border-blue-500/30"}},
+        {"value": "pending_vob", "label": "Pending VOB", "is_system": True,
          "color": "bg-amber-500/15 text-amber-300 border-amber-500/30",
-         "metadata_json": {"maps_to_status": "new", "probability": 10, "border_color": "border-amber-500/30"}},
+         "metadata_json": {"maps_to_status": "pending_vob", "probability": 10, "border_color": "border-amber-500/30"}},
         {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True,
          "color": "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
          "metadata_json": {"maps_to_status": "contacted", "probability": 20, "border_color": "border-cyan-500/30"}},
@@ -393,16 +403,18 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
         "duplicate", "insurance_issue", "qualified", "appointment_set",
     }
 
-    # ----- 2026-05-29: lead_status default flip (Flagler request) ---
-    # The default lead_status was needs_followup; flip to `open` so freshly
-    # imported/created prospects land at "Open" (rep hasn't touched yet).
-    # Reps move them to "Needs F/U" once they've attempted contact. Applied
-    # to existing orgs (not just on first seed) so Flagler picks it up on
-    # the next lazy-seed without a manual seed call.
-    _LEAD_STATUS_DEFAULT_FLIP = ("open", "needs_followup")
-    # Stages no longer in the canonical Stage list — kept active for backward
-    # compatibility with leads already at those values. Orgs that don't use
-    # them can flip is_active=False in CRMSettings.
+    # ----- 2026-06-01: lead_status default flip back to `new` ---
+    # Reverses the 2026-05-29 `open` flip. Freshly imported/created prospects
+    # should land at "New" (rep hasn't touched yet) which maps to the new
+    # "New" canonical pipeline stage. Reps move them to "Needs F/U" once
+    # they've attempted contact. Applied to existing orgs (not just on first
+    # seed) so they pick it up on the next lazy-seed without a manual call.
+    # Format is (new_default, old_default).
+    _LEAD_STATUS_DEFAULT_FLIP = ("new", "open")
+    # lead_status values to deactivate — `open` is replaced by `new` as the
+    # intake default and hidden from the dropdown (kept in the table for the
+    # rows still at that value until the 232 backfill rewrites them).
+    _LEAD_STATUS_DEACTIVATE = {"open"}
 
     for old_val, new_val in _PIPELINE_RENAMES.items():
         old_key = ("pipeline_stage", old_val)
@@ -444,7 +456,18 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
                 row.is_active = False
                 logger.info(f"Deactivated disposition '{deactivate_val}' for org {org_id}")
 
-    # ----- Flip lead_status default open <- needs_followup (Flagler 2026-05-29) ---
+    # ----- Deactivate `open` lead_status (replaced by `new` default 2026-06-01) ---
+    # Hidden from the dropdown so reps can't pick it; existing rows at this
+    # value are rewritten to `new` by migration 232.
+    for deactivate_val in _LEAD_STATUS_DEACTIVATE:
+        key = ("lead_status", deactivate_val)
+        if key in existing_by_key:
+            row = existing_by_key[key]
+            if row.is_active:
+                row.is_active = False
+                logger.info(f"Deactivated lead_status '{deactivate_val}' for org {org_id}")
+
+    # ----- Flip lead_status default new <- open (2026-06-01) ---
     # Only flips if the current default is the old value — orgs that already
     # picked a different default (manual admin override) are left alone.
     new_default, old_default = _LEAD_STATUS_DEFAULT_FLIP

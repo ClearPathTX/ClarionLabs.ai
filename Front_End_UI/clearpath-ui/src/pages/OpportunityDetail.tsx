@@ -50,7 +50,10 @@ import { usePicklists } from '../hooks/usePicklists'
 // Stage pipeline helpers
 // ---------------------------------------------------------------------------
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
+// Mirrors CANONICAL_PIPELINE_STAGES in app/routes/crm/opportunities.py.
+// Only used as a fallback before the pipeline_stage picklist loads; the live
+// list comes from getOptions('pipeline_stage'). "New" leads the order (2026-06-01).
+const FALLBACK_STAGES = ['New', 'Needs F/U', 'Needs Assessment', 'Pending VOB', 'Approved for Admission', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) return { STAGES: FALLBACK_STAGES }

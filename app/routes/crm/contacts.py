@@ -720,7 +720,7 @@ async def convert_to_lead(
         organization_id=contact.organization_id,
         lead_id=f"contact-{contact.id[:8]}",
         gclid=contact.gclid,
-        status='open',  # 2026-05-29: unified intake default (was 'new')
+        status='new',  # 2026-06-01: unified intake default (reverted from 'open')
         lead_source=data.lead_source or 'nurture_conversion',
         lead_created_at=datetime.utcnow(),
         contact_name=contact_name,

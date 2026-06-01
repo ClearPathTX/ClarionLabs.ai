@@ -813,9 +813,9 @@ async def import_leads_csv(
                 organization_id=org_id,
                 lead_id=f"IMPORT-{uuid.uuid4().hex[:12].upper()}",
                 lead_source=row.get("lead_source") or "csv_import",
-                # 2026-05-29: unified intake default (was 'new'). CSV rows
-                # that explicitly carry a status are still honored.
-                status=row.get("status") or "open",
+                # 2026-06-01: unified intake default (reverted from 'open').
+                # CSV rows that explicitly carry a status are still honored.
+                status=row.get("status") or "new",
                 contact_name=row.get("contact_name"),
                 contact_phone=row.get("contact_phone"),
                 contact_email=row.get("contact_email"),
@@ -1003,7 +1003,7 @@ async def create_lead(
             lead_source=lead_data.lead_source,
             campaign_id=lead_data.campaign_id,
             campaign_name=lead_data.campaign_name,
-            status=lead_data.status or "open",  # 2026-05-29: unified intake default
+            status=lead_data.status or "new",  # 2026-06-01: unified intake default (reverted from 'open')
             contact_name=lead_data.contact_name,
             contact_phone=lead_data.contact_phone,
             contact_email=lead_data.contact_email,

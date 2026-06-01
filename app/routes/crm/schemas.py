@@ -742,7 +742,7 @@ class LeadCreateRequest(BaseModel):
     lead_source: str = Field(..., description="Source of the lead (e.g., 'manual', 'referral')")
     campaign_id: Optional[int] = None
     campaign_name: Optional[str] = None
-    status: Optional[str] = Field(default="open", description="Initial lead status (2026-05-29: unified intake default)")
+    status: Optional[str] = Field(default="new", description="Initial lead status (2026-06-01: unified intake default, reverted from 'open')")
     # Contact Information
     contact_name: Optional[str] = None
     contact_phone: Optional[str] = None
