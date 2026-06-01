@@ -116,7 +116,7 @@ def test_evaluate_series_fires_with_z_and_band_cross(monkeypatch):
     rows.append((base_date, 50.0))
 
     # Stub classify so we control the band cross.
-    def fake_classify(plat, metric, value):
+    def fake_classify(plat, metric, value, resolver=None):
         if value <= 35:
             return _make_class("good")
         return _make_class("review")
@@ -149,13 +149,58 @@ def test_evaluate_series_band_cross_alone_does_not_fire(monkeypatch):
     # Trailing has noise around 30; today is 31. Tiny z, real band cross.
     rows = [(base_date - timedelta(days=14 - i), 28.0 + (i % 3)) for i in range(14)]
     rows.append((base_date, 31.0))
-    monkeypatch.setattr(adt, "classify", lambda plat, metric, value:
+    monkeypatch.setattr(adt, "classify", lambda plat, metric, value, resolver=None:
                         _make_class("good") if value < 30.5 else _make_class("review"))
 
     cand = adt._evaluate_series("org", _METRIC_SPEC_CPM, "c1", "C1", rows)
     # Detector returns it; the per-user gate is what enforces |z| ≥ 2.5.
     assert cand is not None
     assert abs(cand.z_score) < 2.5  # would fail user-gate
+
+
+def test_org_override_suppresses_band_cross():
+    """Epic 12 — benchmarks. A real org override that widens the "good" band
+    so today + mean both land in "good" removes the band-cross, so the
+    detector returns None where the global default would have fired.
+
+    Uses the real classify() (no monkeypatch) + a real BaselineResolver built
+    from in-memory rows — proving the resolver flows end-to-end through
+    _evaluate_series.
+    """
+    from app.llm.kpi_baselines import BaselineResolver
+
+    spec = adt._MetricSpec("meta", "cpm", "CPM", "campaign", "meta_ads")
+    base_date = date(2026, 5, 5)
+    # Mean ~30 (good globally), today ~50 (review globally) — a band cross.
+    rows = [(base_date - timedelta(days=14 - i), 28.0 + (i % 3)) for i in range(14)]
+    rows.append((base_date, 50.0))
+
+    # Without any override, the global YAML fires a cross (good -> review).
+    assert adt._evaluate_series("org", spec, "c1", "C1", rows, None) is not None
+
+    # Org override: everything under $200 CPM is "good" — no cross anymore.
+    row = type(
+        "R", (),
+        {
+            "facility_id": None, "platform": "meta_ads", "metric": "cpm",
+            "bands": [{"tier": "good", "min": 0, "max": 200, "label": "fine"}],
+            "direction": None, "rationale": None,
+        },
+    )()
+
+    class _Q:
+        def filter(self, *a, **k):
+            return self
+
+        def all(self):
+            return [row]
+
+    class _DB:
+        def query(self, *a, **k):
+            return _Q()
+
+    resolver = BaselineResolver.warm_for_org(_DB(), "org")
+    assert adt._evaluate_series("org", spec, "c1", "C1", rows, resolver) is None
 
 
 # ---------------------------------------------------------------------------

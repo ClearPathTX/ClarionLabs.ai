@@ -195,7 +195,7 @@ from app.models.sqlalchemy_models import (
     # / UserFacilityAssignment FK into Facility; ad-account tables carry
     # facility_id FKs that the assignment endpoint flips.
     Facility, UserFacilityAssignment, FacilityCampaignOverride,
-    FacilityLeadSourceOverride,
+    FacilityLeadSourceOverride, FacilityGoal, KpiThresholdOverride,
     OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount,
     # OutboundEmailLog — EmailService.send_email() writes a row per attempt
     # (sent | failed | suppressed). Tests that exercise the send path under
@@ -328,6 +328,11 @@ _TEST_TABLES = [
     UserFacilityAssignment.__table__,
     FacilityCampaignOverride.__table__,
     FacilityLeadSourceOverride.__table__,
+    # FacilityGoal + KpiThresholdOverride FK into facilities.id, so they
+    # register after Facility. KpiThresholdOverride.facility_id is nullable
+    # (NULL = org-wide benchmark override).
+    FacilityGoal.__table__,
+    KpiThresholdOverride.__table__,
     OrganizationGoogleAdsAccount.__table__,
     OrganizationMetaAdsAccount.__table__,
     # --- Email infrastructure (no FKs; soft pointers to org/user). ---

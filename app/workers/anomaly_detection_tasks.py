@@ -54,7 +54,7 @@ from sqlalchemy.orm import Session
 from typing import TYPE_CHECKING
 
 from app.db.session import get_unscoped_session
-from app.llm.kpi_baselines import KpiClassification, classify
+from app.llm.kpi_baselines import BaselineResolver, KpiClassification, classify
 from app.workers.celery_app import celery_app
 
 if TYPE_CHECKING:
@@ -217,9 +217,22 @@ def detect_anomalies(self) -> dict[str, Any]:
                 logger.warning(f"facility resolver warm failed for org={org_id}: {e!r}")
                 facility_resolver = None
 
+            # Epic 12 — benchmarks. One indexed SELECT per org gives the org's
+            # customized KPI bands; band-cross detection then uses the org's own
+            # definition of good/bad instead of the global default. Org-level
+            # overrides only for now (the daily series isn't keyed by facility).
+            # Filters by org_id explicitly — safe under the unscoped session.
+            try:
+                baseline_resolver = BaselineResolver.warm_for_org(db, org_id)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"baseline resolver warm failed for org={org_id}: {e!r}")
+                baseline_resolver = None
+
             for spec in _METRIC_SPECS:
                 try:
-                    candidates = _detect_for_org_metric(db, org_id, spec)
+                    candidates = _detect_for_org_metric(
+                        db, org_id, spec, baseline_resolver
+                    )
                 except Exception as e:  # pragma: no cover — never let one cell break the task
                     logger.warning(
                         f"anomaly detector failed for org={org_id} "
@@ -266,7 +279,12 @@ def _list_active_orgs(db: Session) -> list[str]:
 # Per-(org, spec) detection
 # ---------------------------------------------------------------------------
 
-def _detect_for_org_metric(db: Session, org_id: str, spec: _MetricSpec) -> list[_Candidate]:
+def _detect_for_org_metric(
+    db: Session,
+    org_id: str,
+    spec: _MetricSpec,
+    baseline_resolver: Optional[BaselineResolver] = None,
+) -> list[_Candidate]:
     """Pull rolling series, run the two-signal detector, return candidates."""
     series_by_entity = _pull_daily_series(db, org_id, spec)
     if not series_by_entity:
@@ -274,7 +292,9 @@ def _detect_for_org_metric(db: Session, org_id: str, spec: _MetricSpec) -> list[
 
     out: list[_Candidate] = []
     for entity_id, entity_name, rows in series_by_entity:
-        cand = _evaluate_series(org_id, spec, entity_id, entity_name, rows)
+        cand = _evaluate_series(
+            org_id, spec, entity_id, entity_name, rows, baseline_resolver
+        )
         if cand is not None:
             out.append(cand)
     return out
@@ -378,10 +398,16 @@ def _evaluate_series(
     entity_id: str,
     entity_name: Optional[str],
     rows: list[tuple[date, float]],
+    baseline_resolver: Optional[BaselineResolver] = None,
 ) -> Optional[_Candidate]:
     """Run the two-signal detector on a single entity's series.
 
     Returns a Candidate when both signals fire, else None.
+
+    ``baseline_resolver`` (Epic 12 — benchmarks) carries the org's customized
+    KPI bands; when None the global behavioral-health defaults are used. The
+    band-cross logic is identical either way — it operates on the resulting
+    ``KpiClassification.band``.
     """
     if len(rows) < _MIN_BASELINE_POINTS + 1:
         return None
@@ -402,8 +428,12 @@ def _evaluate_series(
     z = (today_value - mean) / stddev
     delta_pct = ((today_value - mean) / mean * 100.0) if mean else 0.0
 
-    today_class = classify(spec.baseline_platform, spec.metric, today_value)
-    mean_class = classify(spec.baseline_platform, spec.metric, mean)
+    today_class = classify(
+        spec.baseline_platform, spec.metric, today_value, resolver=baseline_resolver
+    )
+    mean_class = classify(
+        spec.baseline_platform, spec.metric, mean, resolver=baseline_resolver
+    )
     if today_class is None or mean_class is None:
         return None
 

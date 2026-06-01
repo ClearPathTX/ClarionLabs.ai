@@ -3397,6 +3397,11 @@ class Facility(Base):
     # rows; there is no longer a "default facility" row. Org-wide users
     # are identified by OrganizationMember.role / UserFacilityAssignment.
     archived_at = Column(DateTime(timezone=True), nullable=True)
+    # Behavioral-health facility attributes (Epic 12 — benchmarks). Captured
+    # now so the data accumulates; auto-tuning benchmark bands from capacity
+    # (e.g. CPL targets scaled by bed count) is a future epic, not wired yet.
+    bed_count = Column(Integer, nullable=True)
+    level_of_care = Column(String(64), nullable=True)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
@@ -3705,6 +3710,87 @@ class FacilityGoal(Base):
         Index(
             "idx_facility_goals_lookup",
             "facility_id",
+            "metric",
+            "is_active",
+        ),
+    )
+
+
+class KpiThresholdOverride(Base):
+    """Per-tenant override of the global KPI good/bad bands (Epic 12 — benchmarks).
+
+    The global rubric lives in `app/llm/kpi_baselines.yaml` and is applied by
+    `kpi_baselines.classify()`. This table lets an org redefine "what good/bad
+    means" for a (platform, metric), with an optional per-facility override.
+
+    Resolution order at read time (see `BaselineResolver` in kpi_baselines.py):
+        facility override (facility_id = X) → org override (facility_id IS NULL)
+        → global YAML default.
+
+    Distinct from `FacilityGoal` (a single target *value* to hit) — this stores
+    the full 4-tier band structure (excellent/good/review/action) the analyst,
+    Pulse, and confidence chips already consume. Current-only (not versioned):
+    a band override is a config preference; `log_audit` records change history.
+    """
+
+    __tablename__ = "kpi_threshold_overrides"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # NULL = org-wide default override; non-null = facility-specific override.
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    platform = Column(String(32), nullable=False)  # google_ads | meta_ads | ctm | salesforce
+    metric = Column(String(64), nullable=False)
+    # Ordered list of {tier, min, max, label} — same shape as kpi_baselines.yaml.
+    bands = Column(JSONB, nullable=False)
+    # Usually inherited from the YAML metric block; allow override.
+    direction = Column(String(20), nullable=True)  # higher_is_better | lower_is_better
+    rationale = Column(Text, nullable=True)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        # One active override per scope+metric. COALESCE because Postgres
+        # treats NULLs as distinct in a unique index, so a plain unique on
+        # facility_id wouldn't dedupe org-level rows.
+        Index(
+            "uq_kpi_threshold_scope",
+            "organization_id",
+            text("COALESCE(facility_id, '')"),
+            "platform",
+            "metric",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+        Index(
+            "idx_kpi_threshold_lookup",
+            "organization_id",
+            "facility_id",
+            "platform",
             "metric",
             "is_active",
         ),

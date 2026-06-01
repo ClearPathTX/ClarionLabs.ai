@@ -16,6 +16,7 @@ export type SettingsTabId =
   | 'baa'
   | 'org'
   | 'facilities'
+  | 'benchmarks'
   | 'lead-transfer'
 
 export interface SettingsNavItem {
@@ -40,6 +41,7 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
   { id: 'baa',           label: 'BAA',                icon: 'shield' },
   { id: 'org',           label: 'Organization',       icon: 'cog' },
   { id: 'facilities',    label: 'Facilities',         icon: 'cog' },
+  { id: 'benchmarks',    label: 'Benchmarks',         icon: 'target' },
   { id: 'lead-transfer', label: 'Lead Transfer',      icon: 'shuffle', internalOnly: true },
 ]
 

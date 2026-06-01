@@ -94,26 +94,41 @@ def _band_matches(value: float, band: dict) -> bool:
     return True
 
 
-def classify(platform: str, metric: str, value: float) -> Optional[KpiClassification]:
+def classify(
+    platform: str,
+    metric: str,
+    value: float,
+    resolver: Optional["BaselineResolver"] = None,
+) -> Optional[KpiClassification]:
     """Classify a single metric value against the platform's baselines.
+
+    When `resolver` is None (the default), the global behavioral-health
+    baselines from the YAML are used — behaviour is byte-for-byte identical
+    to before per-tenant overrides existed. When a `BaselineResolver` is
+    passed, the org/facility-overridden bands for that metric are used
+    instead (falling back to the YAML metric when no override exists).
+
+    The resolver is a pre-merged in-memory snapshot, so this call still does
+    zero I/O and never raises — all DB access happens once at resolver build
+    time, never inside this hot path.
 
     Returns None when:
         - the platform is unknown
-        - the metric has no baseline defined
+        - the metric has no baseline defined (in YAML or override)
         - the value is non-finite (NaN or inf)
-        - no band matches (shouldn't happen with well-formed YAML)
-
-    Never raises — bad inputs return None so callers can fall back to
-    neutral phrasing.
+        - no band matches (shouldn't happen with well-formed bands)
     """
     if not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     if platform not in _VALID_PLATFORMS:
         return None
 
-    raw = _load_raw()
-    platform_block = raw.get(platform) or {}
-    metric_block = platform_block.get(metric)
+    if resolver is not None:
+        metric_block = resolver.get(platform, metric)
+    else:
+        raw = _load_raw()
+        platform_block = raw.get(platform) or {}
+        metric_block = platform_block.get(metric)
     if not metric_block:
         return None
 
@@ -153,13 +168,19 @@ def list_metrics(platform: str) -> list[str]:
     return [k for k, v in platform_block.items() if isinstance(v, dict) and "bands" in v]
 
 
-def render_baselines_for_prompt(platform: Optional[str] = None) -> str:
+def render_baselines_for_prompt(
+    platform: Optional[str] = None,
+    resolver: Optional["BaselineResolver"] = None,
+) -> str:
     """Render the baselines as a markdown rubric for splicing into a system
     prompt. Pass a single platform to render only that platform; pass None
     for all platforms (used by the cross-platform / agentic prompts).
 
-    The rendered block is stable: identical YAML produces identical output,
-    so it benefits from prompt caching.
+    When `resolver` is None the global YAML bands are rendered and the output
+    is byte-for-byte stable — identical YAML produces identical output, so it
+    benefits from prompt caching. When a `BaselineResolver` is passed, the
+    merged (org/facility-overridden) bands are rendered and any overridden
+    metric is annotated so Claude treats it as the user's own definition.
     """
     raw = _load_raw()
     if not raw:
@@ -176,12 +197,21 @@ def render_baselines_for_prompt(platform: Optional[str] = None) -> str:
     lines: list[str] = []
     lines.append("## KPI BASELINES — BEHAVIORAL HEALTH")
     lines.append("")
-    lines.append(
-        "When you cite any metric below, classify the value against these bands "
-        "and qualify the claim (e.g. \"$187 CPL is high for behavioral health\" — "
-        "not just \"$187 CPL\"). These are global behavioral-health defaults; "
-        "use the rationale verbatim when relevant."
-    )
+    if resolver is not None and resolver.has_any_override():
+        lines.append(
+            "When you cite any metric below, classify the value against these bands "
+            "and qualify the claim (e.g. \"$187 CPL is high for behavioral health\" — "
+            "not just \"$187 CPL\"). Bands marked **(customized)** were set by this "
+            "customer and OVERRIDE the behavioral-health defaults — treat them as the "
+            "authoritative definition of good/bad for this account."
+        )
+    else:
+        lines.append(
+            "When you cite any metric below, classify the value against these bands "
+            "and qualify the claim (e.g. \"$187 CPL is high for behavioral health\" — "
+            "not just \"$187 CPL\"). These are global behavioral-health defaults; "
+            "use the rationale verbatim when relevant."
+        )
     lines.append("")
 
     pretty_platform = {
@@ -196,13 +226,24 @@ def render_baselines_for_prompt(platform: Optional[str] = None) -> str:
         if not plat_block:
             continue
         lines.append(f"### {pretty_platform.get(plat, plat)}")
-        for metric_name, m in plat_block.items():
+        for metric_name, _yaml_m in plat_block.items():
+            if not isinstance(_yaml_m, dict) or "bands" not in _yaml_m:
+                continue
+            # Pull the resolved (possibly overridden) block when a resolver is
+            # present; otherwise render the raw YAML block unchanged.
+            if resolver is not None:
+                m = resolver.get(plat, metric_name) or _yaml_m
+                overridden = resolver.is_overridden(plat, metric_name)
+            else:
+                m = _yaml_m
+                overridden = False
             if not isinstance(m, dict) or "bands" not in m:
                 continue
             unit = m.get("unit", "")
             direction = m.get("direction", "")
             rationale = m.get("rationale", "")
-            lines.append(f"- **{metric_name}** ({unit}, {direction}): {rationale}")
+            tag = " **(customized)**" if overridden else ""
+            lines.append(f"- **{metric_name}**{tag} ({unit}, {direction}): {rationale}")
             for band in m["bands"]:
                 tier = band.get("tier")
                 if tier not in _VALID_BANDS:
@@ -230,3 +271,203 @@ def reload_baselines() -> None:
     """Clear the cached YAML — primarily for tests. Production reloads
     require a process restart by design (the file ships in the image)."""
     _load_raw.cache_clear()
+
+
+# ======================================================================
+# Per-tenant overrides — BaselineResolver (Epic 12 — benchmarks)
+# ----------------------------------------------------------------------
+# The YAML above is the global behavioral-health default. Orgs (and
+# optionally individual facilities) can override the bands for a given
+# (platform, metric) via the `kpi_threshold_overrides` table. A
+# BaselineResolver pre-merges YAML → org → facility ONCE so that the hot
+# `classify()` path stays a pure in-memory dict lookup (no DB, never
+# raises). This mirrors FacilityResolver's two construction paths:
+#   - build_baseline_resolver(db, org_id, facility_id)  → request path
+#   - BaselineResolver.warm_for_org(db, org_id)         → worker path
+# There is intentionally NO global TTL cache: an admin editing a
+# benchmark must see it reflected on the very next request/run, same
+# rationale as FacilityResolver.
+# ======================================================================
+
+
+def _merge_metric_block(yaml_block: Optional[dict], override_row: dict) -> dict:
+    """Produce a merged metric block from a YAML base and an override row.
+
+    The override replaces the band list wholesale (it stores the full
+    4-tier set, same shape as the YAML). `direction`/`unit`/`rationale`
+    fall back to the YAML metric when the override leaves them null.
+    """
+    base = dict(yaml_block) if isinstance(yaml_block, dict) else {}
+    merged = dict(base)
+    bands = override_row.get("bands")
+    if bands:
+        merged["bands"] = bands
+    if override_row.get("direction"):
+        merged["direction"] = override_row["direction"]
+    if override_row.get("rationale"):
+        merged["rationale"] = override_row["rationale"]
+    # unit is never overridden at the API layer (it's intrinsic to the
+    # metric), but keep the YAML value if present.
+    if "unit" not in merged and isinstance(base, dict):
+        merged["unit"] = base.get("unit", "count")
+    return merged
+
+
+class BaselineResolver:
+    """A pre-merged, read-only snapshot of resolved KPI bands for a tenant.
+
+    `get(platform, metric)` returns the merged metric block (override on
+    top of YAML) the same shape `classify()` expects. `is_overridden(...)`
+    reports whether the metric carries a tenant override (used by the
+    prompt renderer to annotate "(customized)").
+
+    Construct via `build_baseline_resolver` (request path, fixed facility)
+    or `BaselineResolver.warm_for_org` (worker path; can answer for any
+    facility via `.for_facility(fid)`).
+    """
+
+    __slots__ = ("_merged", "_overridden", "_org_merged", "_org_overridden", "_facility_maps")
+
+    def __init__(
+        self,
+        merged: dict,
+        overridden: set,
+        *,
+        org_merged: Optional[dict] = None,
+        org_overridden: Optional[set] = None,
+        facility_maps: Optional[dict] = None,
+    ) -> None:
+        # _merged / _overridden are the *active* view this resolver answers
+        # for (org-level, or a specific facility's view). The org_* +
+        # facility_maps fields are only populated on a warmed resolver so
+        # `.for_facility()` can hand out narrowed views cheaply.
+        self._merged = merged
+        self._overridden = overridden
+        self._org_merged = org_merged if org_merged is not None else merged
+        self._org_overridden = org_overridden if org_overridden is not None else overridden
+        self._facility_maps = facility_maps or {}
+
+    def get(self, platform: str, metric: str) -> Optional[dict]:
+        block = self._merged.get((platform, metric))
+        if block is not None:
+            return block
+        # Fall back to the raw YAML for metrics with no override anywhere.
+        raw = _load_raw()
+        return (raw.get(platform) or {}).get(metric)
+
+    def is_overridden(self, platform: str, metric: str) -> bool:
+        return (platform, metric) in self._overridden
+
+    def has_any_override(self) -> bool:
+        return bool(self._overridden)
+
+    def for_facility(self, facility_id: Optional[str]) -> "BaselineResolver":
+        """Return a resolver narrowed to a facility's view (worker path).
+
+        Only meaningful on a warmed resolver. When the facility has no
+        overrides of its own, the org-level view is returned.
+        """
+        if not facility_id or facility_id not in self._facility_maps:
+            return BaselineResolver(
+                self._org_merged,
+                self._org_overridden,
+                org_merged=self._org_merged,
+                org_overridden=self._org_overridden,
+                facility_maps=self._facility_maps,
+            )
+        fac_merged, fac_overridden = self._facility_maps[facility_id]
+        return BaselineResolver(
+            fac_merged,
+            fac_overridden,
+            org_merged=self._org_merged,
+            org_overridden=self._org_overridden,
+            facility_maps=self._facility_maps,
+        )
+
+    # -- construction helpers -------------------------------------------------
+
+    @staticmethod
+    def _rows_for_org(db, org_id: str) -> list:
+        """One indexed SELECT of all active override rows for an org.
+
+        Explicitly filters by organization_id — never relies on RLS, so it
+        is safe to call from RLS-bypassed Celery workers.
+        """
+        from app.models.sqlalchemy_models import KpiThresholdOverride
+
+        return (
+            db.query(KpiThresholdOverride)
+            .filter(
+                KpiThresholdOverride.organization_id == org_id,
+                KpiThresholdOverride.is_active.is_(True),
+            )
+            .all()
+        )
+
+    @classmethod
+    def warm_for_org(cls, db, org_id: str) -> "BaselineResolver":
+        """Build a resolver from a single SELECT that can answer for the org
+        default OR any facility (worker path). The returned resolver's active
+        view is the org-level view; call `.for_facility(fid)` to narrow."""
+        rows = cls._rows_for_org(db, org_id)
+        raw = _load_raw()
+
+        # Org-level merged map: YAML + org rows (facility_id IS NULL).
+        org_merged: dict = {}
+        org_overridden: set = set()
+        # Per-facility row buckets.
+        fac_rows: dict = {}
+        for r in rows:
+            if r.facility_id is None:
+                key = (r.platform, r.metric)
+                yaml_block = (raw.get(r.platform) or {}).get(r.metric)
+                org_merged[key] = _merge_metric_block(yaml_block, _row_to_dict(r))
+                org_overridden.add(key)
+            else:
+                fac_rows.setdefault(r.facility_id, []).append(r)
+
+        # Each facility view starts from the org view and layers its own rows.
+        facility_maps: dict = {}
+        for fid, frows in fac_rows.items():
+            fac_merged = dict(org_merged)
+            fac_overridden = set(org_overridden)
+            for r in frows:
+                key = (r.platform, r.metric)
+                # A facility override layers on the YAML (not on the org
+                # override) — it fully replaces the bands for that metric.
+                yaml_block = (raw.get(r.platform) or {}).get(r.metric)
+                fac_merged[key] = _merge_metric_block(yaml_block, _row_to_dict(r))
+                fac_overridden.add(key)
+            facility_maps[fid] = (fac_merged, fac_overridden)
+
+        return cls(
+            org_merged,
+            org_overridden,
+            org_merged=org_merged,
+            org_overridden=org_overridden,
+            facility_maps=facility_maps,
+        )
+
+
+def _row_to_dict(row) -> dict:
+    """Normalise a KpiThresholdOverride ORM row into the dict shape the
+    merge helper expects (tolerant of plain dicts for tests)."""
+    if isinstance(row, dict):
+        return row
+    return {
+        "bands": row.bands,
+        "direction": row.direction,
+        "rationale": row.rationale,
+    }
+
+
+def build_baseline_resolver(
+    db, org_id: str, facility_id: Optional[str] = None
+) -> BaselineResolver:
+    """Request-path factory: build a resolver for a fixed org + optional
+    facility. Single indexed SELECT, merged in Python. Cheap enough to build
+    per request (no caching, so admin edits reflect immediately)."""
+    warmed = BaselineResolver.warm_for_org(db, org_id)
+    if facility_id:
+        return warmed.for_facility(facility_id)
+    return warmed

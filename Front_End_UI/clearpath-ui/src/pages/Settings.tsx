@@ -11,6 +11,7 @@ import { BillingPage } from './settings/pages/BillingPage'
 import { BAAPage } from './settings/pages/BAAPage'
 import { OrganizationPage } from './settings/pages/OrganizationPage'
 import { FacilitiesPage } from './settings/pages/FacilitiesPage'
+import { BenchmarksPage } from './settings/pages/BenchmarksPage'
 import { LeadTransferPage } from './settings/pages/LeadTransferPage'
 import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { authApi } from '../services/authApi'
@@ -29,7 +30,7 @@ import { useState } from 'react'
 
 const VALID_TABS: SettingsTabId[] = [
   'account', 'connections', 'salesforce', 'usage', 'team',
-  'groups', 'billing', 'baa', 'org', 'facilities', 'lead-transfer',
+  'groups', 'billing', 'baa', 'org', 'facilities', 'benchmarks', 'lead-transfer',
 ]
 
 /** Map legacy tab ids (used by /saas/settings?tab=... redirects in App.tsx and elsewhere)
@@ -112,6 +113,7 @@ export const Settings = () => {
       {activeTab === 'baa' && <BAAPage />}
       {activeTab === 'org' && <OrganizationPage />}
       {activeTab === 'facilities' && <FacilitiesPage />}
+      {activeTab === 'benchmarks' && <BenchmarksPage />}
       {activeTab === 'lead-transfer' && <LeadTransferPage />}
     </SettingsShell>
   )

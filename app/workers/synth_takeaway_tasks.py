@@ -78,6 +78,51 @@ def _list_facilities_for_org(db: Session, org_id: str) -> list[tuple[Optional[st
     return [(r.id, r.name) for r in rows]
 
 
+# report_type → KPI baseline platform. sf_leads/sf_opps both map to the
+# salesforce rubric; google/meta map directly.
+_REPORT_TYPE_TO_PLATFORM = {
+    "sf_leads": "salesforce",
+    "sf_opps": "salesforce",
+    "google_ads": "google_ads",
+    "meta_ads": "meta_ads",
+}
+
+
+def _benchmarks_addendum_for(
+    db: Session, org_id: str, facility_id: Optional[str], report_type: str
+) -> str:
+    """Render the customized-benchmarks system addendum for a takeaway run
+    (Epic 12 — benchmarks). Returns "" when the org/facility has no override
+    for this report type's platform (the common case), so single-tenant /
+    default orgs keep the stable prompt. Errors are swallowed."""
+    platform = _REPORT_TYPE_TO_PLATFORM.get(report_type)
+    if not platform:
+        return ""
+    try:
+        from app.llm.kpi_baselines import (
+            build_baseline_resolver,
+            render_baselines_for_prompt,
+        )
+
+        resolver = build_baseline_resolver(db, org_id, facility_id)
+        if not resolver.has_any_override():
+            return ""
+        rendered = render_baselines_for_prompt(platform, resolver=resolver)
+        if not rendered:
+            return ""
+        scope = "this facility" if facility_id else "this organization"
+        return (
+            "## CUSTOMIZED BENCHMARKS\n"
+            f"{scope.capitalize()} has set its own definition of good/bad for "
+            "the metrics below. These OVERRIDE the global behavioral-health "
+            "defaults earlier in this prompt — judge performance against these "
+            "bands.\n\n" + rendered
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"synth benchmarks addendum failed (org={org_id}): {e!r}")
+        return ""
+
+
 def resolve_facility_scope(
     facility_id_q: Optional[str],
     facility_id_h: Optional[str],
@@ -362,7 +407,18 @@ def _generate_for_org_and_type(
             f"Generating {report_type} ({window_slug}) takeaways for {org_name} "
             f"facility={facility_log}"
         )
-        insights_json = _call_clarion(data_text, window_slug=window_slug, window_days=window_days)
+        # Epic 12 — when this org/facility has overridden the global KPI
+        # bands for this report type's platform, inject them so Clarion
+        # judges performance against the customer's own benchmarks.
+        benchmarks_addendum = _benchmarks_addendum_for(
+            db, org_id, facility_id, report_type
+        )
+        insights_json = _call_clarion(
+            data_text,
+            window_slug=window_slug,
+            window_days=window_days,
+            benchmarks_addendum=benchmarks_addendum,
+        )
 
         if not insights_json or not insights_json.get("insights"):
             logger.warning(
@@ -749,13 +805,22 @@ def _fetch_meta_ads_data(
 # Clarion caller with retry
 # ---------------------------------------------------------------------------
 
-def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str = "30d", window_days: int = 30) -> dict:
+def _call_clarion(
+    formatted_data: str,
+    max_retries: int = 3,
+    *,
+    window_slug: str = "30d",
+    window_days: int = 30,
+    benchmarks_addendum: str = "",
+) -> dict:
     """Call Clarion via ClaudeService. No tools. Retries on connection errors.
 
     System prompt is layered:
       MARKETING_ANALYST_SYSTEM_PROMPT
         + SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM (JSON shape & insight categories)
         + horizon-aware addendum (how to think about 30d vs 7d)
+        + optional customized-benchmarks addendum (Epic 12 — when this
+          org/facility has overridden the global KPI bands)
 
     The horizon addendum is the difference between a 30d and 7d run; the
     rest is identical so output shape stays stable across windows.
@@ -770,6 +835,8 @@ def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str
         + "\n\n" + SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM
         + "\n\n" + horizon_addendum
     )
+    if benchmarks_addendum:
+        system_prompt = system_prompt + "\n\n" + benchmarks_addendum
     user_message = (
         f"Here is the performance data for the last {window_days} days. "
         "Analyze it and generate Key Takeaways in the exact JSON format "

@@ -3228,3 +3228,31 @@
 }
 .settings-shell .msg.success { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
 .settings-shell .msg.error { background: var(--crit-soft); color: var(--crit); border: 1px solid var(--crit-line); }
+
+/* ---- Benchmarks (KPI threshold overrides) band editor ---- */
+.benchmark-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.benchmark-band-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.benchmark-band-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.benchmark-band-field.grow { flex: 1; min-width: 160px; }
+.benchmark-band-field input {
+  width: 110px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.benchmark-band-field.grow input { width: 100%; }
