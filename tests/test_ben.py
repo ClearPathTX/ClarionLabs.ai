@@ -1828,6 +1828,122 @@ class TestSmartPayerService:
         sps._smart_payer_service = old
 
 
+class TestBcbsPrefixExtraction:
+    """BCBS alpha-prefix extraction — alphanumeric prefixes must NOT be dropped."""
+
+    def test_all_alpha_prefix(self):
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("XJJ12345678") == "XJJ"
+
+    def test_four_char_prefix_truncates_to_three(self):
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("VMYH75857160") == "VMY"
+
+    def test_alphanumeric_prefix_not_dropped(self):
+        # The old `^[A-Z]{2,5}\d` regex returned "" for these — the bug we fixed.
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("P2A12345678") == "P2A"
+        assert svc.extract_bcbs_alpha_prefix("H9B12345678") == "H9B"
+        assert svc.extract_bcbs_alpha_prefix("B2X987654") == "B2X"
+
+    def test_fep_special_case(self):
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("R12345678") == "R"
+
+    def test_lowercase_normalized(self):
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("p2a12345678") == "P2A"
+
+    def test_non_bcbs_returns_empty(self):
+        svc = SmartPayerService()
+        assert svc.extract_bcbs_alpha_prefix("127865949") == ""   # all-numeric (UHC-shape)
+        assert svc.extract_bcbs_alpha_prefix("ABCDEF") == ""       # no digits → not an ID
+
+    def test_blue_cross_member_id_pattern_matches_alphanumeric_prefix(self):
+        import re as _re
+        from app.services.smart_payer_service import MEMBER_ID_PATTERNS
+        bc_pattern = next(p for p, kw, _ in MEMBER_ID_PATTERNS if kw == "blue cross")
+        assert _re.match(bc_pattern, "P2A123456")   # alphanumeric prefix
+        assert _re.match(bc_pattern, "XJJ12345678")  # all-alpha prefix
+
+
+class TestBcbsPrefixResolution:
+    """lookup_bcbs_by_prefix contract — no wrong-but-confident labels."""
+
+    @patch.object(SmartPayerService, "search_payers", return_value=[])
+    def test_unknown_prefix_not_labeled_bcbs_texas(self, _mock_search):
+        svc = SmartPayerService()
+        info = svc.lookup_bcbs_by_prefix("ZZ9123456")  # not in the static map
+        assert info is not None
+        assert info["home_plan_known"] is False
+        assert info["name"] is None               # NEVER a confident "BCBS Texas"
+        assert info["stedi_id"] == "QDTRP"          # still routes via the hub
+
+    def test_known_static_prefix_resolves_home_plan(self):
+        svc = SmartPayerService()
+        info = svc.lookup_bcbs_by_prefix("XJJH75857160")  # XJJ → Florida Blue
+        assert info["home_plan_known"] is True
+        assert "Florida" in info["name"]
+        assert info["stedi_id"] == "ULXRI"
+
+    def test_positive_result_is_cached(self):
+        svc = SmartPayerService()
+        assert svc._prefix_cache.get("XJJ") is None
+        svc.lookup_bcbs_by_prefix("XJJ12345678")
+        assert svc._prefix_cache.get("XJJ") is not None
+
+    @patch.object(SmartPayerService, "search_payers", return_value=[])
+    def test_unknown_result_not_cached(self, _mock_search):
+        svc = SmartPayerService()
+        svc.lookup_bcbs_by_prefix("ZZ9123456")
+        assert svc._prefix_cache.get("ZZ9") is None  # so a later-learned row resolves immediately
+
+    def test_non_bcbs_member_id_returns_none(self):
+        svc = SmartPayerService()
+        assert svc.lookup_bcbs_by_prefix("127865949") is None
+
+
+class TestBcbsPrefixTableGating:
+    """_lookup_prefix_in_table trust gating (canonical vs. observed thresholds)."""
+
+    def _svc_with_row(self, row):
+        svc = SmartPayerService()
+        db = MagicMock()
+        db.execute.return_value.first.return_value = row
+        return svc, db
+
+    def test_canonical_row_always_trusted(self):
+        svc, db = self._svc_with_row(
+            ("Florida Blue", "FL", "ULXRI", "manual", 100, 1)
+        )
+        result = svc._lookup_prefix_in_table(db, "XJJ")
+        assert result["home_plan_known"] is True
+        assert result["stedi_id"] == "ULXRI"
+
+    def test_observed_below_seen_threshold_rejected(self):
+        svc, db = self._svc_with_row(
+            ("Some Plan", "TX", "ABCDE", "learned", 50, 1)  # seen_count 1 < 2
+        )
+        assert svc._lookup_prefix_in_table(db, "ABC") is None
+
+    def test_observed_at_threshold_trusted(self):
+        svc, db = self._svc_with_row(
+            ("Some Plan", "TX", "ABCDE", "learned", 50, 2)  # seen_count 2 ≥ 2
+        )
+        result = svc._lookup_prefix_in_table(db, "ABC")
+        assert result["home_plan_known"] is True
+
+    def test_observed_null_confidence_rejected(self):
+        svc, db = self._svc_with_row(
+            ("Some Plan", "TX", "ABCDE", "learned", None, 9)
+        )
+        assert svc._lookup_prefix_in_table(db, "ABC") is None
+
+    def test_miss_returns_none(self):
+        svc, db = self._svc_with_row(None)
+        assert svc._lookup_prefix_in_table(db, "ABC") is None
+
+
 # ===========================================================================
 # Section 26 — Helper Function Tests (B.E.N.md)
 # ===========================================================================
@@ -3829,3 +3945,259 @@ class TestMemberIdPatternConfidence:
         assert ids[0] == "IMJGY"
         assert result["best_match"]["id"] == "IMJGY"
         assert result["best_match"]["confidence_score"] == 90
+
+
+# =============================================================================
+# Phase B (2026-05-29) — reference de-canonicalization + self-heal corroboration
+# See docs/session-notes/2026-05-29-ben-bcbs-routing-strategy.md
+# =============================================================================
+
+
+class _TrustFakeDB:
+    # Minimal session stand-in: returns one preset 6-tuple row for the SELECT in
+    # _lookup_prefix_in_table. row = (name, state, stedi_id, source, confidence, seen_count)
+    def __init__(self, row):
+        self._row = row
+
+    def execute(self, *args, **kwargs):
+        return self
+
+    def first(self):
+        return self._row
+
+
+class TestPrefixTrustTiersPhaseB:
+    # _lookup_prefix_in_table trust tiers after reference de-canonicalization.
+
+    def test_reference_trusted_on_confidence_alone(self):
+        svc = SmartPayerService()
+        db = _TrustFakeDB(("Anthem BCBS of Wisconsin", "WI", "VLFZU", "reference", 90, 1))
+        result = svc._lookup_prefix_in_table(db, "ZZ9")
+        assert result is not None
+        assert result["stedi_id"] == "VLFZU"
+
+    def test_reference_below_confidence_not_trusted(self):
+        svc = SmartPayerService()
+        db = _TrustFakeDB(("Plan", "WI", "VLFZU", "reference", 50, 1))
+        assert svc._lookup_prefix_in_table(db, "ZZ9") is None
+
+    def test_immutable_manual_always_trusted(self):
+        svc = SmartPayerService()
+        db = _TrustFakeDB(("Florida Blue", "FL", "ULXRI", "manual", 100, 1))
+        result = svc._lookup_prefix_in_table(db, "XJJ")
+        assert result is not None
+        assert result["stedi_id"] == "ULXRI"
+
+    def test_learned_below_seen_threshold_not_trusted(self):
+        svc = SmartPayerService()
+        db = _TrustFakeDB(("Plan", "CA", "LAESW", "learned", 50, 1))
+        assert svc._lookup_prefix_in_table(db, "ABC") is None
+
+    def test_learned_meets_seen_threshold_trusted(self):
+        svc = SmartPayerService()
+        db = _TrustFakeDB(("Plan", "CA", "LAESW", "learned", 50, 2))
+        result = svc._lookup_prefix_in_table(db, "ABC")
+        assert result is not None
+        assert result["stedi_id"] == "LAESW"
+
+
+class _SelfHealFakeDB:
+    # Returns a preset 5-tuple row for the SELECT, then captures INSERT/UPDATE
+    # statements. existing_row = (source, home_plan_name, stedi_payer_id, confidence, seen_count) or None
+    def __init__(self, existing_row):
+        self._existing = existing_row
+        self.executed = []
+        self.commits = 0
+        self.rollbacks = 0
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.executed.append((sql, params or {}))
+        outer = self
+        is_select = sql.strip().upper().startswith("SELECT")
+
+        class _Res:
+            def first(self_inner):
+                return outer._existing if is_select else None
+
+        return _Res()
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+    def writes(self):
+        return [s for (s, _p) in self.executed if not s.strip().upper().startswith("SELECT")]
+
+
+class TestRecordLearnedMappingSelfHeal:
+    # record_learned_mapping demote-fast / promote-slow self-heal behavior.
+
+    def test_in_code_prefix_is_never_shadowed(self):
+        svc = SmartPayerService()
+        db = _SelfHealFakeDB(None)
+        # XJJ is in BCBS_ALPHA_PREFIX_MAP → must return before any SQL.
+        svc.record_learned_mapping(db, "XJJ12345678", "Whatever", "FL", "ULXRI")
+        assert db.executed == []
+
+    def test_new_prefix_inserts_learned(self):
+        svc = SmartPayerService()
+        db = _SelfHealFakeDB(None)
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        writes = db.writes()
+        assert len(writes) == 1
+        assert "INSERT INTO bcbs_prefix_mappings" in writes[0]
+        assert "'learned'" in writes[0]
+
+    def test_agreement_bumps_seen_count_without_flipping_source(self):
+        svc = SmartPayerService()
+        # Existing reference row; 271 reports same plan (stedi match) → corroboration.
+        db = _SelfHealFakeDB(("reference", "Anthem BCBS of Wisconsin", "VLFZU", 90, 1))
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        writes = db.writes()
+        assert len(writes) == 1
+        assert "seen_count = seen_count + 1" in writes[0]
+        assert "source = 'learned'" not in writes[0]
+
+    def test_disagreement_corrects_reference_to_learned(self):
+        svc = SmartPayerService()
+        # Reference says MA (EWDCI); live 271 says Anthem WI (VLFZU) → demote+correct.
+        db = _SelfHealFakeDB(("reference", "BCBS of Massachusetts", "EWDCI", 90, 1))
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        writes = db.writes()
+        assert len(writes) == 1
+        assert "source = 'learned'" in writes[0]
+        assert "seen_count = 1" in writes[0]
+
+    def test_immutable_row_not_overwritten(self):
+        svc = SmartPayerService()
+        db = _SelfHealFakeDB(("manual", "Florida Blue", "ULXRI", 100, 1))
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        assert db.writes() == []  # SELECT only, no write
+
+
+# =============================================================================
+# Phase C (2026-05-29) — wrong-route self-heal: member-not-found / dead-end on a
+# prefix-resolved BCBS route falls back to the QDTRP BlueCard hub.
+# See docs/session-notes/2026-05-29-ben-bcbs-routing-strategy.md
+# =============================================================================
+
+
+class TestIsRoutingDeadEnd:
+    """_is_routing_dead_end — only a truly empty 271 (no verdict/plan/benefits)."""
+
+    def _f(self):
+        from app.routes.ben.eligibility import _is_routing_dead_end
+        return _is_routing_dead_end
+
+    def test_empty_response_is_dead_end(self):
+        f = self._f()
+        parsed = {"is_active": None, "plan_name": None, "group_number_from_response": None}
+        assert f(parsed, {"benefitsInformation": []}) is True
+
+    def test_active_flag_is_not_dead_end(self):
+        f = self._f()
+        assert f({"is_active": True}, {"benefitsInformation": []}) is False
+
+    def test_inactive_flag_is_not_dead_end(self):
+        f = self._f()
+        assert f({"is_active": False}, {}) is False
+
+    def test_plan_name_present_is_not_dead_end(self):
+        f = self._f()
+        parsed = {"is_active": None, "plan_name": "PPO PLUS"}
+        assert f(parsed, {"benefitsInformation": []}) is False
+
+    def test_benefits_present_is_not_dead_end(self):
+        f = self._f()
+        parsed = {"is_active": None, "plan_name": None}
+        assert f(parsed, {"benefitsInformation": [{"code": "1"}]}) is False
+
+    def test_aso_thin_active_is_not_dead_end(self):
+        # ASO is is_active=True with a group number — must never look like a misroute.
+        f = self._f()
+        parsed = {"is_active": True, "group_number_from_response": "P88833"}
+        assert f(parsed, {"benefitsInformation": []}) is False
+
+
+class TestWrongRouteHubFallbackPhaseC:
+    """_maybe_bluecard_hub_retry phase-c trigger: prefix-resolved misroutes."""
+
+    def _kwargs(self, parsed, response_payload, **over):
+        base = dict(
+            parsed=parsed,
+            response_payload=response_payload,
+            request_payload={"tradingPartnerServiceId": "VLFZU"},
+            check_label="Check T",
+            payer_id="VLFZU",            # a non-QDTRP direct Blues route
+            member_id="ZZ9123456",
+            first_name="JANE",
+            last_name="DOE",
+            date_of_birth=date(1985, 3, 15),
+            gender="F",
+            service_type_codes=["30"],
+        )
+        base.update(over)
+        return base
+
+    def _run(self, kwargs, hub_parsed=None, hub_resp=None):
+        """Drive the async fn with stedi_service mocked. Returns (result, mock)."""
+        from unittest.mock import AsyncMock, patch
+        import app.routes.ben.eligibility as elig
+
+        hub_resp = hub_resp if hub_resp is not None else {
+            "tradingPartnerServiceId": "QDTRP", "benefitsInformation": [{"code": "1"}],
+        }
+        hub_parsed = hub_parsed if hub_parsed is not None else {
+            "payer_error_code": None, "is_active": True, "plan_name": "PPO",
+            "group_number_from_response": None, "administered_by_name": "Anthem BCBS of Wisconsin",
+        }
+        with patch.object(elig, "stedi_service") as mock_svc:
+            mock_svc.check_eligibility = AsyncMock(return_value=({"req": 1}, hub_resp))
+            mock_svc.parse_response = MagicMock(return_value=hub_parsed)
+            result = asyncio.run(elig._maybe_bluecard_hub_retry(**kwargs))
+        return result, mock_svc
+
+    def test_prefix_resolved_member_not_found_triggers_hub(self):
+        parsed = {"payer_error_code": "72"}  # member ID rejected
+        kwargs = self._kwargs(parsed, {}, route_was_prefix_resolved=True)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_awaited_once()
+        assert result[0]["is_active"] is True  # replaced with hub data
+
+    def test_user_picked_member_not_found_does_not_trigger(self):
+        parsed = {"payer_error_code": "72"}
+        kwargs = self._kwargs(parsed, {}, route_was_prefix_resolved=False)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_not_called()
+        assert result[0] is parsed  # unchanged
+
+    def test_prefix_resolved_dead_end_triggers_hub(self):
+        parsed = {"payer_error_code": None, "is_active": None, "plan_name": None,
+                  "group_number_from_response": None}
+        kwargs = self._kwargs(parsed, {"benefitsInformation": []},
+                              route_was_prefix_resolved=True)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_awaited_once()
+
+    def test_provider_aaa_triggers_even_when_not_prefix_resolved(self):
+        # Back-compat: 50/51/43/52 always retry, prefix flag irrelevant.
+        parsed = {"payer_error_code": "50"}
+        kwargs = self._kwargs(parsed, {}, route_was_prefix_resolved=False)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_awaited_once()
+
+    def test_prefix_resolved_healthy_response_does_not_trigger(self):
+        parsed = {"payer_error_code": None, "is_active": True, "plan_name": "PPO"}
+        kwargs = self._kwargs(parsed, {"benefitsInformation": [{"code": "1"}]},
+                              route_was_prefix_resolved=True)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_not_called()
+
+    def test_hub_self_against_self_never_retries(self):
+        parsed = {"payer_error_code": "72"}
+        kwargs = self._kwargs(parsed, {}, payer_id="QDTRP", route_was_prefix_resolved=True)
+        (result, mock_svc) = self._run(kwargs)
+        mock_svc.check_eligibility.assert_not_called()

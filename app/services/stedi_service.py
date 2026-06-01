@@ -1471,18 +1471,16 @@ class StediService:
                     from app.services.smart_payer_service import get_smart_payer_service
                     smart = get_smart_payer_service()
                     prefix_info = smart.lookup_bcbs_by_prefix(member_id)
-                    # Only override on a HARD hit (prefix in BCBS_ALPHA_PREFIX_MAP).
-                    # The lookup's last-resort fallback also returns a result
-                    # (defaulting to "Blue Cross Blue Shield of Texas") — that's the
-                    # exact landmine we're working around. Distinguish by checking
-                    # whether the lookup logged the canonical "matched" path: a hard
-                    # hit always has a 2-letter state code; the BlueCard-hub fallback
-                    # returns state="TX" too, but only as the routing partner. We
-                    # require the prefix to actually be in the local map.
-                    from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
                     prefix_3 = smart.extract_bcbs_alpha_prefix(member_id)
-                    is_hard_hit = bool(prefix_3) and prefix_3 in BCBS_ALPHA_PREFIX_MAP
-                    if is_hard_hit and prefix_info and prefix_info.get("name"):
+                    # Only override when the home plan is KNOWN. An unknown prefix
+                    # returns home_plan_known=False / name=None — we must NOT label
+                    # it (a wrong-but-confident home plan is the exact landmine we're
+                    # working around). The post-271 administered_by learning in the
+                    # route layer identifies and persists the real home plan instead.
+                    home_plan_known = bool(
+                        prefix_info and prefix_info.get("home_plan_known") and prefix_info.get("name")
+                    )
+                    if home_plan_known:
                         home_plan_name = prefix_info["name"]
                         # Demote the raw 271 name into administered_by_name when it's
                         # genuinely a different label and that slot isn't already used.
@@ -2041,10 +2039,20 @@ class StediService:
                     entity_phone = c.get("communicationNumber")
                     break
 
-            # Delegated plan administrator (e.g. BlueCard home plan, claims processor)
-            if entity_id in ["Party Performing Verification", "IL", "PR"]:
-                if not parsed["administered_by_name"] and entity_name:
+            # BlueCard home plan / delegated plan administrator. Per the payer's
+            # support guidance, a successful BCBS 271 carries the patient's actual
+            # home plan in benefitsRelatedEntities — use it to confirm the real
+            # payer (the top-level payer.name is only the BlueCard routing partner).
+            # "PR" = Payer, "Party Performing Verification" = the administering plan.
+            # NOT "IL" (Insured/Subscriber) — that's the patient, not a plan, and
+            # capturing it would mislabel administered_by with a person's name.
+            if entity_id in ["Party Performing Verification", "PR"]:
+                if entity_name and not parsed["administered_by_name"]:
                     parsed["administered_by_name"] = entity_name
+                # Capture the home plan's payer/CMS ID even when the name was
+                # already resolved (e.g. via the member-ID prefix) so the route
+                # layer can resolve a real Stedi trading-partner ID for learning.
+                if entity_member_id and not parsed.get("administered_by_id"):
                     parsed["administered_by_id"] = entity_member_id
 
             # Pharmacy Benefit Manager

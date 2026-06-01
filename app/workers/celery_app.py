@@ -243,6 +243,14 @@ celery_app.conf.beat_schedule = {
         'kwargs': {'days_ahead': 30},
         'options': {'expires': 3600}
     },
+    # Quarterly BCBS alpha-prefix maintenance (ClickUp 86e1g2x35): self-heal the
+    # canonical seed, surface learned→canonical promotion candidates, and report
+    # (never auto-apply) external public-source additions for human review.
+    'ben-refresh-bcbs-prefix-mappings': {
+        'task': 'app.workers.ben_eligibility_tasks.refresh_bcbs_prefix_mappings',
+        'schedule': crontab(month_of_year='1,4,7,10', day_of_month=1, hour=4, minute=0),
+        'options': {'expires': 86400}
+    },
     # Visual Analysis & Ad Grading Tasks
     'daily-visual-analysis-and-grading': {
         'task': 'app.workers.visual_grading_tasks.daily_visual_analysis_and_grading',

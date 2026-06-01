@@ -90,10 +90,41 @@ def _normalize_name_for_match(s: Optional[str]) -> str:
 
 
 # AAA codes that indicate the *direct* payer route is unviable for this provider
-# (NPI not enrolled, payer doesn't accept this transaction) — but the BCBS-TX
-# BlueCard hub (QDTRP) can answer on the home plan's behalf. Used by
+# (NPI not credentialed/enrolled with this regional Blues plan, payer doesn't
+# accept this transaction) — but the BCBS-TX BlueCard hub (QDTRP) can answer on
+# the home plan's behalf. The payer's support team flagged that certain BCBS
+# plans require the provider NPI to be credentialed before returning benefits;
+# the hub is our universal credentialing workaround. 52 = provider not enrolled
+# on the date of service, same enrollment-gap shape as 50/51. Used by
 # _maybe_bluecard_hub_retry below.
-_AAA_CODES_RETRY_VIA_HUB = frozenset({"50", "51", "43"})
+_AAA_CODES_RETRY_VIA_HUB = frozenset({"43", "50", "51", "52"})
+
+# Phase c (2026-05-29): member/subscriber-not-found AAA codes. When a route we
+# chose OURSELVES from the BCBS alpha prefix (route_was_prefix_resolved) returns
+# one of these, it's a strong signal the prefix mapping pointed at the wrong home
+# plan — the member genuinely isn't with that plan. Retry via the QDTRP BlueCard
+# hub (which routes correctly through BlueExchange regardless of home plan); on
+# success the downstream learning corrects/demotes the bad mapping. NOT triggered
+# for user-picked payers (there a not-found is a data-entry issue, not a misroute).
+# See docs/session-notes/2026-05-29-ben-bcbs-routing-strategy.md.
+_AAA_MEMBER_NOT_FOUND_CODES = frozenset({"67", "72", "75", "79"})
+
+
+def _is_routing_dead_end(parsed: dict, response_payload: Optional[dict]) -> bool:
+    """True when a 271 carried NO coverage determination at all — no AAA error, no
+    active/inactive flag, no plan identity, and zero benefit lines.
+
+    This is the shape of a direct route to a plan that doesn't own the member.
+    Deliberately excludes the ASO thin-Active pattern (is_active is True there), so
+    a self-insured trust plan never looks like a routing dead-end. Used only for
+    prefix-resolved routes to decide whether to fall back to the BlueCard hub.
+    """
+    if parsed.get("is_active") is not None:
+        return False
+    if parsed.get("plan_name") or parsed.get("group_number_from_response"):
+        return False
+    benefits = (response_payload or {}).get("benefitsInformation") or []
+    return len(benefits) == 0
 
 
 async def _maybe_bluecard_hub_retry(
@@ -118,34 +149,55 @@ async def _maybe_bluecard_hub_retry(
     provider_npi: Optional[str] = None,
     provider_taxonomy: Optional[str] = None,
     policy_context: Optional[Dict[str, Any]] = None,
+    route_was_prefix_resolved: bool = False,
 ):
     """
-    If a direct BCBS payer route returned an AAA error indicating the *provider*
-    can't query that payer directly (codes 50/51/43), retry via the BCBS-TX
-    BlueCard hub (QDTRP) which routes the inquiry through the BCBS Association's
-    BlueCard network. Common for facilities not enrolled with every regional
-    Blues plan — the hub is the universal fallback.
+    Retry a failed/empty direct BCBS route via the BCBS-TX BlueCard hub (QDTRP),
+    which routes through the BCBS Association's BlueExchange network and can answer
+    on any home plan's behalf.
 
-    Only fires when:
-      - The direct route was a non-QDTRP Blues plan (already-hub responses
-        wouldn't have a hub to retry to).
-      - The 271 carries an AAA error in `_AAA_CODES_RETRY_VIA_HUB`.
+    Fires in two cases (both require a non-QDTRP direct route + a member_id):
 
-    Returns (parsed, response_payload, request_payload) — unchanged if not a
-    retriable AAA, or if the hub retry didn't return usable data.
+      1. PROVIDER can't query that payer directly — AAA code in
+         `_AAA_CODES_RETRY_VIA_HUB` (43/50/51/52). Facility not enrolled with that
+         regional Blues plan; the hub is the universal credentialing fallback.
+
+      2. WRONG-ROUTE self-heal (phase c) — only when the route we chose came from
+         the BCBS alpha prefix (`route_was_prefix_resolved`) AND the response is
+         either a member/subscriber-not-found AAA (`_AAA_MEMBER_NOT_FOUND_CODES`)
+         or a routing dead-end (`_is_routing_dead_end`: no AAA, no coverage verdict,
+         no plan, no benefits). Both mean the prefix mapping pointed at a plan that
+         doesn't own this member. The hub answers correctly, and the downstream
+         administered_by learning then DEMOTES/CORRECTS the bad mapping so the next
+         check for that prefix routes right. NOT triggered for user-picked payers —
+         there a not-found is a data-entry problem, and re-routing would mask it.
+
+    Returns (parsed, response_payload, request_payload) — unchanged if no trigger
+    matched or the hub retry didn't return usable data.
     """
     if not member_id:
         return parsed, response_payload, request_payload
     # Don't retry the hub against itself.
     if (payer_id or "").upper() == "QDTRP":
         return parsed, response_payload, request_payload
+
     error_code = parsed.get("payer_error_code")
-    if error_code not in _AAA_CODES_RETRY_VIA_HUB:
+    provider_retry = error_code in _AAA_CODES_RETRY_VIA_HUB
+    # Wrong-route self-heal: only for routes WE picked from the alpha prefix.
+    misroute_retry = route_was_prefix_resolved and (
+        error_code in _AAA_MEMBER_NOT_FOUND_CODES
+        or _is_routing_dead_end(parsed, response_payload)
+    )
+    if not (provider_retry or misroute_retry):
         return parsed, response_payload, request_payload
 
+    reason = (
+        f"AAA code {error_code} (provider cannot query payer)" if provider_retry
+        else f"prefix-resolved route looks wrong "
+             f"(AAA={error_code or 'none'}, dead_end={_is_routing_dead_end(parsed, response_payload)})"
+    )
     logger.info(
-        f"{check_label} direct payer {payer_id} returned AAA code {error_code} "
-        f"({parsed.get('payer_error_description') or 'no description'}). "
+        f"{check_label} direct payer {payer_id} — {reason}. "
         f"Retrying via QDTRP BlueCard hub."
     )
     try:
@@ -504,20 +556,16 @@ async def check_eligibility(
             try:
                 smart = get_smart_payer_service()
                 prefix_3 = smart.extract_bcbs_alpha_prefix(policy.member_id)
-                from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
-                # lookup_bcbs_by_prefix cascades: static map → learned mappings
-                # (bcbs_prefix_mappings table populated from prior 271 responses)
-                # → BlueCard hub fallback (QDTRP). Treat the hub fallback as NOT
-                # authoritative — only static + learned home-plan hits override
-                # the stored payer_id. The fallback path is handled separately
-                # by the post-271 administered_by learning logic below.
+                # lookup_bcbs_by_prefix cascades: prefix table (canonical seed +
+                # learned/observed) → in-code seed → Stedi alias search → unknown.
+                # Only a KNOWN home plan (home_plan_known=True) is authoritative and
+                # overrides the stored payer_id. An unknown prefix returns
+                # home_plan_known=False (routes via QDTRP but claims no home plan);
+                # the stored payer_id / normalizer wins, and the post-271
+                # administered_by learning below identifies the real plan.
                 prefix_info = smart.lookup_bcbs_by_prefix(policy.member_id, db=db)
-                is_hub_fallback = (
-                    prefix_info is not None
-                    and prefix_info.get("stedi_id") == "QDTRP"
-                    and prefix_3 not in BCBS_ALPHA_PREFIX_MAP
-                )
-                if prefix_info and not is_hub_fallback and prefix_info.get("stedi_id"):
+                home_plan_known = bool(prefix_info and prefix_info.get("home_plan_known"))
+                if home_plan_known and prefix_info.get("stedi_id"):
                     prefix_resolved_payer_id = prefix_info["stedi_id"]
                     prefix_resolved_name = prefix_info.get("name")
                     logger.info(
@@ -525,7 +573,7 @@ async def check_eligibility(
                         f"{prefix_resolved_payer_id} ({prefix_resolved_name}) — "
                         f"overrides stored policy.payer_id={policy.payer_id!r}"
                     )
-                elif prefix_info and not is_hub_fallback and prefix_info.get("name"):
+                elif home_plan_known and prefix_info.get("name"):
                     # Static-map hit without hardcoded ID; search Stedi for that
                     # specific plan name (constrained by state).
                     plan_results = smart.search_payers(
@@ -666,12 +714,42 @@ async def check_eligibility(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
             policy_context=policy_context,
+            # Phase c: enable wrong-route self-heal only when WE chose this route
+            # from the BCBS alpha prefix. A member-not-found / dead-end response on
+            # a prefix-resolved route means the mapping was wrong → hub fallback +
+            # downstream administered_by learning corrects it. For a user-picked
+            # payer (prefix_resolved_payer_id is None) a not-found is a data issue,
+            # so we leave it surfaced rather than silently re-route.
+            route_was_prefix_resolved=bool(prefix_resolved_payer_id),
         )
         # When the hub retry replaced our route, treat downstream BlueCard-hub
         # learning + administered_by overwrite as if we routed via QDTRP from
         # the start.
         if response_payload is not None and (response_payload.get("tradingPartnerServiceId") or "").upper() == "QDTRP":
             resolved_payer_id = "QDTRP"
+            # Phase c — un-latch a stale wrong direct route. We persisted
+            # prefix_resolved_payer_id onto policy.payer_id BEFORE the Stedi call
+            # (above). If the hub is what actually answered, that stored direct ID
+            # was wrong for this member. Crucially, the disagreeing 271 just demoted
+            # the prefix mapping to learned/seen=1 (untrusted), so the NEXT check's
+            # prefix lookup returns home_plan_known=False → prefix_resolved_payer_id
+            # is None → the resolver would fall back to the STALE policy.payer_id and
+            # re-attempt the same failing direct route, AND phase c wouldn't fire
+            # (route_was_prefix_resolved=False then). Overwrite the stored id with
+            # QDTRP so repeat checks on this policy hit the always-answering hub and
+            # keep corroborating the real home plan; once it re-corroborates
+            # (seen>=2) the prefix override at the top routes direct again.
+            if (
+                prefix_resolved_payer_id
+                and prefix_resolved_payer_id != "QDTRP"
+                and policy.payer_id != "QDTRP"
+            ):
+                logger.info(
+                    f"Check {check_id}: hub answered after direct route "
+                    f"{prefix_resolved_payer_id} failed — persisting policy.payer_id="
+                    f"QDTRP until the prefix re-corroborates the home plan."
+                )
+                policy.payer_id = "QDTRP"
 
         # FEP family enrollment retry — may replace `parsed` with the right
         # patient's data before we evaluate BH carve-out.
@@ -794,12 +872,30 @@ async def check_eligibility(
             parsed["payer_name_from_response"] = authoritative_payer_name
             try:
                 smart_learn = get_smart_payer_service()
+                # Resolve a real Stedi trading-partner ID for the learned mapping so
+                # the NEXT check for this prefix can route DIRECT to the home plan
+                # (skipping the thin BlueCard hub). Prefer the normalizer's mapping;
+                # fall back to a Stedi name search when the normalizer doesn't know
+                # this regional Blues plan. Without a stedi_id the learned row still
+                # corrects the displayed payer, but can't unlock direct routing.
+                learned_stedi_id = admin_norm.stedi_payer_id
+                if not learned_stedi_id:
+                    try:
+                        search_results = smart_learn.search_payers(
+                            authoritative_payer_name,
+                            state=admin_norm.state_hint,
+                            limit=3,
+                        )
+                        if search_results:
+                            learned_stedi_id = search_results[0].id
+                    except Exception:
+                        pass
                 smart_learn.record_learned_mapping(
                     db=db,
                     member_id=policy.member_id or "",
                     home_plan_name=authoritative_payer_name,
                     home_plan_state=admin_norm.state_hint,
-                    stedi_payer_id=admin_norm.stedi_payer_id,
+                    stedi_payer_id=learned_stedi_id,
                 )
             except Exception as learn_err:
                 logger.warning(f"Failed to persist learned BCBS mapping: {learn_err}")
