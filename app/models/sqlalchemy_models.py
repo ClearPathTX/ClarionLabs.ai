@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, event
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, event, Computed
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
@@ -297,8 +297,25 @@ class CRMEnhancement(Base):
     #   is_pipeline_visible = NOT in EXCLUDED_STATUSES, NOT soft-deleted
     # Used by list_opportunities() to dedup the leads list and skip
     # non-pipeline rows without scanning the whole table.
-    dedup_key = Column(Text, nullable=True)
-    is_pipeline_visible = Column(Boolean, nullable=True)
+    #
+    # The Computed() marker tells SQLAlchemy these are server-generated and
+    # MUST be excluded from INSERT/UPDATE statements — without it, Postgres
+    # rejects every INSERT with `errors.GeneratedAlways: cannot insert a
+    # non-DEFAULT value into column "dedup_key"`. The expression argument
+    # below is documentation only; alembic owns the real DDL.
+    dedup_key = Column(
+        Text,
+        Computed(
+            "COALESCE(contact_phone_hash, contact_email_hash, contact_name_hash)",
+            persisted=True,
+        ),
+        nullable=True,
+    )
+    is_pipeline_visible = Column(
+        Boolean,
+        Computed("status IS NOT NULL", persisted=True),
+        nullable=True,
+    )
 
     # Assignment & Follow-up Tracking (Feature 1.7)
     assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
