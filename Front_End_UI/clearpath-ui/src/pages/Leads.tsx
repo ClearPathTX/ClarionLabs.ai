@@ -562,7 +562,18 @@ export const Leads = () => {
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
   const [draggedOpp, setDraggedOpp] = useState<OpportunityItem | null>(null)
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
+  // Persist the active quick filter across navigation (e.g. click a lead in
+  // Hotlist → back returns to Hotlist, not All). sessionStorage so it survives
+  // remounts within the tab but resets on a fresh session.
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>(() => {
+    try {
+      const v = sessionStorage.getItem('crm.leads.quickFilter') as QuickFilter | null
+      return v && ['all', 'mine', 'overdue', 'hotlist', 'no_activity'].includes(v) ? v : 'all'
+    } catch { return 'all' }
+  })
+  useEffect(() => {
+    try { sessionStorage.setItem('crm.leads.quickFilter', quickFilter) } catch { /* ignore */ }
+  }, [quickFilter])
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const [assignDropdown, setAssignDropdown] = useState<{ oppId: string; x: number; y: number } | null>(null)
   // Server-side sort. Default = lead_created_at desc so the newest leads
@@ -598,12 +609,33 @@ export const Leads = () => {
   }, [currentUser])
 
   // --- Advanced filters + saved views (2026-06-01) ---
-  const [advFilters, setAdvFilters] = useState<LeadsAdvancedFilters>({})
+  // advFilters + activeViewId persist in sessionStorage so they survive
+  // navigating into a lead and back (otherwise the list reset to unfiltered).
+  const [advFilters, setAdvFilters] = useState<LeadsAdvancedFilters>(() => {
+    try {
+      const raw = sessionStorage.getItem('crm.leads.advFilters')
+      return raw ? JSON.parse(raw) as LeadsAdvancedFilters : {}
+    } catch { return {} }
+  })
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [savedViews, setSavedViews] = useState<CRMListView[]>([])
-  const [activeViewId, setActiveViewId] = useState<number | null>(null)
+  const [activeViewId, setActiveViewId] = useState<number | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('crm.leads.activeViewId')
+      return raw ? Number(raw) : null
+    } catch { return null }
+  })
   const [filterOptions, setFilterOptions] = useState<{ sources: string[]; states: string[] }>({ sources: [], states: [] })
   const didApplyDefaultView = useRef(false)
+  useEffect(() => {
+    try { sessionStorage.setItem('crm.leads.advFilters', JSON.stringify(advFilters)) } catch { /* ignore */ }
+  }, [advFilters])
+  useEffect(() => {
+    try {
+      if (activeViewId == null) sessionStorage.removeItem('crm.leads.activeViewId')
+      else sessionStorage.setItem('crm.leads.activeViewId', String(activeViewId))
+    } catch { /* ignore */ }
+  }, [activeViewId])
   const activeFilterCount = useMemo(() => countActiveLeadFilters(advFilters), [advFilters])
   // The active view is "dirty" when current filters/sort differ from what's saved.
   const activeView = useMemo(() => savedViews.find(v => v.id === activeViewId) ?? null, [savedViews, activeViewId])
@@ -782,13 +814,22 @@ export const Leads = () => {
   // view the first time (didApplyDefaultView guards against re-applying after
   // the user has navigated away from it).
   useEffect(() => {
+    // Only auto-apply the default view on a genuinely fresh session — if the
+    // user already had a quick filter / advanced filters / a view active
+    // (restored from sessionStorage on back-navigation), don't clobber it.
+    const hasRestoredState =
+      quickFilter !== 'all' ||
+      countActiveLeadFilters(advFilters) > 0 ||
+      activeViewId != null
     crmApi.getListViews()
       .then(views => {
         setSavedViews(views)
         if (!didApplyDefaultView.current) {
           didApplyDefaultView.current = true
-          const def = views.find(v => v.is_default)
-          if (def) applyView(def)
+          if (!hasRestoredState) {
+            const def = views.find(v => v.is_default)
+            if (def) applyView(def)
+          }
         }
       })
       .catch(() => { /* views are optional — page works without them */ })
@@ -821,11 +862,13 @@ export const Leads = () => {
       fetchData({ silent: true })
     }, 30_000)
     return () => window.clearInterval(id)
-    // hotlistActive included so the interval re-arms with a fresh
-    // fetchData closure that reads the current quickFilter — otherwise
-    // the 30s tick would silently refetch with the previous mode.
+    // EVERY input that changes the result set must be a dep here, so the
+    // interval re-arms with a fresh fetchData closure. Omitting advFiltersKey
+    // (or sort) meant the 30s tick captured a STALE closure with the previous
+    // filters and silently refetched the unfiltered list — the "it refreshes
+    // and shows leads outside my filter" bug.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch, hotlistActive])
+  }, [page, debouncedSearch, hotlistActive, advFiltersKey, sortBy, sortOrder, dedup])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -887,6 +930,31 @@ export const Leads = () => {
     () => buildLeadFilterChips(advFilters, setAdvFilters, ownerLabelById),
     [advFilters, ownerLabelById],
   )
+
+  // The org's Hotlist system view (if seeded). Used to (a) surface its
+  // predefined criteria as read-only chips when the Hotlist pill is active,
+  // and (b) gate the admin "edit" affordance.
+  const hotlistView = useMemo(
+    () => savedViews.find(v => v.view_kind === 'hotlist') ?? null,
+    [savedViews],
+  )
+
+  // Human-readable description of the Hotlist's predefined criteria, shown
+  // when the Hotlist pill is active so reps understand WHY they see these
+  // leads. Falls back to the default active-work stages when no view exists.
+  const HOTLIST_DEFAULT_STAGES = ['Needs F/U', 'Needs Assessment', 'Pending VOB', 'Approved for Admission', 'Rebook', 'Pending Admit']
+  const hotlistCriteriaLabels = useMemo((): string[] => {
+    const fj = (hotlistView?.filter_json || {}) as LeadsAdvancedFilters
+    const labels: string[] = []
+    const stages = fj.stage_names?.length ? fj.stage_names : HOTLIST_DEFAULT_STAGES
+    if (stages.length) labels.push(`Stages: ${stages.join(', ')}`)
+    if (fj.lead_sources?.length) labels.push(`Source: ${fj.lead_sources.join(', ')}`)
+    if (fj.owner_user_ids?.length) labels.push(`Owner: ${fj.owner_user_ids.map(ownerLabelById).join(', ')}`)
+    if (fj.vob_verified !== undefined) labels.push(`VOB: ${fj.vob_verified ? 'Verified' : 'Not verified'}`)
+    if (fj.admitted !== undefined) labels.push(`Admitted: ${fj.admitted ? 'Yes' : 'No'}`)
+    if (fj.overdue) labels.push('Overdue follow-up')
+    return labels
+  }, [hotlistView, ownerLabelById])
 
   const toggleRow = (id: string) => {
     setSelected((prev) => {
@@ -1342,6 +1410,34 @@ export const Leads = () => {
             </div>
           </div>
 
+          {/* Hotlist predefined-criteria strip — shown when the Hotlist pill is
+              active so reps see WHAT Hotlist means. Read-only; admins get an
+              Edit button that opens the drawer on the Hotlist view. */}
+          {quickFilter === 'hotlist' && hotlistCriteriaLabels.length > 0 && (
+            <div className="px-5 py-2 flex items-center gap-2 flex-wrap border-t border-(--hairline) bg-(--warn-soft)/30">
+              <span className="text-[10px] uppercase tracking-wider text-(--warn) font-medium flex items-center gap-1">
+                <Flame className="w-3 h-3" /> Hotlist criteria
+              </span>
+              {hotlistCriteriaLabels.map((label) => (
+                <span
+                  key={label}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-(--warn-soft) text-(--warn) text-[11px] font-medium border border-(--warn-line)"
+                >
+                  {label}
+                </span>
+              ))}
+              {isAdmin && hotlistView && (
+                <button
+                  onClick={() => editHotlist(hotlistView)}
+                  className="text-[11px] text-(--accent) hover:text-(--ink) transition-colors ml-1 underline"
+                  title="Edit the org's Hotlist criteria (admin)"
+                >
+                  Edit criteria
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Active advanced-filter chips */}
           {filterChips.length > 0 && (
             <div className="px-5 py-2 flex items-center gap-2 flex-wrap border-t border-(--hairline)">
@@ -1363,6 +1459,24 @@ export const Leads = () => {
               >
                 Clear all
               </button>
+              {/* Discoverable save-as-view right where filters are set (also
+                  available in the header view switcher). */}
+              <button
+                onClick={saveViewAsNew}
+                className="text-[11px] text-(--accent) hover:text-(--ink) transition-colors ml-1"
+                title="Save these filters as a reusable view"
+              >
+                Save as view
+              </button>
+              {activeView && viewDirty && (
+                <button
+                  onClick={saveViewChanges}
+                  className="text-[11px] text-(--accent) hover:text-(--ink) transition-colors"
+                  title={`Save changes to "${activeView.name}"`}
+                >
+                  Update "{activeView.name}"
+                </button>
+              )}
             </div>
           )}
         </div>
