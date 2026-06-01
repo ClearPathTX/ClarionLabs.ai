@@ -546,6 +546,12 @@ async def ctm_lead_sync_webhook(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[CTM-LEAD-SYNC] Unhandled error: {e}", exc_info=True)
+        # NOTE: pass the error as a positional arg, NOT interpolated into the
+        # message string. loguru parses `{...}` in the message as format fields;
+        # an exception whose repr contains a dict (e.g. "{'organization_id': …}")
+        # would make loguru try to resolve `{'organization_id'}` as a field and
+        # raise KeyError("'organization_id'") — which previously escaped this
+        # handler and turned a gracefully-handled webhook error into a 500.
+        logger.opt(exception=True).error("[CTM-LEAD-SYNC] Unhandled error: {}", e)
         db.rollback()
         return {"status": "error", "message": str(e)}
