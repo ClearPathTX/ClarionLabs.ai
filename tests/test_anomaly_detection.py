@@ -203,6 +203,61 @@ def test_org_override_suppresses_band_cross():
     assert adt._evaluate_series("org", spec, "c1", "C1", rows, resolver) is None
 
 
+def test_facility_override_drives_band_cross():
+    """Epic 12 Phase D — when a facility_resolver maps the entity to a facility,
+    the band lookup is narrowed to that facility's overrides. Here the ORG
+    override widens CPM to 'good' (no cross), but campaign c1 belongs to a
+    facility whose override keeps the tight default bands — so the cross fires
+    again. Proves `.for_facility()` is applied inside _evaluate_series.
+    """
+    from app.llm.kpi_baselines import BaselineResolver
+
+    spec = adt._MetricSpec("meta", "cpm", "CPM", "campaign", "meta_ads")
+    base_date = date(2026, 5, 5)
+    rows = [(base_date - timedelta(days=14 - i), 28.0 + (i % 3)) for i in range(14)]
+    rows.append((base_date, 50.0))
+
+    def _row(facility_id, bands):
+        return type("R", (), {
+            "facility_id": facility_id, "platform": "meta_ads", "metric": "cpm",
+            "bands": bands, "direction": None, "rationale": None,
+        })()
+
+    # Org: everything < $200 is good (would suppress). Facility "facX": tight
+    # bands where 50 crosses good->action.
+    override_rows = [
+        _row(None, [{"tier": "good", "min": 0, "max": 200, "label": "org-fine"}]),
+        _row("facX", [
+            {"tier": "good", "max": 35, "label": "f-good"},
+            {"tier": "action", "min": 35, "label": "f-bad"},
+        ]),
+    ]
+
+    class _Q:
+        def filter(self, *a, **k): return self
+        def all(self): return override_rows
+
+    class _DB:
+        def query(self, *a, **k): return _Q()
+
+    baseline = BaselineResolver.warm_for_org(_DB(), "org")
+
+    # A facility resolver that maps campaign c1 -> facX.
+    class _FacRes:
+        def resolve_campaign_id_to_facility(self, platform, entity_id):
+            return "facX" if entity_id == "c1" else None
+        def resolve_account_to_facility(self, platform, account_id):
+            return None
+
+    # Org-only view suppresses the cross (today 50 is "good" under org bands).
+    assert adt._evaluate_series("org", spec, "c1", "C1", rows, baseline, None) is None
+    # With the facility resolver, c1 maps to facX whose bands make 50 -> action,
+    # so the cross fires.
+    cand = adt._evaluate_series("org", spec, "c1", "C1", rows, baseline, _FacRes())
+    assert cand is not None
+    assert cand.today_class.band == "action"
+
+
 # ---------------------------------------------------------------------------
 # Dedupe key
 # ---------------------------------------------------------------------------

@@ -219,8 +219,9 @@ def detect_anomalies(self) -> dict[str, Any]:
 
             # Epic 12 — benchmarks. One indexed SELECT per org gives the org's
             # customized KPI bands; band-cross detection then uses the org's own
-            # definition of good/bad instead of the global default. Org-level
-            # overrides only for now (the daily series isn't keyed by facility).
+            # definition of good/bad instead of the global default. Paired with
+            # the facility_resolver above, the band lookup is narrowed to the
+            # entity's facility when one maps (else org-level / global).
             # Filters by org_id explicitly — safe under the unscoped session.
             try:
                 baseline_resolver = BaselineResolver.warm_for_org(db, org_id)
@@ -231,7 +232,7 @@ def detect_anomalies(self) -> dict[str, Any]:
             for spec in _METRIC_SPECS:
                 try:
                     candidates = _detect_for_org_metric(
-                        db, org_id, spec, baseline_resolver
+                        db, org_id, spec, baseline_resolver, facility_resolver
                     )
                 except Exception as e:  # pragma: no cover — never let one cell break the task
                     logger.warning(
@@ -284,6 +285,7 @@ def _detect_for_org_metric(
     org_id: str,
     spec: _MetricSpec,
     baseline_resolver: Optional[BaselineResolver] = None,
+    facility_resolver: "Optional[FacilityResolver]" = None,
 ) -> list[_Candidate]:
     """Pull rolling series, run the two-signal detector, return candidates."""
     series_by_entity = _pull_daily_series(db, org_id, spec)
@@ -293,7 +295,8 @@ def _detect_for_org_metric(
     out: list[_Candidate] = []
     for entity_id, entity_name, rows in series_by_entity:
         cand = _evaluate_series(
-            org_id, spec, entity_id, entity_name, rows, baseline_resolver
+            org_id, spec, entity_id, entity_name, rows,
+            baseline_resolver, facility_resolver,
         )
         if cand is not None:
             out.append(cand)
@@ -399,15 +402,19 @@ def _evaluate_series(
     entity_name: Optional[str],
     rows: list[tuple[date, float]],
     baseline_resolver: Optional[BaselineResolver] = None,
+    facility_resolver: "Optional[FacilityResolver]" = None,
 ) -> Optional[_Candidate]:
     """Run the two-signal detector on a single entity's series.
 
     Returns a Candidate when both signals fire, else None.
 
     ``baseline_resolver`` (Epic 12 — benchmarks) carries the org's customized
-    KPI bands; when None the global behavioral-health defaults are used. The
-    band-cross logic is identical either way — it operates on the resulting
-    ``KpiClassification.band``.
+    KPI bands; when None the global behavioral-health defaults are used. When a
+    ``facility_resolver`` is also supplied, the entity is mapped to its facility
+    and the band lookup is narrowed to that facility's overrides (falling back
+    to org-level when the entity has no facility or the facility has no
+    override). The band-cross logic is identical either way — it operates on
+    the resulting ``KpiClassification.band``.
     """
     if len(rows) < _MIN_BASELINE_POINTS + 1:
         return None
@@ -428,11 +435,21 @@ def _evaluate_series(
     z = (today_value - mean) / stddev
     delta_pct = ((today_value - mean) / mean * 100.0) if mean else 0.0
 
+    # Epic 12 Phase D — narrow the benchmark bands to the entity's facility when
+    # we can map it; otherwise the org-level (or global) resolver is used.
+    band_resolver = baseline_resolver
+    if baseline_resolver is not None and facility_resolver is not None:
+        facility_id = _resolve_entity_facility(
+            facility_resolver, spec.platform, spec.entity_type, entity_id
+        )
+        if facility_id:
+            band_resolver = baseline_resolver.for_facility(facility_id)
+
     today_class = classify(
-        spec.baseline_platform, spec.metric, today_value, resolver=baseline_resolver
+        spec.baseline_platform, spec.metric, today_value, resolver=band_resolver
     )
     mean_class = classify(
-        spec.baseline_platform, spec.metric, mean, resolver=baseline_resolver
+        spec.baseline_platform, spec.metric, mean, resolver=band_resolver
     )
     if today_class is None or mean_class is None:
         return None
@@ -478,31 +495,43 @@ def _is_band_cross_worse(today: KpiClassification, mean: KpiClassification) -> b
 # Persistence (with dedupe + per-user fan-out)
 # ---------------------------------------------------------------------------
 
-def _resolve_candidate_facility(
-    cand: _Candidate, resolver: "Optional[FacilityResolver]"
+def _resolve_entity_facility(
+    resolver: "Optional[FacilityResolver]",
+    platform: str,
+    entity_type: str,
+    entity_id: str,
 ) -> Optional[str]:
-    """Resolve the facility a candidate's entity belongs to, or None.
+    """Resolve the facility an entity belongs to from its primitives, or None.
 
     Epic 12 Phase D — `entity_type` is 'campaign' or 'account'. Accounts: the
     entity_id IS the account id → direct lookup (try both bare + act_-prefixed
     forms, since Meta account ids carry the prefix in the resolver cache but
     not in the insights tables). Campaigns: we only have the campaign_id (no
     account), so resolve via the campaign-override cache; a campaign with no
-    explicit override resolves to None and the notification stays org-level
-    (the safe default). Returns None on any failure — attribution is best-effort.
+    explicit override resolves to None (the notification stays org-level — the
+    safe default). Returns None on any failure — attribution is best-effort.
     """
     if resolver is None:
         return None
     try:
-        platform = cand.spec.platform
-        if cand.spec.entity_type == "account":
+        if entity_type == "account":
             return (
-                resolver.resolve_account_to_facility(platform, cand.entity_id)
-                or resolver.resolve_account_to_facility(platform, f"act_{cand.entity_id}")
+                resolver.resolve_account_to_facility(platform, entity_id)
+                or resolver.resolve_account_to_facility(platform, f"act_{entity_id}")
             )
-        return resolver.resolve_campaign_id_to_facility(platform, cand.entity_id)
+        return resolver.resolve_campaign_id_to_facility(platform, entity_id)
     except Exception:  # noqa: BLE001 — never let attribution break a notification
         return None
+
+
+def _resolve_candidate_facility(
+    cand: _Candidate, resolver: "Optional[FacilityResolver]"
+) -> Optional[str]:
+    """Resolve the facility a candidate's entity belongs to (see
+    `_resolve_entity_facility`)."""
+    return _resolve_entity_facility(
+        resolver, cand.spec.platform, cand.spec.entity_type, cand.entity_id
+    )
 
 
 def _persist_candidate(

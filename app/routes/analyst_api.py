@@ -946,6 +946,17 @@ async def analyst_chat_stream(
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()
 
+    # Epic 12 Phase D — build the org/facility benchmark resolver once and set
+    # it as the ambient resolver for the stream (below), so the methodology
+    # rules + block-adapter confidence chips classify against this customer's
+    # benchmarks without threading a resolver through every "pure" adapter.
+    # Best-effort: a build failure leaves the global YAML defaults in place.
+    try:
+        from app.llm.kpi_baselines import build_baseline_resolver as _build_bench
+        _bench_resolver = _build_bench(db, _org_id, _facility_id)
+    except Exception:  # noqa: BLE001
+        _bench_resolver = None
+
     # Phase 4 Track A — single seam for static prompt addenda. Phase 4
     # Track B will extend this orchestrator with one new line for
     # `_build_project_memory_section()`. The async Phase 2 classifier
@@ -1006,6 +1017,15 @@ async def analyst_chat_stream(
             classified_intent = None
 
     async def event_stream():
+        # Epic 12 Phase D — make the benchmark resolver ambient for the whole
+        # stream so classify() in the methodology rules + confidence chips
+        # picks up this org/facility's overrides. Reset in finally so the
+        # contextvar never leaks across requests on a reused worker.
+        from app.llm.kpi_baselines import (
+            set_active_resolver as _set_bench,
+            reset_active_resolver as _reset_bench,
+        )
+        _bench_token = _set_bench(_bench_resolver)
         try:
             # Emit the intent line as the very first SSE event so the
             # frontend can render Clarion's "let me look into your X
@@ -1549,6 +1569,8 @@ async def analyst_chat_stream(
             yield (
                 f"data: {json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
             )
+        finally:
+            _reset_bench(_bench_token)
 
     return StreamingResponse(
         event_stream(),

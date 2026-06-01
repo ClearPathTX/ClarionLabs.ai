@@ -15,6 +15,7 @@ we'll layer org overrides in via a future signature extension.
 """
 from __future__ import annotations
 
+import contextvars
 import math
 from functools import lru_cache
 from pathlib import Path
@@ -48,6 +49,32 @@ _VALID_BANDS = set(_BAND_DISPLAY.keys())
 _VALID_PLATFORMS = {"google_ads", "meta_ads", "salesforce", "ctm"}
 
 _BASELINE_PATH = Path(__file__).parent / "kpi_baselines.yaml"
+
+
+# Ambient per-request resolver (Epic 12 Phase D). The analyst route sets this
+# for the duration of a request so the many `classify()` call sites that can't
+# easily thread a resolver param — the 12 methodology_rules helpers and the
+# block_adapters confidence chips, all "pure" functions — still honour the
+# org/facility benchmark overrides. An explicit `resolver=` arg always wins;
+# this is only the fallback when none is passed. Defaults to None (global YAML),
+# so anything that doesn't set it behaves exactly as before.
+_active_resolver: "contextvars.ContextVar[Optional[BaselineResolver]]" = (
+    contextvars.ContextVar("kpi_active_resolver", default=None)
+)
+
+
+def set_active_resolver(resolver: "Optional[BaselineResolver]"):
+    """Set the ambient resolver for the current context; returns the Token so
+    the caller can reset it in a finally block. See `_active_resolver`."""
+    return _active_resolver.set(resolver)
+
+
+def reset_active_resolver(token) -> None:
+    """Restore the ambient resolver to its prior value (pass the set() Token)."""
+    try:
+        _active_resolver.reset(token)
+    except Exception:  # noqa: BLE001 — best-effort cleanup
+        pass
 
 
 class KpiClassification(BaseModel):
@@ -122,6 +149,11 @@ def classify(
         return None
     if platform not in _VALID_PLATFORMS:
         return None
+
+    # An explicit resolver wins; otherwise fall back to the ambient per-request
+    # resolver (set by the analyst route), or the global YAML when neither.
+    if resolver is None:
+        resolver = _active_resolver.get()
 
     if resolver is not None:
         metric_block = resolver.get(platform, metric)

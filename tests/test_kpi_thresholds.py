@@ -104,6 +104,39 @@ def test_band_for_honors_resolver(db_session, seed_orgs):
     assert band_for("meta_ads", "cpl", 80.0, resolver) == "good"
 
 
+def test_ambient_resolver_fallback(db_session, seed_orgs):
+    """Phase D — classify() with no explicit resolver falls back to the ambient
+    one set via set_active_resolver (used by methodology_rules + chips, which
+    call classify() with no resolver arg). An explicit arg still wins; reset
+    restores global behaviour so it never leaks across requests."""
+    from app.llm.kpi_baselines import set_active_resolver, reset_active_resolver
+
+    _seed_override(
+        db_session,
+        facility_id=None,
+        platform="meta_ads",
+        metric="cpl",
+        bands=[{"tier": "good", "min": 0, "max": 200, "label": "org-fine"}],
+    )
+    resolver = build_baseline_resolver(db_session, ORG_A_ID)
+
+    # No ambient → global default.
+    assert classify("meta_ads", "cpl", 80.0).band == "action"
+
+    token = set_active_resolver(resolver)
+    try:
+        # No explicit resolver arg → ambient override applies (this is the
+        # path methodology_rules + chips take).
+        assert classify("meta_ads", "cpl", 80.0).band == "good"
+        # band_for() also flows through the ambient resolver.
+        assert band_for("meta_ads", "cpl", 80.0) == "good"
+    finally:
+        reset_active_resolver(token)
+
+    # After reset, back to global.
+    assert classify("meta_ads", "cpl", 80.0).band == "action"
+
+
 # ---------------------------------------------------------------------------
 # Resolver merge precedence: facility > org > YAML
 # ---------------------------------------------------------------------------
