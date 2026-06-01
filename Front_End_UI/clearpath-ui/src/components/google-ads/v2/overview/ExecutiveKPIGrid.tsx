@@ -23,6 +23,7 @@ import {
   dirFromDelta,
   fmtDelta,
 } from '../shared/format'
+import { bandAccent } from '../../../../utils/benchmarkBand'
 
 export const ExecutiveKPIGrid = (scope: PanelProps) => {
   const [kpis, setKpis] = useState<GoogleAdsKPIs | null>(null)
@@ -109,7 +110,8 @@ export const ExecutiveKPIGrid = (scope: PanelProps) => {
       delta: fmtDelta(kpis.ctr.delta, 'pp'),
       dir: dirFromDelta(kpis.ctr.delta),
       icon: Activity,
-      accent: 'var(--accent)',
+      // Epic 12 — benchmark band overrides the accent when present.
+      accent: bandAccent(kpis.ctr.band) ?? 'var(--accent)',
     },
     {
       label: 'CPC',
@@ -136,7 +138,7 @@ export const ExecutiveKPIGrid = (scope: PanelProps) => {
       delta: fmtDelta(kpis.cost_per_conversion.delta),
       dir: dirFromDelta(kpis.cost_per_conversion.delta, true),
       icon: Target,
-      accent: 'var(--accent-2)',
+      accent: bandAccent(kpis.cost_per_conversion.band) ?? 'var(--accent-2)',
     },
     {
       label: 'ROAS',

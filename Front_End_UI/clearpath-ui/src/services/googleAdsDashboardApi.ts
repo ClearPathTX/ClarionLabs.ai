@@ -53,6 +53,9 @@ export interface KPIMetric {
   value: number
   delta: number
   prev_value: number
+  // Epic 12 — benchmarks. Resolved band for tile coloring, or null/absent for
+  // metrics with no baseline.
+  band?: string | null
 }
 
 export interface GoogleAdsKPIs {

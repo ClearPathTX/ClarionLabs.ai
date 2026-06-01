@@ -18,6 +18,9 @@ export interface CTMKPIs {
   avg_ring_time_seconds: number
   avg_talk_time_seconds: number
   date_range: { start: string; end: string }
+  // Epic 12 — benchmarks. Band per displayed metric key (only metrics with a
+  // CTM baseline appear), for KPI card coloring.
+  bands?: Record<string, string | null>
 }
 
 export interface VolumeTrendPoint {

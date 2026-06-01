@@ -160,6 +160,22 @@ def classify(
     return None
 
 
+def band_for(
+    platform: str,
+    metric: str,
+    value: Optional[float],
+    resolver: Optional["BaselineResolver"] = None,
+) -> Optional[str]:
+    """Convenience wrapper for dashboard payloads: return just the band
+    string (excellent|good|review|action) for a metric value, or None when
+    the metric has no baseline / the value is unusable. Tolerates None values
+    (returns None) so callers can pass raw KPI numbers directly."""
+    if value is None:
+        return None
+    res = classify(platform, metric, value, resolver=resolver)
+    return res.band if res else None
+
+
 def list_metrics(platform: str) -> list[str]:
     """Return the metric keys defined for a given platform. Empty list if
     the platform is unknown. Used by methodology rules and prompt rendering."""

@@ -147,6 +147,10 @@ class MetaKPIData(BaseModel):
     value: float
     delta: float
     trend: List[float]
+    # Epic 12 — benchmarks. Resolved good/bad band (excellent|good|review|
+    # action) for this value against the org/facility's KPI thresholds, or
+    # None for metrics with no baseline. Drives dashboard tile coloring.
+    band: Optional[str] = None
 
 
 class MetaKPIResponse(BaseModel):
@@ -440,6 +444,16 @@ async def get_meta_kpis(
         start, end = get_date_range(days, start_date, end_date)
         prev_start = start - (end - start)
 
+        # Epic 12 — benchmarks. Resolve the org/facility KPI bands once so each
+        # KPI value can carry its good/bad band for dashboard tile coloring.
+        # Best-effort: a resolver failure must not break the KPI response.
+        try:
+            from app.llm.kpi_baselines import band_for, build_baseline_resolver
+            _bench = build_baseline_resolver(db, ctx.org_id, fctx.facility_id)
+        except Exception:  # noqa: BLE001
+            _bench = None
+            band_for = lambda *a, **k: None  # noqa: E731
+
         # Base query filter
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         prev_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(prev_start, start - timedelta(days=1))]
@@ -553,7 +567,8 @@ async def get_meta_kpis(
             cpl=MetaKPIData(
                 value=cpl,
                 delta=calc_delta(cpl, prev_cpl) * -1,  # Lower is better
-                trend=cpl_trend
+                trend=cpl_trend,
+                band=band_for("meta_ads", "cpl", cpl, _bench),
             ),
             impressions=MetaKPIData(
                 value=impressions,
@@ -568,7 +583,8 @@ async def get_meta_kpis(
             ctr=MetaKPIData(
                 value=ctr,
                 delta=calc_delta(ctr, prev_ctr),
-                trend=ctr_trend
+                trend=ctr_trend,
+                band=band_for("meta_ads", "ctr", ctr, _bench),
             ),
             reach=MetaKPIData(
                 value=reach,
@@ -578,7 +594,8 @@ async def get_meta_kpis(
             frequency=MetaKPIData(
                 value=frequency,
                 delta=calc_delta(frequency, prev_frequency),
-                trend=frequency_trend  # Now using real frequency data
+                trend=frequency_trend,  # Now using real frequency data
+                band=band_for("meta_ads", "frequency", frequency, _bench),
             )
         )
     except Exception as e:

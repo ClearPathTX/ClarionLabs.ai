@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { MAKPI, type DeltaDir } from '../primitives'
 import { metaAdsApi, type MetaKPIResponse } from '../../../../services/metaAdsApi'
+import { bandAccent } from '../../../../utils/benchmarkBand'
 
 interface Props {
   accountId?: string
@@ -121,7 +122,8 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
       delta: deltaString(kpis.ctr.delta, 'pp'),
       dir: dirFromDelta(kpis.ctr.delta),
       icon: MousePointerClick,
-      accent: '#00e6e6',
+      // Epic 12 — benchmark band overrides the accent when present.
+      accent: bandAccent(kpis.ctr.band) ?? '#00e6e6',
       spark: kpis.ctr.trend,
     },
     {
@@ -140,7 +142,7 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
       delta: deltaString(kpis.cpl.delta),
       dir: dirFromDelta(kpis.cpl.delta, true),
       icon: Target,
-      accent: '#0080ff',
+      accent: bandAccent(kpis.cpl.band) ?? '#0080ff',
       spark: kpis.cpl.trend,
     },
   ]

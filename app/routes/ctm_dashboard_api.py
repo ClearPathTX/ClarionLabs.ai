@@ -320,18 +320,41 @@ async def get_ctm_kpis(
         answered = int(row.answered or 0)
         missed = int(row.missed or 0)
 
+        answer_rate = round(answered / total * 100, 1) if total > 0 else 0
+        miss_rate = round(missed / total * 100, 1) if total > 0 else 0
+        avg_duration_seconds = _round_or_zero(row.avg_duration)
+
+        # Epic 12 — benchmarks. Resolve org/facility KPI bands and tag the
+        # metrics that have a CTM baseline so the dashboard can color the
+        # KPI cards. Best-effort — a resolver failure must not break KPIs.
+        # Maps the displayed dict keys onto the kpi_baselines ctm metric names.
+        bands: dict = {}
+        try:
+            from app.llm.kpi_baselines import band_for, build_baseline_resolver
+            _bench = build_baseline_resolver(db, org_id, _resolve_facility_scope(x_facility_id))
+            bands = {
+                "answer_rate": band_for("ctm", "connect_rate", answer_rate, _bench),
+                "miss_rate": band_for("ctm", "voicemail_rate", miss_rate, _bench),
+                "avg_duration_seconds": band_for(
+                    "ctm", "avg_handle_time_seconds", avg_duration_seconds, _bench
+                ),
+            }
+        except Exception:  # noqa: BLE001
+            bands = {}
+
         return {
             "total_calls": total,
             "answered_calls": answered,
             "missed_calls": missed,
             "qualified_calls": int(row.qualified or 0),
             "unique_callers": row.unique_callers or 0,
-            "answer_rate": round(answered / total * 100, 1) if total > 0 else 0,
-            "miss_rate": round(missed / total * 100, 1) if total > 0 else 0,
-            "avg_duration_seconds": _round_or_zero(row.avg_duration),
+            "answer_rate": answer_rate,
+            "miss_rate": miss_rate,
+            "avg_duration_seconds": avg_duration_seconds,
             "avg_ring_time_seconds": _round_or_zero(row.avg_ring_time),
             "avg_talk_time_seconds": _round_or_zero(row.avg_talk_time),
             "date_range": {"start": start.isoformat(), "end": end.isoformat()},
+            "bands": bands,
         }
     except Exception as e:
         logger.error(f"CTM KPIs error: {e}")

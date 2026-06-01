@@ -102,6 +102,9 @@ export interface MetaKPIData {
   value: number
   delta: number
   trend: number[]
+  // Epic 12 — benchmarks. Resolved band for tile coloring, or null/absent for
+  // metrics with no baseline.
+  band?: string | null
 }
 
 export interface MetaKPIResponse {

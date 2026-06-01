@@ -248,6 +248,9 @@ class KPIMetric(BaseModel):
     value: float
     delta: float  # WoW percent change
     prev_value: float = 0.0
+    # Epic 12 — benchmarks. Resolved good/bad band for dashboard tile coloring,
+    # or None for metrics with no baseline.
+    band: Optional[str] = None
 
 
 class KPIResponse(BaseModel):
@@ -687,19 +690,34 @@ async def get_kpis(
     curr = _derived("c")
     prev = _derived("p")
 
-    def _k(key: str) -> KPIMetric:
+    # Epic 12 — benchmarks. Resolve org/facility KPI bands once; metrics with a
+    # baseline carry their good/bad band for dashboard tile coloring. Best-
+    # effort — a resolver failure must not break the KPI response.
+    try:
+        from app.llm.kpi_baselines import band_for, build_baseline_resolver
+        _bench = build_baseline_resolver(db, tenant.org_id, fctx.facility_id)
+    except Exception:  # noqa: BLE001
+        _bench = None
+        band_for = lambda *a, **k: None  # noqa: E731
+
+    def _k(key: str, baseline_metric: Optional[str] = None) -> KPIMetric:
         return KPIMetric(
-            value=curr[key], delta=_pct_delta(curr[key], prev[key]), prev_value=prev[key]
+            value=curr[key],
+            delta=_pct_delta(curr[key], prev[key]),
+            prev_value=prev[key],
+            band=band_for("google_ads", baseline_metric, curr[key], _bench)
+            if baseline_metric
+            else None,
         )
 
     return KPIResponse(
         spend=_k("spend"),
         clicks=_k("clicks"),
         impressions=_k("impressions"),
-        ctr=_k("ctr"),
+        ctr=_k("ctr", "ctr_search"),
         cpc=_k("cpc"),
         conversions=_k("conversions"),
-        cost_per_conversion=_k("cost_per_conversion"),
+        cost_per_conversion=_k("cost_per_conversion", "cpa"),
         roas=_k("roas"),
     )
 

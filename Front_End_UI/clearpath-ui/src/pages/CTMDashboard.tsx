@@ -41,6 +41,7 @@ import { useFacilityFilter } from '../hooks/useFacilityFilter'
 import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
 import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
 import { ctmDashboardApi } from '../services/ctmDashboardApi'
+import { bandAccent } from '../utils/benchmarkBand'
 import type {
   CTMKPIs,
   CTMClient,
@@ -1180,14 +1181,15 @@ export const CTMDashboard = () => {
                   value={kpis.answered_calls.toLocaleString()}
                   sub={`${kpis.answer_rate}% answer rate`}
                   icon={PhoneCall}
-                  accent="var(--ok)"
+                  // Epic 12 — color by the benchmark band when set, else green.
+                  accent={bandAccent(kpis.bands?.answer_rate) ?? 'var(--ok)'}
                 />
                 <KPICard
                   label="Missed"
                   value={kpis.missed_calls.toLocaleString()}
                   sub={`${kpis.miss_rate}% miss rate`}
                   icon={PhoneOff}
-                  accent="var(--crit)"
+                  accent={bandAccent(kpis.bands?.miss_rate) ?? 'var(--crit)'}
                 />
                 <KPICard
                   label="Qualified (2m+)"
@@ -1208,7 +1210,7 @@ export const CTMDashboard = () => {
                   value={fmtDuration(kpis.avg_duration_seconds)}
                   sub="Answered inbound"
                   icon={Clock}
-                  accent="var(--warn)"
+                  accent={bandAccent(kpis.bands?.avg_duration_seconds) ?? 'var(--warn)'}
                 />
                 <KPICard
                   label="Avg Talk Time"

@@ -16,6 +16,7 @@ from datetime import datetime
 
 from app.llm.kpi_baselines import (
     BaselineResolver,
+    band_for,
     build_baseline_resolver,
     classify,
     render_baselines_for_prompt,
@@ -80,6 +81,27 @@ def test_render_no_resolver_is_default_text():
     out = render_baselines_for_prompt("meta_ads")
     assert "global behavioral-health defaults" in out
     assert "(customized)" not in out
+
+
+def test_band_for_helper():
+    # Dashboard convenience wrapper — returns just the band string.
+    assert band_for("meta_ads", "cpl", 80.0) == "action"
+    assert band_for("meta_ads", "cpl", 25.0) == "excellent"
+    # None value and unknown metric both return None (never raise).
+    assert band_for("meta_ads", "cpl", None) is None
+    assert band_for("meta_ads", "made_up", 5.0) is None
+
+
+def test_band_for_honors_resolver(db_session, seed_orgs):
+    _seed_override(
+        db_session,
+        facility_id=None,
+        platform="meta_ads",
+        metric="cpl",
+        bands=[{"tier": "good", "min": 0, "max": 200, "label": "org-fine"}],
+    )
+    resolver = build_baseline_resolver(db_session, ORG_A_ID)
+    assert band_for("meta_ads", "cpl", 80.0, resolver) == "good"
 
 
 # ---------------------------------------------------------------------------
