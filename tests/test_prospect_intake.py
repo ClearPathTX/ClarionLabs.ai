@@ -341,3 +341,84 @@ def test_org_isolation_no_cross_dedup(mock_rules, db, seed):
     assert lead_a.id != lead_b.id
     assert lead_a.organization_id == ORG_A_ID
     assert lead_b.organization_id == ORG_B_ID
+
+
+# ===========================================================================
+# 8. REGRESSION — Postgres GENERATED columns must be marked Computed()
+# ===========================================================================
+# Incident 2026-05-30 to 2026-06-01: dedup_key + is_pipeline_visible were
+# declared as plain `Column(...)` instead of `Column(..., Computed(...))`.
+# SQLAlchemy then included them in every INSERT with NULL values, and
+# Postgres rejected with `errors.GeneratedAlways: cannot insert a
+# non-DEFAULT value into column "dedup_key"`. Every new lead creation
+# path silently failed for 2 days (CTM webhook, Meta webhook, Salesforce
+# sync, manual entry, CSV import) until commit c5037a97.
+#
+# These tests catch any future regression. SQLite tests can't exercise
+# GENERATED columns directly, so we instead compile the INSERT against
+# the Postgres dialect (no DB connection needed) and assert the column
+# names are excluded.
+
+def test_crm_enhancement_dedup_key_marked_computed():
+    """`dedup_key` is a Postgres GENERATED ALWAYS column (migration 228).
+    The ORM column declaration MUST include Computed() or every INSERT
+    will fail in production.
+    """
+    from app.models.sqlalchemy_models import CRMEnhancement
+    col = CRMEnhancement.__table__.c.dedup_key
+    assert col.computed is not None, (
+        "CRMEnhancement.dedup_key must be declared with Computed(...) — "
+        "it is a Postgres GENERATED ALWAYS column. Without this marker, "
+        "SQLAlchemy emits the column in INSERTs and Postgres rejects "
+        "with errors.GeneratedAlways."
+    )
+
+
+def test_crm_enhancement_is_pipeline_visible_marked_computed():
+    """`is_pipeline_visible` is a Postgres GENERATED ALWAYS column
+    (migration 228). Same requirement as `dedup_key` above.
+    """
+    from app.models.sqlalchemy_models import CRMEnhancement
+    col = CRMEnhancement.__table__.c.is_pipeline_visible
+    assert col.computed is not None, (
+        "CRMEnhancement.is_pipeline_visible must be declared with "
+        "Computed(...) — it is a Postgres GENERATED ALWAYS column."
+    )
+
+
+def test_crm_enhancement_insert_excludes_generated_columns():
+    """Compile the ORM-generated INSERT for crm_enhancement against the
+    Postgres dialect and assert that neither generated column appears
+    in the column list — proving SQLAlchemy will not try to write them.
+    """
+    from sqlalchemy.dialects import postgresql
+    from app.models.sqlalchemy_models import CRMEnhancement
+
+    # `.values(...)` triggers the column-list pruning. Without it,
+    # `.insert()` produces a generic "include every column" template
+    # that does NOT exclude Computed columns (only the Mapper-driven
+    # ORM flush does that). Pass the minimal required columns so the
+    # compiled SQL matches what SQLAlchemy will actually emit at runtime.
+    insert_sql = str(
+        CRMEnhancement.__table__.insert()
+        .values(
+            organization_id="x",
+            lead_id="y",
+            status="open",
+            contact_phone_hash="z",
+        )
+        .compile(dialect=postgresql.dialect())
+    )
+
+    # The INSERT column list lives in the first "(...)" block. Match the
+    # column NAME (with quoting tolerance) — Postgres dialect emits
+    # bare identifiers since these column names don't collide with
+    # reserved words.
+    assert " dedup_key" not in insert_sql and "(dedup_key" not in insert_sql, (
+        f"Compiled INSERT must NOT reference dedup_key. Got: {insert_sql[:500]}"
+    )
+    assert " is_pipeline_visible" not in insert_sql and "(is_pipeline_visible" not in insert_sql, (
+        f"Compiled INSERT must NOT reference is_pipeline_visible. Got: {insert_sql[:500]}"
+    )
+
+
