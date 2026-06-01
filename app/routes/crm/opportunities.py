@@ -1403,6 +1403,71 @@ async def opportunities_by_stage(
 
 
 # =============================================================================
+# FILTER OPTIONS (for the advanced filter panel) — queries leads
+# Defined BEFORE the {opp_id} parameterized route so FastAPI doesn't capture
+# "filter-options" as an opp_id.
+# =============================================================================
+
+@router.get("/opportunities/filter-options")
+async def opportunities_filter_options(
+    request: Request,
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """Distinct values for the leads-list filter dropdowns.
+
+    Returns `{sources: [...], states: [...]}` from CRMEnhancement, scoped to the
+    org and the caller's facility access (so a rep never sees sources from
+    facilities they can't access). Stage options come from the pipeline_stage
+    picklist on the client (usePicklists), so they're not duplicated here.
+
+    Cached ~5min, keyed by facility scope so two reps with different facility
+    assignments don't share each other's option lists.
+    """
+    org_id = get_org_id_for_user(auth, db)
+
+    # Cache key varies by scope: admins share an org-wide key; non-admins key
+    # on their user id (facility scoping differs per rep).
+    is_admin = is_admin_user(auth, db)
+    scope = "admin" if is_admin else f"u{getattr(auth, 'id', 'apikey')}"
+    cache_key = f"opps_filter_options:{org_id}:{scope}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    base = db.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == org_id,
+        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+    )
+    base = apply_facility_filter(base, auth, db, CRMEnhancement)
+
+    sources = [
+        s for (s,) in base.with_entities(CRMEnhancement.lead_source)
+        .filter(CRMEnhancement.lead_source.isnot(None))
+        .distinct()
+        .all()
+        if s
+    ]
+    states = [
+        s for (s,) in base.with_entities(CRMEnhancement.contact_state)
+        .filter(CRMEnhancement.contact_state.isnot(None))
+        .distinct()
+        .all()
+        if s
+    ]
+
+    result = {
+        "sources": sorted(sources, key=lambda x: x.lower()),
+        "states": sorted(states, key=lambda x: x.lower()),
+    }
+    try:
+        cache_set(cache_key, result, ttl_seconds=300)
+    except Exception as cache_err:
+        logger.warning(f"[opps_filter_options] cache write failed: {cache_err}")
+    return result
+
+
+# =============================================================================
 # DETAIL
 # =============================================================================
 
