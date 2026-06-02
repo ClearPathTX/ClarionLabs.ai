@@ -25,11 +25,14 @@ from sqlalchemy.orm import Session
 from app.models.sqlalchemy_models import CRMEnhancement
 
 
-# Whitelist of fields that, when changed, trigger a writeback. Keep in
-# sync with _FIELD_MAP in salesforce_writeback.py.
+# Whitelist of fields that, when changed, trigger a writeback. Must be a
+# subset of CRMEnhancement's mapped attributes — extra entries trip a
+# KeyError on state.attrs[attr] below. `next_step` lives on CRMOpportunity
+# (the Salesforce-parity model), not CRMEnhancement, so it stays out of
+# this list even though salesforce_writeback._FIELD_MAP knows how to push
+# it for the opportunity model.
 _WRITEBACK_FIELDS: Set[str] = {
     "status",
-    "next_step",
     "comments",
     "lead_owner_user_id",
     "vob_approved",
@@ -78,6 +81,13 @@ def _enqueue_writeback(mapper, connection, target: CRMEnhancement):
     state = inspect(target)
     changed_fields: Dict[str, Any] = {}
     for attr in _WRITEBACK_FIELDS:
+        # Defensive: a stale entry in _WRITEBACK_FIELDS that names a non-mapped
+        # attribute used to crash with KeyError on this line, which propagated
+        # out of db.commit() in any handler updating the lead — including the
+        # VOB-status PATCH — surfacing in the browser as "Failed to fetch"
+        # because the unhandled error escaped the CORS middleware.
+        if attr not in state.attrs:
+            continue
         hist = state.attrs[attr].history
         if hist.has_changes():
             new_value = hist.added[0] if hist.added else None
