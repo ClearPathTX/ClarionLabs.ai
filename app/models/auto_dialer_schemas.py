@@ -520,12 +520,14 @@ class WebSocketMessage(BaseModel):
 
 
 class FacilityLeadSummary(BaseModel):
-    """Summary of leads for a facility."""
+    """Per-facility lead count for the admin assignment UI.
+
+    Returned by /auto-dialer/admin/leads/unassigned and
+    /auto-dialer/admin/leads/by-rep/{rep_id}. The frontend
+    (AutoDialer.tsx) consumes {facility_name, unassigned_count}.
+    """
     facility_name: str
-    total_leads: int
-    unassigned_leads: int
-    assigned_leads: int
-    assignments: Dict[str, int] = Field(default_factory=dict)  # {rep_name: count}
+    unassigned_count: int
 
 
 # =============================================================================

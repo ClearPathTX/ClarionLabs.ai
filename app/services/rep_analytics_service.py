@@ -12,7 +12,8 @@ This service isolates analytics tracking logic to avoid bloating AutoDialerServi
 import logging
 from datetime import datetime, date
 from typing import Optional
-from sqlalchemy import func, insert
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert  # PG insert supports .on_conflict_do_update()
 from sqlalchemy.orm import Session
 
 from app.constants.dialer_outcomes import ANSWERED_OUTCOMES, TRANSFERRED_OUTCOMES

@@ -2902,6 +2902,11 @@ class AutoDialerService:
                 'not valid', 'invalid', 'is not a valid phone',
                 'unallocated number', 'not a mobile number',
                 'not authorized to call', 'geo-permissions',
+                # Twilio HTTP 400 "Account not allowed to call <number>" — geo/number
+                # permission rejection. Permanent for this number; without this the lead
+                # falls through to the transient path and gets redialed indefinitely
+                # (observed: one number retried 709x over 2 days).
+                'not allowed to call', 'account not allowed',
             ])
 
             if is_invalid_number:
