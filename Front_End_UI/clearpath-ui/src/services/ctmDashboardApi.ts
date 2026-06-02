@@ -11,6 +11,7 @@ export interface CTMKPIs {
   answered_calls: number
   missed_calls: number
   qualified_calls: number
+  qualified_call_rate: number
   unique_callers: number
   answer_rate: number
   miss_rate: number
@@ -21,6 +22,10 @@ export interface CTMKPIs {
   // Epic 12 — benchmarks. Band per displayed metric key (only metrics with a
   // CTM baseline appear), for KPI card coloring.
   bands?: Record<string, string | null>
+  // True when the scoped facility has CTM tracking numbers mapped. Lets the
+  // empty state distinguish "no numbers mapped → map them" from "numbers
+  // mapped but no calls in range → just empty". Absent/true in all-facilities.
+  facility_has_ctm_numbers?: boolean
 }
 
 export interface VolumeTrendPoint {

@@ -5,12 +5,10 @@ import {
 } from '../../../../services/metaAdsApi'
 import { formatCurrency, formatNumber } from '../../../../lib/utils'
 import { MASelect } from '../primitives'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -25,10 +23,7 @@ type Significance = 'winner' | 'loser' | 'inconclusive'
  * significance heuristic vs the median CPL.
  */
 export const CopyHeadlinePerformance = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
 }: Props) => {
   const [rows, setRows] = useState<CopyPerformanceRow[]>([])
@@ -40,7 +35,7 @@ export const CopyHeadlinePerformance = ({
 
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setRows([])
       setLoading(false)
       return
@@ -49,10 +44,7 @@ export const CopyHeadlinePerformance = ({
     setError(null)
     metaAdsApi
       .getCopyPerformance({
-        account_id: accountId,
-        days,
-        placement,
-        device,
+        ...scope,
         group_by: groupBy,
         limit: 50,
       })
@@ -70,7 +62,7 @@ export const CopyHeadlinePerformance = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, groupBy, refreshNonce])
+  }, [scope, groupBy, refreshNonce])
 
   const sorted = useMemo(
     () => [...rows].sort((a, b) => (b.leads || 0) - (a.leads || 0)),
@@ -108,7 +100,7 @@ export const CopyHeadlinePerformance = ({
         <div>
           <div className="meta-eyebrow ma-eyebrow">COPY A/B</div>
           <h3>Headline &amp; body performance</h3>
-          <p>Sorted by leads · last {days} days</p>
+          <p>Sorted by leads · {scopeWindowLabel(scope)}</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <MASelect
@@ -124,15 +116,15 @@ export const CopyHeadlinePerformance = ({
         </div>
       </div>
 
-      {!accountId && renderEmpty('Select an account to view copy performance')}
-      {accountId && loading && renderEmpty('Loading copy variants…')}
-      {accountId && !loading && error && (
+      {!scope.account_id && renderEmpty('Select an account to view copy performance')}
+      {scope.account_id && loading && renderEmpty('Loading copy variants…')}
+      {scope.account_id && !loading && error && (
         <div style={{ padding: '24px 0', color: 'var(--crit, #ff8a8a)', fontSize: 13 }}>{error}</div>
       )}
-      {accountId && !loading && !error && sorted.length === 0 &&
+      {scope.account_id && !loading && !error && sorted.length === 0 &&
         renderEmpty('No copy variants matched this window.')}
 
-      {accountId && !loading && !error && sorted.length > 0 && (
+      {scope.account_id && !loading && !error && sorted.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
           <table className="meta-table ma-table" style={{ width: '100%' }}>
             <thead>

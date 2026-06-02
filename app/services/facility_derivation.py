@@ -91,23 +91,24 @@ def derive_call_facility(
     facility_id: Optional[str],
     resolver: FacilityResolver,
 ) -> Query:
-    """Scope a CallLevelData query to the request's facility via tracking-number JOIN.
+    """Scope a CallLevelData query to the request's facility by tracking SOURCE.
 
-    The join key is `call_level_data.tracking_number = organization_ctm_
-    tracking_numbers.phone_number` plus the organization_id tenancy
-    filter. We use the resolver's cache to materialize the facility's
-    tracking-number list and apply it as `IN (...)` instead of a
-    runtime JOIN — cheaper at typical facility scale (≤ 100 numbers).
+    Facility ownership of CTM calls is assigned in Settings by
+    `call_level_data.tracking_source` label (→ `ctm_source_facility_mappings`),
+    NOT by tracking number. We materialize the facility's source list from the
+    resolver cache and apply `tracking_source IN (...)`. A facility with no
+    mapped sources yields zero rows (never the org's data).
+
+    (Previously this filtered by tracking_number / organization_ctm_tracking_
+    numbers — the wrong dimension; the Settings mapper never writes there, so it
+    matched nothing. Kept aligned with the CTM dashboard's `_base_filters`.)
     """
     if facility_id is None:
         return query
-    numbers = resolver.get_facility_tracking_numbers(facility_id)
-    if not numbers:
-        # Facility has no CTM numbers — filter to an impossible value
-        # so the query returns 0 rows rather than the whole org's
-        # CTM data. Matches the Phase 3 short-circuit pattern.
-        return query.filter(CallLevelData.tracking_number == "__no_ctm__")
-    return query.filter(CallLevelData.tracking_number.in_(numbers))
+    sources = resolver.get_facility_tracking_sources(facility_id)
+    if not sources:
+        return query.filter(CallLevelData.tracking_source == "__no_ctm__")
+    return query.filter(CallLevelData.tracking_source.in_(sources))
 
 
 # ---------------------------------------------------------------------------
@@ -195,22 +196,22 @@ def derive_meta_leads_facility(
     facility_id: Optional[str],
     resolver: FacilityResolver,
 ) -> Query:
-    """Scope an OrganizationMetaLead query to the facility.
+    """Scope an OrganizationMetaLead query to the facility — by PAGE or campaign.
 
-    OrganizationMetaLead doesn't carry account_id directly — only
-    campaign_id. We treat campaign_id as the sole identifier: the lead
-    belongs to the facility iff its campaign is in the facility's
-    override list OR its campaign maps to a default account owned by
-    the facility. Since OrganizationMetaLead doesn't store account_id,
-    the default-account check requires a JOIN; we approximate it by
-    materializing the resolver's full Meta scope (default accounts'
-    campaigns + override campaigns) and filtering on campaign_id.
+    A lead belongs to the facility if EITHER:
+      - its `page_id` is mapped to the facility (organization_meta_pages —
+        the "Clarion as CRM on the page" model: leads come in tagged to a Page,
+        and every lead carries a page_id), OR
+      - its `campaign_id` is a facility override OR maps to a default Meta
+        account owned by the facility.
 
-    NOTE: this requires the resolver to know each account's campaign
-    list to apply the default-account rule. The resolver doesn't load
-    that today. Pragmatic approximation: filter on the override
-    campaign list alone, plus a JOIN against meta_ads_campaigns to
-    pick up the default-account path.
+    Page is the more complete key (not every lead has a campaign — leadform
+    leads without an ad campaign still carry a page), so it catches leads the
+    campaign-only path missed. We OR the two so neither model is lost.
+
+    `campaign_id`/account derivation uses the resolver's Meta scope; the
+    default-account → campaign path is a subquery against meta_ads_campaigns
+    (small per org).
     """
     if facility_id is None:
         return query
@@ -221,10 +222,15 @@ def derive_meta_leads_facility(
         facility_id, "meta"
     )
     default_accounts = _bare_meta_accounts(default_accounts)
-    if not default_accounts and not override_campaigns:
-        return query.filter(OrganizationMetaLead.campaign_id == "__no_meta__")
+    page_ids = resolver.get_facility_meta_pages(facility_id)
+
+    if not default_accounts and not override_campaigns and not page_ids:
+        # No page or account/campaign mapping for this facility → zero rows.
+        return query.filter(OrganizationMetaLead.page_id == "__no_meta__")
 
     conditions = []
+    if page_ids:
+        conditions.append(OrganizationMetaLead.page_id.in_(page_ids))
     if override_campaigns:
         conditions.append(OrganizationMetaLead.campaign_id.in_(override_campaigns))
     if default_accounts:

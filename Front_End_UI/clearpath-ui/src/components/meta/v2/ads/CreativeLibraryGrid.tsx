@@ -7,15 +7,12 @@ import {
   type MetaAd,
 } from '../../../../services/metaAdsApi'
 import { MADrawer, useDrillState } from '../primitives'
+import type { MetaScope } from '../scope'
 import { GradePill } from './GradePill'
 import { GradeDetailsDrawer } from './GradeDetailsDrawer'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement / device URL filters threaded through to API calls. */
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -91,13 +88,7 @@ const statusOf = (rank: number, total: number): 'top' | 'ok' | 'warn' => {
   return 'ok'
 }
 
-export const CreativeLibraryGrid = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const CreativeLibraryGrid = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const focusedAdId = drill.focus.ad
 
@@ -143,15 +134,7 @@ export const CreativeLibraryGrid = ({
     setError(null)
     setGradesByAdId({})
     metaAdsApi
-      .getAdsWithVisuals(
-        {
-          account_id: accountId || undefined,
-          days,
-          placement: placement && placement !== 'all' ? placement : undefined,
-          device: device && device !== 'all' ? device : undefined,
-        },
-        60,
-      )
+      .getAdsWithVisuals({ ...scope }, 60)
       .then(r => {
         if (!cancelled) setAds(r)
       })
@@ -166,9 +149,9 @@ export const CreativeLibraryGrid = ({
 
     // Fetch grades in parallel — non-blocking. If this fails (new tenant,
     // backend hiccup, etc.) the grid renders without pills. No error UI.
-    if (accountId) {
+    if (scope.account_id) {
       metaAdsApi
-        .getAccountGrades(accountId, { days })
+        .getAccountGrades(scope.account_id, { days: scope.days })
         .then(rows => {
           if (cancelled) return
           const map: Record<string, AdGradeRow> = {}
@@ -185,7 +168,7 @@ export const CreativeLibraryGrid = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const openCreativeDrawer = (creative: MetaAd): void => {
     setDrawerCreative(creative)
@@ -198,12 +181,7 @@ export const CreativeLibraryGrid = ({
     // the backend will treat as a 404 and we'll render an empty state.
     const lookupId = creative.creative_id ?? creative.ad_id
     metaAdsApi
-      .getAdsByCreative(lookupId, {
-        account_id: accountId || undefined,
-        days,
-        placement: placement && placement !== 'all' ? placement : undefined,
-        device: device && device !== 'all' ? device : undefined,
-      })
+      .getAdsByCreative(lookupId, { ...scope })
       .then(rows => {
         // Hide the source creative itself from the list.
         const others = rows.filter(r => r.ad_id !== creative.ad_id)
@@ -672,7 +650,7 @@ export const CreativeLibraryGrid = ({
         open={gradeDrawerOpen}
         onClose={() => setGradeDrawerOpen(false)}
         ad={gradeDrawerAd}
-        accountId={accountId}
+        accountId={scope.account_id}
       />
     </div>
   )

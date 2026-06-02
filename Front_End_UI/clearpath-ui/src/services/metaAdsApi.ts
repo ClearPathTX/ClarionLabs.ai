@@ -1,6 +1,7 @@
 import { authApi } from './authApi'
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { getEffectiveFacilityScope } from './currentFacility'
 
 // API key must be provided via environment variable - no fallback to prevent accidental exposure
 const API_KEY = import.meta.env.VITE_API_KEY
@@ -56,7 +57,10 @@ function getCacheKey(endpoint: string, options: Record<string, unknown>): string
     if ((k === 'placement' || k === 'device') && v === 'all') continue
     normalized[k] = v
   }
-  return `${endpoint}:${JSON.stringify(normalized)}`
+  // Fold in the effective facility scope: the facility rides the X-Facility-Id
+  // header (set by apiFetch), not the options object, so without this a cached
+  // "All facilities" response leaks across a facility switch (Epic 12).
+  return `${endpoint}:${getEffectiveFacilityScope()}:${JSON.stringify(normalized)}`
 }
 
 function getFromCache<T>(key: string): T | null {

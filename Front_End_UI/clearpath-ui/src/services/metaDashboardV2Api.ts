@@ -8,6 +8,7 @@ import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
 import { authApi } from './authApi'
 import { stripActPrefix } from './metaAdsApi'
+import { getEffectiveFacilityScope } from './currentFacility'
 
 const API_KEY = import.meta.env.VITE_API_KEY
 
@@ -58,7 +59,12 @@ function v2PruneCache() {
 }
 
 async function fetchJson<T>(path: string, label: string): Promise<T> {
-  const cacheKey = path
+  // Fold the effective facility scope into the cache key. The facility rides
+  // the X-Facility-Id header (set by apiFetch), not the path — so without this
+  // a cached response leaks across a facility switch and the panel only updates
+  // on a full reload (which clears this in-memory cache). Same fix as
+  // metaAdsApi/googleAdsDashboardApi (Epic 12 cache-leak).
+  const cacheKey = `${getEffectiveFacilityScope()}:${path}`
   const cached = v2GetFromCache<T>(cacheKey)
   if (cached) return cached
   const pending = v2Inflight.get(cacheKey)
@@ -109,7 +115,7 @@ export interface InsightCard {
   title: string
   description: string
   tags: string[]
-  cta_label: string
+  cta_label: string | null
   cta_action: string | null
 }
 
@@ -238,6 +244,12 @@ export interface LeadSourceRow {
 interface Options {
   account_id?: string
   days?: number
+  // Epic 12 date-range follow-up: these dashboard endpoints accept a custom
+  // window too (backend get_date_range honors start_date/end_date over days).
+  // Required so the shared MetaScope object reaches health/insights/leads
+  // endpoints — without them a custom range was silently dropped here.
+  start_date?: string
+  end_date?: string
   limit?: number
   campaign_id?: string
   top_n?: number
@@ -247,6 +259,8 @@ const buildParams = (opts: Options): string => {
   const p = new URLSearchParams()
   if (opts.account_id) p.set('account_id', stripActPrefix(opts.account_id))
   if (opts.days) p.set('days', String(opts.days))
+  if (opts.start_date) p.set('start_date', opts.start_date)
+  if (opts.end_date) p.set('end_date', opts.end_date)
   if (opts.limit) p.set('limit', String(opts.limit))
   if (opts.campaign_id) p.set('campaign_id', opts.campaign_id)
   if (opts.top_n) p.set('top_n', String(opts.top_n))

@@ -10,14 +10,10 @@ import {
   TrendingDown,
 } from 'lucide-react'
 import { metaAdsApi, type MetaKPIResponse } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement filter — passed through to API calls when present. */
-  placement?: string
-  /** Device filter — passed through to API calls when present. */
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -81,7 +77,7 @@ const Card = ({ stat }: { stat: Stat }) => {
   )
 }
 
-export const CampaignsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => {
+export const CampaignsSummaryStrip = ({ scope, refreshNonce }: Props) => {
   const [kpis, setKpis] = useState<MetaKPIResponse | null>(null)
   const [activeCount, setActiveCount] = useState(0)
   const [totalCount, setTotalCount] = useState(0)
@@ -91,8 +87,8 @@ export const CampaignsSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
     let cancelled = false
     setLoading(true)
     Promise.all([
-      metaAdsApi.getKPIs({ account_id: accountId || undefined, days }),
-      metaAdsApi.getCampaigns({ account_id: accountId || undefined, days }),
+      metaAdsApi.getKPIs({ ...scope }),
+      metaAdsApi.getCampaigns({ ...scope }),
     ])
       .then(([k, campaigns]) => {
         if (cancelled) return
@@ -110,7 +106,7 @@ export const CampaignsSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading && !kpis) {
     return (
@@ -134,22 +130,24 @@ export const CampaignsSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
   const deltaStr = (d: number, unit: '%' | 'pp' = '%'): string =>
     `${d >= 0 ? '+' : ''}${d.toFixed(1)}${unit}`
 
+  const windowLabel = scopeWindowLabel(scope)
+
   const stats: Stat[] = [
     {
-      label: 'Active · 30d',
+      label: `Active · ${windowLabel}`,
       value: String(activeCount),
       total: String(totalCount),
       icon: Megaphone,
     },
     {
-      label: `Total spend · ${days}d`,
+      label: `Total spend · ${windowLabel}`,
       value: fmtCurrency(kpis.spend.value),
       delta: deltaStr(kpis.spend.delta),
       dir: kpis.spend.delta >= 0 ? 'up' : 'down',
       icon: DollarSign,
     },
     {
-      label: `Total leads · ${days}d`,
+      label: `Total leads · ${windowLabel}`,
       value: kpis.leads.value.toLocaleString(undefined, { maximumFractionDigits: 0 }),
       delta: deltaStr(kpis.leads.delta),
       dir: kpis.leads.delta >= 0 ? 'up' : 'down',

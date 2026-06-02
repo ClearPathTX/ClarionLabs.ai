@@ -5,14 +5,10 @@ import {
   type FormatMixRow,
   type RotationHealth,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement filter — accepted for prop pass-through. */
-  placement?: string
-  /** Device filter — accepted for prop pass-through. */
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -36,7 +32,7 @@ const BUCKET_COLOR: Record<string, string> = {
   fatigued: '#f5c85d',
 }
 
-const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
+const FormatMixPanel = ({ scope, refreshNonce }: Props) => {
   const [rows, setRows] = useState<FormatMixRow[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -44,7 +40,7 @@ const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     metaDashboardV2Api
-      .getFormatMix({ account_id: accountId || undefined, days })
+      .getFormatMix({ ...scope })
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -58,7 +54,7 @@ const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   return (
     <div className="ma-panel" style={{ padding: 16 }}>
@@ -134,7 +130,7 @@ const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
   )
 }
 
-const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
+const BestFormatPanel = ({ scope, refreshNonce }: Props) => {
   const [rows, setRows] = useState<FormatMixRow[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -142,7 +138,7 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     metaDashboardV2Api
-      .getFormatMix({ account_id: accountId || undefined, days })
+      .getFormatMix({ ...scope })
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -156,7 +152,7 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   // Winner = format with lowest CPL and at least some scale.
   const withLeads = rows.filter(r => r.cpl > 0 && r.ads >= 1)
@@ -232,7 +228,7 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
   )
 }
 
-const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
+const RotationHealthPanel = ({ scope, refreshNonce }: Props) => {
   const [data, setData] = useState<RotationHealth | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -241,8 +237,10 @@ const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
     setLoading(true)
     metaDashboardV2Api
       .getRotationHealth({
-        account_id: accountId || undefined,
-        days: Math.max(21, days),
+        ...scope,
+        // Rotation fatigue needs a minimum 21-day window regardless of the
+        // dashboard scope; clamp days up but leave any date-range scope intact.
+        days: Math.max(21, scope.days ?? 21),
       })
       .then(d => {
         if (!cancelled) setData(d)
@@ -257,7 +255,7 @@ const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   return (
     <div className="ma-panel" style={{ padding: 16 }}>

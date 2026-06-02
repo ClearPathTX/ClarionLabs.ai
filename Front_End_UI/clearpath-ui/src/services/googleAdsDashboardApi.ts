@@ -1,6 +1,7 @@
 import { authApi } from './authApi'
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { getEffectiveFacilityScope } from './currentFacility'
 
 const API_KEY = import.meta.env.VITE_API_KEY
 
@@ -17,7 +18,12 @@ const CACHE_TTL = 2 * 60 * 1000
 const cache = new Map<string, CacheEntry<unknown>>()
 
 function cacheKey(endpoint: string, opts: Record<string, unknown>): string {
-  return `${endpoint}:${JSON.stringify(opts)}`
+  // Fold the effective facility scope into the key. The facility is sent as
+  // the X-Facility-Id header (by apiFetch), not as a query option — so without
+  // this, switching facilities would serve a stale cross-facility response
+  // (Epic 12 cache-leak). The `${endpoint}:` prefix is preserved so
+  // invalidateCachePrefix still matches all variants of an endpoint.
+  return `${endpoint}:${getEffectiveFacilityScope()}:${JSON.stringify(opts)}`
 }
 
 function getFromCache<T>(key: string): T | null {

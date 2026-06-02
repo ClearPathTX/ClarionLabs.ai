@@ -67,6 +67,54 @@
   padding: 24px;
 }
 
+/* ---- Filter bar (client / date / custom range + Refresh) ----
+ * Dedicated row below the tabs — mirrors Meta's .ma-filters so the three
+ * dashboards share the same layout. Centered to the same max-width as the
+ * subnav/page rather than full-bleed. */
+.ctm-v2 .ctm-filters {
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+}
+.ctm-v2 .ctm-filters-inner {
+  max-width: 1536px;
+  margin: 0 auto;
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ---- Buttons (match Meta's .ma-btn / .ma-btn-primary) ---- */
+.ctm-v2 .ctm-btn {
+  padding: 8px 14px;
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+.ctm-v2 .ctm-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.ctm-v2 .ctm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ctm-v2 .ctm-btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink, #fff);
+  font-weight: 700;
+}
+.ctm-v2 .ctm-btn-primary:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
 /* ---- Tabs ---- */
 .ctm-v2 .ctm-tabs {
   display: inline-flex;

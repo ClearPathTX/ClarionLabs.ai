@@ -3609,6 +3609,38 @@ class SaaSApiService {
       throw new Error('Failed to remove benchmark')
     }
   }
+
+  // --- Org economics (Epic 12 — benchmarks economics) ---
+
+  /** Active economic anchors + the ceilings Clarion back-calculates from them. */
+  async getOrgEconomics(): Promise<OrgEconomicsResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/org-economics`)
+    if (!response.ok) throw new Error('Failed to load economics')
+    return response.json()
+  }
+
+  /** Set an org economic anchor (target_cost_per_admit, monthly_admit_goal, …). */
+  async upsertOrgEconomic(metric: string, targetValue: number): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/org-economics/${metric}`,
+      { method: 'PUT', body: JSON.stringify({ target_value: targetValue }) },
+    )
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      throw new Error(body?.detail || 'Failed to save economic target')
+    }
+  }
+
+  /** Clear an org economic anchor. */
+  async deleteOrgEconomic(metric: string): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/org-economics/${metric}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok && response.status !== 404) {
+      throw new Error('Failed to clear economic target')
+    }
+  }
 }
 
 // SSO Types
@@ -3700,6 +3732,42 @@ export interface KpiMetricDefault {
 
 /** platform → metric → default band block. */
 export type KpiThresholdDefaults = Record<string, Record<string, KpiMetricDefault>>
+
+// ---------------------------------------------------------------------------
+// Org Economics (Epic 12 — benchmarks economics) Types
+// ---------------------------------------------------------------------------
+
+export type OrgEconomicMetric =
+  | 'target_cost_per_admit'
+  | 'monthly_admit_goal'
+  | 'target_admit_rate'
+  | 'spend_cap'
+
+export interface OrgEconomicsMeasuredRates {
+  lookback_days: number
+  clicks: number
+  spend: number
+  leads: number
+  admits: number
+  click_to_lead: number | null  // fraction 0..1
+  lead_to_admit: number | null
+}
+
+export interface OrgEconomicsDerived {
+  lead_to_admit_rate_used: number | null  // percent
+  lead_to_admit_source: 'target' | 'measured' | null
+  acceptable_cost_per_lead: number | null
+  acceptable_cost_per_click: number | null
+  required_leads_per_month: number | null
+  suggested_monthly_budget: number | null
+}
+
+export interface OrgEconomicsResponse {
+  metrics: Record<string, { target_value: number; unit: string }>
+  supported: Record<string, string>  // metric → unit
+  measured_rates: OrgEconomicsMeasuredRates
+  derived: OrgEconomicsDerived
+}
 
 // ---------------------------------------------------------------------------
 // Salesforce Mapping Types

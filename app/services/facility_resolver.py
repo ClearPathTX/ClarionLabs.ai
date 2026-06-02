@@ -82,6 +82,19 @@ class FacilityResolver:
         # phone number as it appears on call_level_data.tracking_number;
         # the value is the owning facility from organization_ctm_tracking_numbers.
         self._tracking_to_facility: Optional[dict[str, str]] = None
+        # CTM tracking-SOURCE → facility cache. The key is the
+        # `call_level_data.tracking_source` label (e.g. "Epiphany Wellness
+        # Centers - Meta"); the value is the owning facility from
+        # `ctm_source_facility_mappings`. This is the dimension the Settings
+        # facility-mapper actually writes (by source label), distinct from the
+        # tracking-NUMBER mapping above. CTM dashboard scoping uses this.
+        self._source_to_facility: Optional[dict[str, str]] = None
+        # Meta page_id → facility cache. Backed by organization_meta_pages.
+        # facility_id (the dimension the Settings "Meta Pages" mapper writes).
+        # Meta leadgen leads carry a page_id, so this is the most complete key
+        # for scoping the Leads tab (every lead has a page; not all have a
+        # campaign). Value is the owning facility; only mapped rows.
+        self._meta_page_to_facility: Optional[dict[str, str]] = None
         # GA4 property_mapping_id → facility cache (Epic 12 Phase F). The
         # ga4_*_daily tables key off property_mapping_id (FK to
         # ga4_property_mapping.id); facility ownership lives on
@@ -93,6 +106,8 @@ class FacilityResolver:
             self._load_campaign_cache()
             self._load_lead_source_cache()
             self._load_tracking_cache()
+            self._load_source_cache()
+            self._load_meta_page_cache()
             self._load_ga4_cache()
 
     # ── Construction ──────────────────────────────────────────────────────
@@ -231,6 +246,64 @@ class FacilityResolver:
                 cache[phone_number] = facility_id
 
         self._tracking_to_facility = cache
+
+    def _load_source_cache(self) -> None:
+        """Load CTM tracking-SOURCE → facility mapping for the org.
+
+        `call_level_data.tracking_source` carries the source label CTM emits
+        (e.g. "Epiphany Wellness Centers - Meta"). The facility assignment is
+        written by the Settings facility-mapper into `ctm_source_facility_mappings`
+        keyed by (organization_id, tracking_source) — a different dimension from
+        the tracking-NUMBER mapping. The CTM dashboard scopes by this.
+
+        Skip rows where facility_id IS NULL (unassigned source → derivation
+        returns None: included in all-facilities aggregate, excluded in
+        specific-facility queries).
+        """
+        cache: dict[str, str] = {}
+        rows = self.db.execute(
+            text(
+                """
+                SELECT tracking_source, facility_id
+                FROM ctm_source_facility_mappings
+                WHERE organization_id = :org_id
+                  AND facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+        for tracking_source, facility_id in rows:
+            if tracking_source:
+                cache[tracking_source] = facility_id
+
+        self._source_to_facility = cache
+
+    def _load_meta_page_cache(self) -> None:
+        """Load Meta page_id → facility mapping for the org.
+
+        Backed by `organization_meta_pages.facility_id` — the dimension the
+        Settings "Meta Pages" mapper writes. Meta leadgen leads
+        (`organization_meta_leads.page_id`) carry a page id, so this is the
+        most complete facility key for the Leads tab. Skip unmapped
+        (facility_id IS NULL) rows.
+        """
+        cache: dict[str, str] = {}
+        rows = self.db.execute(
+            text(
+                """
+                SELECT page_id, facility_id
+                FROM organization_meta_pages
+                WHERE organization_id = :org_id
+                  AND facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+        for page_id, facility_id in rows:
+            if page_id:
+                cache[str(page_id)] = facility_id
+
+        self._meta_page_to_facility = cache
 
     def _load_ga4_cache(self) -> None:
         """Load GA4 property_mapping_id → facility_id for the org (Phase F).
@@ -410,6 +483,41 @@ class FacilityResolver:
             if f_id == facility_id
         ]
 
+    def get_facility_tracking_sources(
+        self, facility_id: str
+    ) -> list[str]:
+        """Return the CTM tracking-SOURCE labels routed to this facility.
+
+        Backed by `ctm_source_facility_mappings` (the dimension the Settings
+        facility-mapper writes). Used by the CTM dashboard to scope
+        `call_level_data.tracking_source IN (...)`. Empty list = no sources
+        mapped → caller yields zero rows for a specific facility.
+        """
+        if self._source_to_facility is None:
+            self._load_source_cache()
+        return [
+            source
+            for source, f_id in (self._source_to_facility or {}).items()
+            if f_id == facility_id
+        ]
+
+    def get_facility_meta_pages(
+        self, facility_id: str
+    ) -> list[str]:
+        """Return the Meta page_ids assigned to this facility.
+
+        Backed by `organization_meta_pages` (the Settings "Meta Pages" mapper).
+        Used to scope `organization_meta_leads.page_id IN (...)`. Empty list =
+        no pages mapped.
+        """
+        if self._meta_page_to_facility is None:
+            self._load_meta_page_cache()
+        return [
+            page_id
+            for page_id, f_id in (self._meta_page_to_facility or {}).items()
+            if f_id == facility_id
+        ]
+
     def get_facility_ga4_property_mapping_ids(
         self, facility_id: str
     ) -> list[int]:
@@ -470,8 +578,11 @@ class FacilityResolver:
             self._load_campaign_cache()
         if self._lead_source_rows is None:
             self._load_lead_source_cache()
-        if self._tracking_to_facility is None:
-            self._load_tracking_cache()
+        # CTM facility mapping is by tracking SOURCE (ctm_source_facility_mappings),
+        # not number — that's the dimension Settings writes and the dashboard
+        # scopes by. Report sources so the analyst's roster matches reality.
+        if self._source_to_facility is None:
+            self._load_source_cache()
 
         # Meta pages aren't in any cache — small org-scoped lookup.
         meta_page_rows = self.db.execute(
@@ -510,9 +621,9 @@ class FacilityResolver:
                 for (pf, _a, _c), f_id in (self._campaign_to_facility or {}).items()
                 if pf == "meta" and f_id == fac_id
             )
-            ctm_numbers = [
-                phone
-                for phone, f_id in (self._tracking_to_facility or {}).items()
+            ctm_sources = [
+                src
+                for src, f_id in (self._source_to_facility or {}).items()
                 if f_id == fac_id
             ]
             sf_lead_sources = sorted(
@@ -536,8 +647,8 @@ class FacilityResolver:
                     "meta_campaign_overrides": meta_campaign_overrides,
                     "meta_pages": meta_pages[:_CAP],
                     "meta_page_count": len(meta_pages),
-                    "ctm_numbers": ctm_numbers[:_CAP],
-                    "ctm_number_count": len(ctm_numbers),
+                    "ctm_sources": ctm_sources[:_CAP],
+                    "ctm_source_count": len(ctm_sources),
                     "sf_lead_sources": sf_lead_sources[:_CAP],
                     "sf_lead_source_count": len(sf_lead_sources),
                 }

@@ -50,6 +50,34 @@ export function clearCurrentFacility(): void {
 }
 
 /**
+ * Resolve the facility scope that `apiFetch` will actually send as the
+ * `X-Facility-Id` header for the current request. MUST mirror apiFetch's
+ * resolution exactly: per-view URL override (`?facility=<id>` / `?facility=all`)
+ * wins over the global localStorage selection.
+ *
+ * The dashboard API services (googleAdsDashboardApi, metaAdsApi) keep a
+ * short-lived in-memory response cache. The facility lives only in the HTTP
+ * header — invisible to a cache key built from endpoint + query options — so
+ * without folding this value into the key, a cached "All facilities" response
+ * would be served after switching to a specific facility (Epic 12 cache-leak).
+ *
+ * Returns a stable string suitable for embedding in a cache key:
+ *   - the facility id, or
+ *   - `'all'` / whatever override is in the URL, or
+ *   - `'__global__'` when nothing is selected (org-level).
+ */
+export function getEffectiveFacilityScope(): string {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const fromUrl = params.get('facility')?.trim()
+    if (fromUrl) return fromUrl
+  } catch {
+    // window.location unavailable (SSR shim, worker) — fall through.
+  }
+  return getCurrentFacilityId() ?? '__global__'
+}
+
+/**
  * Test-only: reset the in-memory cache so each test starts from
  * a clean slate. Not used in production code.
  */

@@ -7,16 +7,12 @@ import {
   type MetaCampaign,
 } from '../../../../services/metaAdsApi'
 import { useDrillState } from '../primitives'
+import type { MetaScope } from '../scope'
 
 type StatusFilter = 'all' | 'active' | 'paused' | 'issues'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement filter forwarded into every drill-down API call. */
-  placement?: string
-  /** Device filter forwarded into every drill-down API call. */
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
   /** Selected campaign row for the deep-dive panel below (uncontrolled: we own it). */
   onSelectCampaign?: (campaign: MetaCampaign | null) => void
@@ -106,10 +102,7 @@ const classify = (pacingPct: number | undefined, status: string): StatusFilter =
  * refresh + share preserve the user's drill context.
  */
 export const CampaignsManagerTable = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
   onSelectCampaign,
 }: Props) => {
@@ -127,30 +120,14 @@ export const CampaignsManagerTable = ({
   const [adsetsByCampaign, setAdsetsByCampaign] = useState<Record<string, MetaAdSet[]>>({})
   const [adsetLoading, setAdsetLoading] = useState<Set<string>>(new Set())
 
-  // Build the options object once per render so child fetches stay consistent.
-  const drillOpts = useMemo(
-    () => ({
-      account_id: accountId || undefined,
-      days,
-      placement: placement && placement !== 'all' ? placement : undefined,
-      device: device && device !== 'all' ? device : undefined,
-    }),
-    [accountId, days, placement, device],
-  )
-
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
     setAdsetsByCampaign({})
     Promise.all([
-      metaAdsApi.getCampaigns({
-        account_id: accountId || undefined,
-        days,
-        placement: drillOpts.placement,
-        device: drillOpts.device,
-      }),
-      metaAdsApi.getPacingData(accountId || undefined),
+      metaAdsApi.getCampaigns({ ...scope }),
+      metaAdsApi.getPacingData(scope.account_id),
     ])
       .then(([c, p]) => {
         if (cancelled) return
@@ -181,7 +158,7 @@ export const CampaignsManagerTable = ({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   // When `focus_campaign` arrives via URL (e.g. user clicked a row on the
   // Overview tab), scroll the row into view + highlight it once campaigns
@@ -254,7 +231,7 @@ export const CampaignsManagerTable = ({
         return ns
       })
       metaAdsApi
-        .getAdSetsForCampaign(campaignId, drillOpts)
+        .getAdSetsForCampaign(campaignId, { ...scope })
         .then(rows => {
           setAdsetsByCampaign(prev => ({ ...prev, [campaignId]: rows }))
         })

@@ -9,11 +9,10 @@ import {
 } from 'lucide-react'
 import { MAKPI, type DeltaDir } from '../primitives'
 import { metaAdsApi, type MetaKPIResponse } from '../../../../services/metaAdsApi'
-import { bandAccent } from '../../../../utils/benchmarkBand'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -40,7 +39,7 @@ const dirFromDelta = (delta: number, lowerIsBetter = false): DeltaDir => {
 const deltaString = (delta: number, unit: 'pct' | 'pp' = 'pct'): string =>
   `${Math.abs(delta).toFixed(unit === 'pp' ? 1 : 1)}${unit === 'pp' ? 'pp' : '%'}`
 
-export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
+export const ExecutiveKPIGrid = ({ scope, refreshNonce }: Props) => {
   const [kpis, setKpis] = useState<MetaKPIResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -50,7 +49,7 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getKPIs({ account_id: accountId || undefined, days })
+      .getKPIs({ ...scope })
       .then(res => {
         if (!cancelled) setKpis(res)
       })
@@ -65,7 +64,7 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading && !kpis) {
     return (
@@ -122,8 +121,7 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
       delta: deltaString(kpis.ctr.delta, 'pp'),
       dir: dirFromDelta(kpis.ctr.delta),
       icon: MousePointerClick,
-      // Epic 12 — benchmark band overrides the accent when present.
-      accent: bandAccent(kpis.ctr.band) ?? '#00e6e6',
+      accent: '#00e6e6',
       spark: kpis.ctr.trend,
     },
     {
@@ -142,7 +140,7 @@ export const ExecutiveKPIGrid = ({ accountId, days, refreshNonce }: Props) => {
       delta: deltaString(kpis.cpl.delta),
       dir: dirFromDelta(kpis.cpl.delta, true),
       icon: Target,
-      accent: bandAccent(kpis.cpl.band) ?? '#0080ff',
+      accent: '#0080ff',
       spark: kpis.cpl.trend,
     },
   ]

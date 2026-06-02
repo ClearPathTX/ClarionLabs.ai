@@ -21,7 +21,11 @@ from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context
 from app.core.facility_context import FacilityContext, get_facility_context
 from app.services.facility_resolver import FacilityResolver, get_facility_resolver
-from app.services.facility_derivation import derive_keyword_perf_facility
+from app.services.facility_derivation import (
+    derive_keyword_perf_facility,
+    derive_search_term_perf_facility,
+    derive_conv_action_facility,
+)
 from app.models.sqlalchemy_models import (
     GoogleAdsCampaign,
     CampaignPerformance,
@@ -196,6 +200,53 @@ def _apply_facility_scope(
         return query.filter(clauses[0])
     from sqlalchemy import or_ as _or
     return query.filter(_or(*clauses))
+
+
+def _facility_campaign_ids(
+    db: Session,
+    org_id: str,
+    facility_id: Optional[str],
+    resolver: Optional[FacilityResolver] = None,
+) -> Optional[List[int]]:
+    """Resolve the set of Google campaign IDs (ints) owned by a facility.
+
+    For tables that carry `campaign_id` but no `customer_id` (e.g. the
+    search-term ML recommendation tables), the standard
+    `_apply_facility_scope` can't filter by account — so we expand the
+    facility's account set into its campaign ids via GoogleAdsCampaign and
+    union the override campaigns.
+
+    Returns:
+      - None  → all-facilities mode (caller applies no filter)
+      - [...] → the facility's campaign id list (possibly empty → caller
+                should yield zero rows)
+    """
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, org_id, facility_id, resolver=resolver
+    )
+    if facility_customer_ids is None:
+        return None
+    ids: set[int] = set()
+    if facility_customer_ids:
+        rows = (
+            db.query(GoogleAdsCampaign.campaign_id)
+            .filter(
+                GoogleAdsCampaign.organization_id == org_id,
+                GoogleAdsCampaign.customer_id.in_(facility_customer_ids),
+            )
+            .all()
+        )
+        for (cid,) in rows:
+            try:
+                ids.add(int(cid))
+            except (TypeError, ValueError):
+                continue
+    for cid in override_campaigns or []:
+        try:
+            ids.add(int(cid))
+        except (TypeError, ValueError):
+            continue
+    return list(ids)
 
 
 def _ga4_facility_sql(
@@ -554,23 +605,38 @@ async def list_campaigns(
     Epic 12 Phase 3.9 — scoped to the facility's accounts + override
     campaigns; an explicit `customer_id` query param must be one the
     facility owns or the response is empty.
+
+    Sourced from CampaignPerformance (the fact table), NOT GoogleAdsCampaign
+    (metadata): the two tables can disagree on organization_id in cloned /
+    partially-synced environments, which left the dropdown empty even though
+    the campaigns table (also CampaignPerformance-backed) showed rows. Using
+    the same source guarantees the dropdown always matches the data on screen.
+    `campaign_name`/`status`/`type` are denormalized onto CampaignPerformance.
     """
     facility_customer_ids, override_campaigns = _facility_customer_scope(
         db, tenant.org_id, fctx.facility_id, resolver=resolver
     )
-    q = db.query(GoogleAdsCampaign).filter(GoogleAdsCampaign.organization_id == tenant.org_id)
-    q = _apply_facility_scope(q, GoogleAdsCampaign, facility_customer_ids, override_campaigns)
+    q = (
+        db.query(
+            CampaignPerformance.campaign_id,
+            func.max(CampaignPerformance.campaign_name).label("campaign_name"),
+            func.max(CampaignPerformance.campaign_status).label("campaign_status"),
+            func.max(CampaignPerformance.campaign_type).label("campaign_type"),
+        )
+        .filter(CampaignPerformance.organization_id == tenant.org_id)
+    )
+    q = _apply_facility_scope(q, CampaignPerformance, facility_customer_ids, override_campaigns)
     if customer_id is not None:
-        q = q.filter(GoogleAdsCampaign.customer_id == customer_id)
-    q = q.order_by(GoogleAdsCampaign.campaign_name)
+        q = q.filter(CampaignPerformance.customer_id == customer_id)
+    q = q.group_by(CampaignPerformance.campaign_id).order_by(func.max(CampaignPerformance.campaign_name))
     return [
         CampaignOption(
-            campaign_id=str(c.campaign_id),
-            campaign_name=c.campaign_name or f"Campaign {c.campaign_id}",
-            status=c.campaign_status,
-            channel_type=c.advertising_channel_type,
+            campaign_id=str(r.campaign_id),
+            campaign_name=r.campaign_name or f"Campaign {r.campaign_id}",
+            status=r.campaign_status,
+            channel_type=r.campaign_type,
         )
-        for c in q.all()
+        for r in q.all()
     ]
 
 
@@ -578,15 +644,20 @@ async def list_campaigns(
 async def ga4_status(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
-    rows = (
+    q = (
         db.query(OrganizationGA4Account)
         .filter(
             OrganizationGA4Account.organization_id == tenant.org_id,
             OrganizationGA4Account.is_active == True,  # noqa: E712
         )
-        .all()
     )
+    # Epic 12 — when a facility is selected, only report its own GA4 properties
+    # so the "connected" state + property list match the scoped data endpoints.
+    if fctx.facility_id is not None:
+        q = q.filter(OrganizationGA4Account.facility_id == fctx.facility_id)
+    rows = q.all()
     last_sync = max((r.last_sync_at for r in rows if r.last_sync_at), default=None)
     return GA4Status(
         connected=len(rows) > 0,
@@ -715,10 +786,10 @@ async def get_kpis(
         clicks=_k("clicks"),
         impressions=_k("impressions"),
         ctr=_k("ctr", "ctr_search"),
-        cpc=_k("cpc"),
+        cpc=_k("cpc", "cpc"),
         conversions=_k("conversions"),
         cost_per_conversion=_k("cost_per_conversion", "cpa"),
-        roas=_k("roas"),
+        roas=_k("roas", "roas"),
     )
 
 
@@ -972,9 +1043,15 @@ async def get_top_campaigns(
     limit: int = Query(5),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     return _campaigns_table(
-        db, tenant, days, start_date, end_date, customer_id, None, limit, sort="spend"
+        db, tenant, days, start_date, end_date, customer_id, None, limit, sort="spend",
+        facility_customer_ids=facility_customer_ids, override_campaigns=override_campaigns,
     )
 
 
@@ -992,6 +1069,8 @@ def _campaigns_table(
     campaign_id: Optional[int],
     limit: Optional[int],
     sort: str = "spend",
+    facility_customer_ids: Optional[List[int]] = None,
+    override_campaigns: Optional[List[str]] = None,
 ) -> List[CampaignRow]:
     start, end = resolve_date_range(days, start_date, end_date)
     range_days = max(1, (end - start).days)
@@ -1032,6 +1111,10 @@ def _campaigns_table(
         perf = perf.filter(CampaignPerformance.customer_id == customer_id)
     if campaign_id is not None:
         perf = perf.filter(CampaignPerformance.campaign_id == campaign_id)
+    # Epic 12 — restrict to the current facility's customer/campaign scope.
+    perf = _apply_facility_scope(
+        perf, CampaignPerformance, facility_customer_ids, override_campaigns or []
+    )
 
     # target_roas lives on GoogleAdsCampaign
     target_roas_map = {
@@ -1093,8 +1176,16 @@ async def get_campaigns_table(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
-    return _campaigns_table(db, tenant, days, start_date, end_date, customer_id, campaign_id, None)
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    return _campaigns_table(
+        db, tenant, days, start_date, end_date, customer_id, campaign_id, None,
+        facility_customer_ids=facility_customer_ids, override_campaigns=override_campaigns,
+    )
 
 
 @router.get("/ad-groups", response_model=List[AdGroupRow])
@@ -1106,8 +1197,13 @@ async def get_ad_groups(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     q = (
         db.query(
             AdGroupPerformance.ad_group_id,
@@ -1138,6 +1234,7 @@ async def get_ad_groups(
         q = q.filter(AdGroupPerformance.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(AdGroupPerformance.campaign_id == campaign_id)
+    q = _apply_facility_scope(q, AdGroupPerformance, facility_customer_ids, override_campaigns)
 
     result = []
     for r in q.all():
@@ -1175,8 +1272,13 @@ async def get_ads(
     problem_only: bool = Query(False, description="Only return ads with >$X spend and 0 conversions"),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     q = (
         db.query(
             AdsPerformance.ad_id,
@@ -1223,6 +1325,7 @@ async def get_ads(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    q = _apply_facility_scope(q, AdsPerformance, facility_customer_ids, override_campaigns)
     q = q.order_by(desc("cost_micros")).limit(limit)
 
     result = []
@@ -1267,9 +1370,14 @@ async def get_ad_detail(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Single ad: creative metadata + windowed aggregates + per-device breakdown."""
     start, end = resolve_date_range(days, start_date, end_date)
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
 
     # Identity (latest known creative + hierarchy for this ad_id). Ads rarely
     # change creative; we take the most recent row as source-of-truth.
@@ -1286,6 +1394,15 @@ async def get_ad_detail(
         raise HTTPException(status_code=404, detail="Ad not found")
     if customer_id is not None and identity.customer_id != customer_id:
         raise HTTPException(status_code=404, detail="Ad not found")
+    # Epic 12 — a facility-scoped request must not read another facility's ad.
+    # Reject when the ad's customer isn't in the facility's account set (unless
+    # an override campaign routes it here).
+    if facility_customer_ids is not None:
+        _ok = identity.customer_id in facility_customer_ids or (
+            override_campaigns and str(identity.campaign_id) in override_campaigns
+        )
+        if not _ok:
+            raise HTTPException(status_code=404, detail="Ad not found")
 
     # Windowed aggregate metrics
     agg_q = db.query(
@@ -1370,7 +1487,12 @@ async def get_ad_strength_distribution(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     q = (
         db.query(
             AdsPerformance.ad_strength,
@@ -1386,6 +1508,7 @@ async def get_ad_strength_distribution(
         q = q.filter(AdsPerformance.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(AdsPerformance.campaign_id == campaign_id)
+    q = _apply_facility_scope(q, AdsPerformance, facility_customer_ids, override_campaigns)
     return [
         AdStrengthBucket(ad_strength=r.ad_strength or "UNKNOWN", ad_count=int(r.ad_count or 0))
         for r in q.all()
@@ -1407,6 +1530,8 @@ async def get_keywords(
     limit: int = Query(200),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
     q = (
@@ -1441,6 +1566,9 @@ async def get_keywords(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    # Epic 12 — KeywordPerformance.customer_id is String; use the keyword-aware
+    # derive helper (the int-coercing _apply_facility_scope would zero-match).
+    q = derive_keyword_perf_facility(q, fctx.facility_id, resolver)
     q = q.order_by(desc("cost_micros")).limit(limit)
 
     out: List[KeywordRow] = []
@@ -1474,6 +1602,8 @@ async def get_quality_score_distribution(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     q = (
         db.query(
@@ -1491,6 +1621,7 @@ async def get_quality_score_distribution(
         q = q.filter(KeywordPerformance.customer_id == str(customer_id))
     if campaign_id is not None:
         q = q.filter(KeywordPerformance.campaign_id == campaign_id)
+    q = derive_keyword_perf_facility(q, fctx.facility_id, resolver)
     return [
         QualityScoreBucket(quality_score=int(r.quality_score), keyword_count=int(r.kw_count or 0))
         for r in q.all()
@@ -1518,6 +1649,8 @@ async def get_search_terms(
     limit: int = Query(200),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     if ad_id is not None:
         logger.debug(
@@ -1556,6 +1689,9 @@ async def get_search_terms(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    # Epic 12 — SearchTermPerformance.customer_id is String; use the dedicated
+    # derive helper (int-coercing _apply_facility_scope would zero-match).
+    q = derive_search_term_perf_facility(q, fctx.facility_id, resolver)
     if network.upper() != "ALL":
         q = q.filter(SearchTermPerformance.ad_network_type == network.upper())
     q = q.order_by(desc("cost_micros")).limit(limit)
@@ -1594,6 +1730,8 @@ async def get_search_terms_converting(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Hero widget: top search terms by conversions (Google Ads' own conversion
@@ -1629,6 +1767,7 @@ async def get_search_terms_converting(
         q = q.filter(SearchTermPerformance.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(SearchTermPerformance.campaign_id == campaign_id)
+    q = derive_search_term_perf_facility(q, fctx.facility_id, resolver)
     q = q.order_by(desc(func.sum(SearchTermPerformance.conversions))).limit(limit)
 
     out: List[SearchTermRow] = []
@@ -1722,6 +1861,8 @@ async def get_conversion_actions(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
     q = (
@@ -1746,6 +1887,7 @@ async def get_conversion_actions(
         q = q.filter(ConversionAction.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(ConversionAction.campaign_id == campaign_id)
+    q = derive_conv_action_facility(q, fctx.facility_id, resolver)
 
     return [
         ConversionActionRow(
@@ -2238,6 +2380,8 @@ async def day_device_breakdown(
     ad_group_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Day-of-week × device performance breakdown.
 
@@ -2246,6 +2390,9 @@ async def day_device_breakdown(
     use the GA4 hourly endpoint for that.
     """
     start, end = resolve_date_range(days, start_date, end_date)
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     q = (
         db.query(
             AdGroupPerformance.day_of_week,
@@ -2268,6 +2415,7 @@ async def day_device_breakdown(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    q = _apply_facility_scope(q, AdGroupPerformance, facility_customer_ids, override_campaigns)
     return [
         DayHourCell(
             day_of_week=r.day_of_week or "UNKNOWN",
@@ -2297,6 +2445,8 @@ async def keyword_quality_score_trend(
     ad_group_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Average keyword quality score over time. Useful for spotting drift."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -2321,6 +2471,7 @@ async def keyword_quality_score_trend(
         q = q.filter(KeywordPerformance.campaign_id == campaign_id)
     if ad_group_id is not None:
         q = q.filter(KeywordPerformance.ad_group_id == ad_group_id)
+    q = derive_keyword_perf_facility(q, fctx.facility_id, resolver)
     return [
         QualityScoreTrendPoint(
             date=r.d.isoformat() if hasattr(r.d, "isoformat") else str(r.d),
@@ -2373,6 +2524,8 @@ async def search_term_recommendations(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Search terms that should be promoted to keywords. Sorted by opportunity score."""
     q = db.query(SearchTermKeywordRecommendation).filter(
@@ -2381,6 +2534,11 @@ async def search_term_recommendations(
     )
     if campaign_id is not None:
         q = q.filter(SearchTermKeywordRecommendation.campaign_id == campaign_id)
+    # Epic 12 — this table has campaign_id but no customer_id, so scope by the
+    # facility's campaign id set.
+    _fac_campaigns = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    if _fac_campaigns is not None:
+        q = q.filter(SearchTermKeywordRecommendation.campaign_id.in_(_fac_campaigns or [-1]))
     q = q.order_by(desc(SearchTermKeywordRecommendation.opportunity_score)).limit(limit)
     return [
         KeywordRecommendation(
@@ -2414,6 +2572,8 @@ async def search_term_negative_recommendations(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Search terms that should become negative keywords. Sorted by risk score."""
     q = db.query(SearchTermNegativeKeywordRecommendation).filter(
@@ -2422,6 +2582,9 @@ async def search_term_negative_recommendations(
     )
     if campaign_id is not None:
         q = q.filter(SearchTermNegativeKeywordRecommendation.campaign_id == campaign_id)
+    _fac_campaigns = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    if _fac_campaigns is not None:
+        q = q.filter(SearchTermNegativeKeywordRecommendation.campaign_id.in_(_fac_campaigns or [-1]))
     q = q.order_by(desc(SearchTermNegativeKeywordRecommendation.risk_score)).limit(limit)
     return [
         NegativeKeywordRecommendation(
@@ -2455,7 +2618,8 @@ async def search_term_negative_recommendations(
 
 
 def _patch_keyword_rec_status(
-    db: Session, tenant: TenantContext, rec_id: int, new_status: str
+    db: Session, tenant: TenantContext, rec_id: int, new_status: str,
+    facility_campaign_ids: Optional[List[int]] = None,
 ) -> SearchTermKeywordRecommendation:
     row = (
         db.query(SearchTermKeywordRecommendation)
@@ -2467,6 +2631,11 @@ def _patch_keyword_rec_status(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Recommendation not found")
+    # Epic 12 — a facility-scoped user may only mutate recs for their own
+    # campaigns. None = all-facilities (no restriction). 404 (not 403) so the
+    # response doesn't reveal the rec exists under another facility.
+    if facility_campaign_ids is not None and row.campaign_id not in facility_campaign_ids:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
     if row.status != new_status:
         row.status = new_status
         db.commit()
@@ -2475,7 +2644,8 @@ def _patch_keyword_rec_status(
 
 
 def _patch_negative_rec_status(
-    db: Session, tenant: TenantContext, rec_id: int, new_status: str
+    db: Session, tenant: TenantContext, rec_id: int, new_status: str,
+    facility_campaign_ids: Optional[List[int]] = None,
 ) -> SearchTermNegativeKeywordRecommendation:
     row = (
         db.query(SearchTermNegativeKeywordRecommendation)
@@ -2486,6 +2656,8 @@ def _patch_negative_rec_status(
         .one_or_none()
     )
     if row is None:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+    if facility_campaign_ids is not None and row.campaign_id not in facility_campaign_ids:
         raise HTTPException(status_code=404, detail="Recommendation not found")
     if row.status != new_status:
         row.status = new_status
@@ -2543,9 +2715,12 @@ async def dismiss_keyword_recommendation(
     rec_id: int,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Archive a keyword (positive) recommendation. Idempotent."""
-    row = _patch_keyword_rec_status(db, tenant, rec_id, "archived")
+    fac = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    row = _patch_keyword_rec_status(db, tenant, rec_id, "archived", facility_campaign_ids=fac)
     return _serialize_keyword_rec(row)
 
 
@@ -2557,9 +2732,12 @@ async def restore_keyword_recommendation(
     rec_id: int,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Move a previously-dismissed keyword rec back to `pending`. Idempotent."""
-    row = _patch_keyword_rec_status(db, tenant, rec_id, "pending")
+    fac = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    row = _patch_keyword_rec_status(db, tenant, rec_id, "pending", facility_campaign_ids=fac)
     return _serialize_keyword_rec(row)
 
 
@@ -2571,9 +2749,12 @@ async def dismiss_negative_recommendation(
     rec_id: int,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Archive a negative-keyword recommendation. Idempotent."""
-    row = _patch_negative_rec_status(db, tenant, rec_id, "archived")
+    fac = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    row = _patch_negative_rec_status(db, tenant, rec_id, "archived", facility_campaign_ids=fac)
     return _serialize_negative_rec(row)
 
 
@@ -2585,9 +2766,12 @@ async def restore_negative_recommendation(
     rec_id: int,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Move a previously-dismissed negative rec back to `pending`. Idempotent."""
-    row = _patch_negative_rec_status(db, tenant, rec_id, "pending")
+    fac = _facility_campaign_ids(db, tenant.org_id, fctx.facility_id, resolver)
+    row = _patch_negative_rec_status(db, tenant, rec_id, "pending", facility_campaign_ids=fac)
     return _serialize_negative_rec(row)
 
 
@@ -2620,6 +2804,8 @@ async def keyword_triggering_search_terms(
     limit: int = Query(50),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Search terms that fired for a specific keyword bid."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -2653,6 +2839,7 @@ async def keyword_triggering_search_terms(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    q = derive_search_term_perf_facility(q, fctx.facility_id, resolver)
     q = q.order_by(desc("impressions")).limit(limit)
     out: List[TriggeringSearchTermRow] = []
     for r in q.all():
@@ -2699,6 +2886,8 @@ async def search_term_matched_keywords(
     ad_group_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Keywords that matched a given search term, with aggregate metrics."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -2734,6 +2923,7 @@ async def search_term_matched_keywords(
         campaign_id=campaign_id,
         ad_group_id=ad_group_id,
     )
+    q = derive_search_term_perf_facility(q, fctx.facility_id, resolver)
     q = q.order_by(desc("impressions"))
     return [
         MatchedKeywordRow(
@@ -2782,6 +2972,8 @@ async def conversion_action_detail(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Action metadata + per-day conversion trend for a single conversion action."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -2795,6 +2987,7 @@ async def conversion_action_detail(
     )
     if customer_id is not None:
         meta_q = meta_q.filter(ConversionAction.customer_id == customer_id)
+    meta_q = derive_conv_action_facility(meta_q, fctx.facility_id, resolver)
     meta_row = meta_q.first()
     if meta_row is None:
         raise HTTPException(status_code=404, detail="Conversion action not found")
@@ -2816,6 +3009,7 @@ async def conversion_action_detail(
     )
     if customer_id is not None:
         trend_q = trend_q.filter(ConversionAction.customer_id == customer_id)
+    trend_q = derive_conv_action_facility(trend_q, fctx.facility_id, resolver)
 
     trend = [
         ConversionActionTrendPoint(
@@ -2860,6 +3054,8 @@ async def conversion_action_by_campaign(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Per-campaign attribution for a single conversion action."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -2889,6 +3085,7 @@ async def conversion_action_by_campaign(
     )
     if customer_id is not None:
         q = q.filter(ConversionAction.customer_id == customer_id)
+    q = derive_conv_action_facility(q, fctx.facility_id, resolver)
 
     return [
         ConversionActionByCampaignRow(

@@ -1,3 +1,4 @@
+import type { MetaScope } from '../scope'
 import { AudiencesSummaryStrip } from '../audiences/AudiencesSummaryStrip'
 import { AgeGenderPyramid } from '../audiences/AgeGenderPyramid'
 import { TopGeographies } from '../audiences/TopGeographies'
@@ -8,21 +9,12 @@ import { RadiusBandPanel } from '../audiences/RadiusBandPanel'
 import { AudienceDetailDrawer } from '../audiences/AudienceDetailDrawer'
 
 interface AudiencesTabProps {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
-export const AudiencesTab = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: AudiencesTabProps) => {
-  const common = { accountId, days, placement, device, refreshNonce }
+export const AudiencesTab = ({ scope, refreshNonce }: AudiencesTabProps) => {
+  const common = { scope, refreshNonce }
   return (
     <>
       <AudiencesSummaryStrip {...common} />

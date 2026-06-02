@@ -4,12 +4,10 @@ import {
   metaAdsApi,
   type DemographicPerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -30,13 +28,7 @@ interface InterestRow extends DemographicPerformance {
   usage_count?: number
 }
 
-export const InterestAffinityPanel = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const InterestAffinityPanel = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [rows, setRows] = useState<InterestRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -47,14 +39,8 @@ export const InterestAffinityPanel = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getPerformanceByInterest>[0]
     metaAdsApi
-      .getPerformanceByInterest(opts)
+      .getPerformanceByInterest({ ...scope })
       .then(r => {
         if (!cancelled) setRows(Array.isArray(r) ? (r as InterestRow[]) : [])
       })
@@ -69,7 +55,7 @@ export const InterestAffinityPanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const sorted = useMemo(() => {
     const list = rows.filter(r => r.leads > 0 || r.spend > 0)
@@ -94,7 +80,7 @@ export const InterestAffinityPanel = ({
       <div className="ma-panel-head">
         <div>
           <h3>Interest affinity</h3>
-          <p>Top 20 audience interests · {days}d</p>
+          <p>Top 20 audience interests · {scopeWindowLabel(scope)}</p>
         </div>
         <MASelect
           value={sort}

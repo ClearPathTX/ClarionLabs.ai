@@ -4,22 +4,14 @@ import {
   metaAdsApi,
   type AgeGenderHeatmap,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
-export const AgeGenderPyramid = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const AgeGenderPyramid = ({ scope, refreshNonce }: Props) => {
   const [rows, setRows] = useState<AgeGenderHeatmap[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -28,14 +20,8 @@ export const AgeGenderPyramid = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getAgeGenderHeatmap>[0]
     metaAdsApi
-      .getAgeGenderHeatmap(opts)
+      .getAgeGenderHeatmap({ ...scope })
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -50,7 +36,7 @@ export const AgeGenderPyramid = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   // The heatmap endpoint returns male_cpl + female_cpl per age group. To
   // render a pyramid, we treat the *inverse* of CPL as relative efficiency
@@ -91,7 +77,7 @@ export const AgeGenderPyramid = ({
       <div className="ma-panel-head">
         <div>
           <h3>Age × gender</h3>
-          <p>Share of efficient leads · {days}d</p>
+          <p>Share of efficient leads · {scopeWindowLabel(scope)}</p>
         </div>
         <div style={{ display: 'flex', gap: 14, fontSize: 11, color: 'var(--ink-soft)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>

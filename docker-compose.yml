@@ -110,6 +110,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_REGION=${AWS_REGION:-us-east-2}
       - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+      - META_MEDIA_DISABLED=${META_MEDIA_DISABLED:-0}
 
       # App Settings
       - ENVIRONMENT=${ENVIRONMENT:-production}
@@ -270,6 +271,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_REGION=${AWS_REGION:-us-east-2}
       - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+      - META_MEDIA_DISABLED=${META_MEDIA_DISABLED:-0}
 
       # Encryption (OAuth + PII)
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
@@ -371,6 +373,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_REGION=${AWS_REGION:-us-east-2}
       - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+      - META_MEDIA_DISABLED=${META_MEDIA_DISABLED:-0}
 
       # Encryption (OAuth + PII)
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}

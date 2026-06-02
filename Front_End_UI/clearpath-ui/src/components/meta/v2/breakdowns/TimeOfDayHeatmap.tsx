@@ -5,14 +5,12 @@ import {
 } from '../../../../services/metaAdsApi'
 import { formatCurrency, formatNumber } from '../../../../lib/utils'
 import { MASelect } from '../primitives'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 type Metric = 'spend' | 'leads' | 'cpl'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -30,10 +28,7 @@ const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
  * unlock a true 7×24 grid. Until then this is a 7-cell strip.
  */
 export const TimeOfDayHeatmap = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
 }: Props) => {
   const [rows, setRows] = useState<DayOfWeekHeatmapRow[]>([])
@@ -43,7 +38,7 @@ export const TimeOfDayHeatmap = ({
 
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setRows([])
       setLoading(false)
       return
@@ -52,10 +47,7 @@ export const TimeOfDayHeatmap = ({
     setError(null)
     metaAdsApi
       .getHourlyHeatmap({
-        account_id: accountId,
-        days,
-        placement,
-        device,
+        ...scope,
       })
       .then(data => {
         if (!cancelled) setRows(Array.isArray(data) ? data : [])
@@ -71,7 +63,7 @@ export const TimeOfDayHeatmap = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   // Aggregate rows by day-of-week regardless of creative_type (since backend
   // gives a DOW × creative_type grid; we sum to a single value per day).
@@ -113,7 +105,7 @@ export const TimeOfDayHeatmap = ({
           <div className="meta-eyebrow ma-eyebrow">TIME-OF-DAY</div>
           <h3>Day-of-week performance</h3>
           <p>
-            7-day strip · last {days} days
+            7-day strip · {scopeWindowLabel(scope)}
             {' · '}
             <span style={{ color: 'var(--warn, #f5c85d)' }}>
               hourly granularity pending backend
@@ -134,13 +126,13 @@ export const TimeOfDayHeatmap = ({
         </div>
       </div>
 
-      {!accountId && (
+      {!scope.account_id && (
         <div style={{ padding: '24px 0', color: 'var(--ink-mute, #8b95a5)', fontSize: 13, textAlign: 'center' }}>
           Select an account to view time-of-day performance
         </div>
       )}
 
-      {accountId && loading && (
+      {scope.account_id && loading && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6 }}>
           {DOW_LABELS.map(d => (
             <div
@@ -158,19 +150,19 @@ export const TimeOfDayHeatmap = ({
         </div>
       )}
 
-      {accountId && !loading && error && (
+      {scope.account_id && !loading && error && (
         <div style={{ padding: '24px 0', color: 'var(--crit, #ff8a8a)', fontSize: 13 }}>
           {error}
         </div>
       )}
 
-      {accountId && !loading && !error && rows.length === 0 && (
+      {scope.account_id && !loading && !error && rows.length === 0 && (
         <div style={{ padding: '24px 0', color: 'var(--ink-mute, #8b95a5)', fontSize: 13, textAlign: 'center' }}>
           No time-of-day data for this window.
         </div>
       )}
 
-      {accountId && !loading && !error && rows.length > 0 && (
+      {scope.account_id && !loading && !error && rows.length > 0 && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6 }}>
             {DOW_LABELS.map((day, i) => {

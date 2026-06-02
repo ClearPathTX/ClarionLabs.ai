@@ -63,7 +63,16 @@ const BRIEF_MODULES: Array<{
 ]
 
 type TakeawayMap = Partial<Record<PulseSource, TakeawaysData | null>>
-const cacheKey = (window: TakeawayWindow) => `pulse:takeaways:${window}`
+// Cache keys are per-facility. The Pulse payloads (takeaways/briefs/anomalies)
+// are facility-scoped server-side via X-Facility-Id, so the local cache must
+// be keyed by facility too — otherwise switching facilities shows the previous
+// facility's cached data until the refetch lands, and writes pollute the
+// shared key. `__all__` is the all-facilities/org-aggregate scope.
+const facScope = (facilityId: string | null) => facilityId ?? '__all__'
+const cacheKey = (window: TakeawayWindow, facilityId: string | null) =>
+  `pulse:takeaways:${facScope(facilityId)}:${window}`
+const briefsKey = (facilityId: string | null) => `pulse:briefs:${facScope(facilityId)}`
+const anomaliesKey = (facilityId: string | null) => `pulse:anomalies:${facScope(facilityId)}`
 
 export interface McPulseViewProps {
   /** Where the analyst lives — clicking an insight/action seeds it here. */
@@ -89,16 +98,16 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [activeSource, setActiveSource] = useState<PulseSource>('google_ads')
 
   const [takeaways30d, setTakeaways30d] = useState<TakeawayMap>(
-    () => readCached<TakeawayMap>(cacheKey('30d')) ?? {}
+    () => readCached<TakeawayMap>(cacheKey('30d', facilityId)) ?? {}
   )
   const [takeaways7d, setTakeaways7d] = useState<TakeawayMap>(
-    () => readCached<TakeawayMap>(cacheKey('7d')) ?? {}
+    () => readCached<TakeawayMap>(cacheKey('7d', facilityId)) ?? {}
   )
   const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
-    () => readCached<ModuleBriefsResponse>('briefs')
+    () => readCached<ModuleBriefsResponse>(briefsKey(facilityId))
   )
   const [anomalies, setAnomalies] = useState<LiveAnomaly[]>(
-    () => readCached<LiveAnomaly[]>('anomalies') ?? []
+    () => readCached<LiveAnomaly[]>(anomaliesKey(facilityId)) ?? []
   )
 
   // Brief modal — opened when the user clicks a daily-briefing card body.
@@ -112,12 +121,20 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   useEffect(() => {
     let cancelled = false
 
+    // On a facility switch, immediately swap to the new facility's cached
+    // payloads (or empties) so the UI never shows the prior facility's data
+    // while the refetch is in flight. The fetches below then refresh them.
+    setBriefs(readCached<ModuleBriefsResponse>(briefsKey(facilityId)) ?? null)
+    setAnomalies(readCached<LiveAnomaly[]>(anomaliesKey(facilityId)) ?? [])
+    setTakeaways30d(readCached<TakeawayMap>(cacheKey('30d', facilityId)) ?? {})
+    setTakeaways7d(readCached<TakeawayMap>(cacheKey('7d', facilityId)) ?? {})
+
     commandCenterApi
       .moduleBriefs()
       .then((r) => {
         if (cancelled) return
         setBriefs(r)
-        writeCached('briefs', r)
+        writeCached(briefsKey(facilityId), r)
       })
       .catch((e) => console.warn('module-briefs fetch failed', e))
 
@@ -126,7 +143,7 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
       .then((r) => {
         if (cancelled) return
         setAnomalies(r.anomalies)
-        writeCached('anomalies', r.anomalies)
+        writeCached(anomaliesKey(facilityId), r.anomalies)
       })
       .catch((e) => console.warn('anomalies fetch failed', e))
 
@@ -144,10 +161,10 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         for (const [src, data] of entries) next[src] = data
         if (w === '30d') {
           setTakeaways30d(next)
-          writeCached(cacheKey('30d'), next)
+          writeCached(cacheKey('30d', facilityId), next)
         } else {
           setTakeaways7d(next)
-          writeCached(cacheKey('7d'), next)
+          writeCached(cacheKey('7d', facilityId), next)
         }
       })
     }

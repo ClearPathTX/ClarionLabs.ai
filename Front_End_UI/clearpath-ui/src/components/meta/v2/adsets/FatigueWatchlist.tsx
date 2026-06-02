@@ -5,14 +5,10 @@ import {
   metaDashboardV2Api,
   type FatigueRow,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement filter — passed through to API calls when present. */
-  placement?: string
-  /** Device filter — passed through to API calls when present. */
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -22,7 +18,7 @@ const RISK_COLOR: Record<FatigueRow['risk'], string> = {
   low: '#6B9D3E',
 }
 
-export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
+export const FatigueWatchlist = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [rows, setRows] = useState<FatigueRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -34,9 +30,9 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
     setError(null)
     metaDashboardV2Api
       .getAdSetFatigue({
-        account_id: accountId || undefined,
+        ...scope,
         // fatigue needs 14 days to compare windows; if the user picked 7, upgrade.
-        days: Math.max(14, days),
+        days: Math.max(14, scope.days ?? 14),
         limit: 6,
       })
       .then(r => {
@@ -53,7 +49,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading) {
     return (

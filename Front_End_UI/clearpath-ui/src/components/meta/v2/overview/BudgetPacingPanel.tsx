@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Clock, AlertTriangle } from 'lucide-react'
 import { MADonut } from '../primitives'
 import { metaAdsApi, type CampaignPacingData } from '../../../../services/metaAdsApi'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
 const BUDGET_COLORS = ['#0080ff', '#00e6e6', '#a855f7', '#f5c85d']
 
-export const BudgetPacingPanel = ({ accountId, refreshNonce }: Props) => {
+export const BudgetPacingPanel = ({ scope, refreshNonce }: Props) => {
   const [rows, setRows] = useState<CampaignPacingData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -20,7 +21,7 @@ export const BudgetPacingPanel = ({ accountId, refreshNonce }: Props) => {
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getPacingData(accountId || undefined)
+      .getPacingData(scope.account_id)
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -35,7 +36,7 @@ export const BudgetPacingPanel = ({ accountId, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, refreshNonce])
+  }, [scope, refreshNonce])
 
   const stats = useMemo(() => {
     const withBudget = rows.filter(r => r.budget_amount > 0)

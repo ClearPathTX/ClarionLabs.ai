@@ -4,10 +4,10 @@ import {
   metaAdsApi,
   type DemographicPerformance,
 } from '../../../../services/metaAdsApi'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -19,7 +19,7 @@ type PerfTier = 'good' | 'ok' | 'low'
 const tierColor = (tier: PerfTier): string =>
   tier === 'good' ? 'var(--ok)' : tier === 'ok' ? 'var(--warn)' : 'var(--crit)'
 
-export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props) => {
+export const AudienceBreakdownPanel = ({ scope, refreshNonce }: Props) => {
   const [ageRows, setAgeRows] = useState<DemographicPerformance[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -29,7 +29,7 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getPerformanceByAge({ account_id: accountId || undefined, days })
+      .getPerformanceByAge({ ...scope })
       .then(rows => {
         if (!cancelled) setAgeRows(rows)
       })
@@ -44,7 +44,7 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   const { rows, median, winner, healthLabel } = useMemo(() => {
     if (ageRows.length === 0) {

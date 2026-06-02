@@ -119,7 +119,7 @@ export const ExecutiveKPIGrid = (scope: PanelProps) => {
       delta: fmtDelta(kpis.cpc.delta),
       dir: dirFromDelta(kpis.cpc.delta, true),
       icon: DollarSign,
-      accent: 'var(--accent-2)',
+      accent: bandAccent(kpis.cpc.band) ?? 'var(--accent-2)',
     },
     {
       label: 'Conversions',
@@ -146,7 +146,7 @@ export const ExecutiveKPIGrid = (scope: PanelProps) => {
       delta: fmtDelta(kpis.roas.delta),
       dir: dirFromDelta(kpis.roas.delta),
       icon: TrendingUp,
-      accent: 'var(--ok)',
+      accent: bandAccent(kpis.roas.band) ?? 'var(--ok)',
     },
   ]
 

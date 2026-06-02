@@ -5,15 +5,11 @@ import {
   type MetaCampaign,
   type TimeSeriesPoint,
 } from '../../../../services/metaAdsApi'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   campaign: MetaCampaign | null
-  /** Placement filter — passed through to API calls when present. */
-  placement?: string
-  /** Device filter — passed through to API calls when present. */
-  device?: string
   refreshNonce?: number
 }
 
@@ -29,8 +25,7 @@ const PLATFORM_COLORS: Record<string, string> = {
  * Daily spend bars + CPL line chart, scoped to a single campaign.
  */
 const CampaignTimeline = ({
-  accountId,
-  days,
+  scope,
   campaign,
   refreshNonce,
 }: Props) => {
@@ -49,9 +44,8 @@ const CampaignTimeline = ({
     setError(null)
     metaAdsApi
       .getTimeSeries({
-        account_id: accountId || undefined,
+        ...scope,
         campaign_id: campaign.campaign_id,
-        days,
       })
       .then(pts => {
         if (!cancelled) setSeries(pts)
@@ -67,7 +61,7 @@ const CampaignTimeline = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, campaign, refreshNonce])
+  }, [scope, campaign, refreshNonce])
 
   const W = 820
   const H = 260
@@ -227,8 +221,7 @@ const CampaignTimeline = ({
  * (Feed / Reels / Stories) is queryable from our current pipeline.
  */
 const PlatformSplitPanel = ({
-  accountId,
-  days,
+  scope,
   campaign,
   refreshNonce,
 }: Props) => {
@@ -240,9 +233,8 @@ const PlatformSplitPanel = ({
     setLoading(true)
     metaAdsApi
       .getPerformanceByPlatform({
-        account_id: accountId || undefined,
+        ...scope,
         campaign_id: campaign?.campaign_id,
-        days,
       })
       .then(r => {
         if (!cancelled) setRows(r)
@@ -257,7 +249,7 @@ const PlatformSplitPanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, campaign, days, refreshNonce])
+  }, [scope, campaign, refreshNonce])
 
   const total = rows.reduce((acc, r) => acc + r.spend, 0)
   const sorted = rows.slice().sort((a, b) => b.spend - a.spend)

@@ -19,6 +19,14 @@ import time
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_META_ADS_BUCKET = os.getenv("S3_META_ADS_BUCKET", "clarion-meta-ads-media")
 
+# Local kill switch. The cloned local DB references Meta media that doesn't
+# exist in the local S3 bucket, so every presign does a doomed head_object
+# round-trip. Dozens of those, run serially, block the single-worker local
+# uvicorn and make the Meta dashboard hang ("stuck loading"). Set
+# META_MEDIA_DISABLED=1 in local .env to skip S3 entirely (thumbnails just
+# render as empty). NEVER set in prod — there the bucket has the media.
+META_MEDIA_DISABLED = os.getenv("META_MEDIA_DISABLED", "0") == "1"
+
 # Presigned URL expiration (1 hour)
 PRESIGNED_URL_EXPIRY = 3600
 
@@ -79,6 +87,10 @@ def _get_presigned_url(key: str) -> Optional[str]:
     Returns:
         Presigned URL or None if object doesn't exist
     """
+    # Local kill switch: skip the doomed S3 round-trip entirely (see
+    # META_MEDIA_DISABLED note at module top).
+    if META_MEDIA_DISABLED:
+        return None
     try:
         client = get_s3_client()
 
@@ -282,7 +294,12 @@ def _get_cached_url(cache_key: str) -> Optional[str]:
     return None
 
 
-MAX_CACHE_SIZE = 100
+# Sized to hold a full Meta dashboard's image/thumbnail set (creative grids +
+# top-ads panels can reference well over 100 distinct assets across one page
+# load). At 100 the LRU evicted entries before reuse, so negative results never
+# stuck and missing images re-hit S3 every request. Each entry is a small
+# (str, float) tuple — a few thousand is negligible memory.
+MAX_CACHE_SIZE = 2000
 
 def _set_cached_url(cache_key: str, url: str) -> None:
     """Store URL in cache with TTL. Auto-prunes expired entries when cache exceeds MAX_CACHE_SIZE."""
@@ -306,10 +323,15 @@ def get_image_url_cached(account_id: str, image_hash: str) -> Optional[str]:
     """
     cache_key = f"img:{account_id}:{image_hash}"
 
-    # Check cache first
+    # Check cache first. A cached value of "" is a NEGATIVE result (object
+    # known-missing) — must short-circuit to None, NOT fall through. The old
+    # `if cached:` guard treated "" as a miss, so every missing image re-ran
+    # three head_object calls against S3 on every request. On the single-worker
+    # local server that flood wedged the whole API (Meta dashboard "stuck
+    # loading"). `is not None` correctly separates miss (None) from hit ("" or url).
     cached = _get_cached_url(cache_key)
-    if cached:
-        return cached
+    if cached is not None:
+        return cached if cached != "" else None
 
     # Try different extensions
     for ext in ['jpg', 'png', 'gif']:

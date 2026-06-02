@@ -123,24 +123,27 @@ export function USMapChart({ data, cityData = [], metric = 'leads', selectedStat
     onStateClick(selectedState === stateCode ? null : stateCode)
   }
 
-  const handleStateMouseEnter = (stateCode: string, e: React.MouseEvent) => {
+  // Always (re)resolve the hovered state's data from its own stateCode rather
+  // than spreading the previous `tooltip`. Moving the cursor across a shared
+  // border can fire the new path's onMouseMove before its onMouseEnter (and
+  // the old path's onMouseLeave), which—when handleMouseMove blindly reused
+  // the prior tooltip—left the tooltip pinned to the first state hovered.
+  const showStateTooltip = (stateCode: string, e: React.MouseEvent) => {
     const stateData = stateDataMap.get(stateCode)
     if (stateData) {
       setHoveredState(stateCode)
       setTooltip({ type: 'state', x: e.clientX, y: e.clientY, data: stateData })
+    } else {
+      // Hovering a no-data state: clear any stale tooltip from a prior state.
+      setHoveredState(null)
+      setTooltip(null)
     }
   }
 
-  const handleCityMouseEnter = (city: CityPerformance, e: React.MouseEvent) => {
+  const showCityTooltip = (city: CityPerformance, e: React.MouseEvent) => {
     const key = `${city.city_name}|${city.state}`
     setHoveredCity(key)
     setTooltip({ type: 'city', x: e.clientX, y: e.clientY, data: city })
-  }
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (tooltip) {
-      setTooltip({ ...tooltip, x: e.clientX, y: e.clientY })
-    }
   }
 
   const handleMouseLeave = () => {
@@ -177,8 +180,17 @@ export function USMapChart({ data, cityData = [], metric = 'leads', selectedStat
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden" style={{ minHeight: '300px', maxHeight: '400px' }}>
-      <svg viewBox="0 0 900 560" preserveAspectRatio="xMidYMid meet" className="w-full h-full block">
+    <div className="relative w-full">
+      {/* The SVG sizes to its own aspect ratio (900×560); no fixed max-height/
+          overflow-hidden, which previously clipped the bottom of the map and
+          the legend. aspectRatio keeps it from collapsing while letting it
+          scale with the panel width. */}
+      <svg
+        viewBox="0 0 900 560"
+        preserveAspectRatio="xMidYMid meet"
+        className="w-full block"
+        style={{ aspectRatio: '900 / 560', maxHeight: '460px' }}
+      >
         {/* Render states */}
         {geoData.map((state) => {
           const fipsCode = state.id.padStart(2, '0')
@@ -200,8 +212,8 @@ export function USMapChart({ data, cityData = [], metric = 'leads', selectedStat
               strokeWidth={isSelected ? 2.5 : isHoveredState ? 2 : 0.5}
               className="cursor-pointer transition-all duration-150"
               onClick={() => handleStateClick(stateCode)}
-              onMouseEnter={(e) => handleStateMouseEnter(stateCode, e)}
-              onMouseMove={handleMouseMove}
+              onMouseEnter={(e) => showStateTooltip(stateCode, e)}
+              onMouseMove={(e) => showStateTooltip(stateCode, e)}
               onMouseLeave={handleMouseLeave}
             />
           )
@@ -244,8 +256,8 @@ export function USMapChart({ data, cityData = [], metric = 'leads', selectedStat
                 strokeWidth={isHovered ? 2 : 1}
                 className="cursor-pointer transition-all duration-150"
                 style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))' }}
-                onMouseEnter={(e) => handleCityMouseEnter(city, e)}
-                onMouseMove={handleMouseMove}
+                onMouseEnter={(e) => showCityTooltip(city, e)}
+                onMouseMove={(e) => showCityTooltip(city, e)}
                 onMouseLeave={handleMouseLeave}
               />
               {/* City label on hover */}

@@ -793,17 +793,25 @@ async def get_campaigns(
     offset: int = Query(0, ge=0, description="Number of campaigns to skip"),
     sort_by: str = Query("spend", description="Sort by: spend, leads, cpl, impressions, clicks"),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
     try:
         account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
+        # Epic 12 — facility scope for both the insights and metadata queries.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+
         # Build base filter for insights
         insight_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             insight_filter.append(MetaAdsInsightsDaily.account_id == account_id)
+        _apply_meta_facility_scope(insight_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
 
         # OPTIMIZED: Single query to get all campaign metrics including leads
         # Fetch all insights for the period in one query
@@ -827,17 +835,17 @@ async def get_campaigns(
             campaign_metrics[cid]['leads'] += extract_leads_from_actions(row.actions)
 
         # Get campaign metadata
+        campaign_filters = [MetaAdsCampaign.organization_id == ctx.org_id]
+        if account_id:
+            campaign_filters.append(MetaAdsCampaign.account_id == account_id)
+        _apply_meta_facility_scope(campaign_filters, MetaAdsCampaign, facility_accounts, override_campaigns)
         campaign_query = db.query(
             MetaAdsCampaign.campaign_id,
             MetaAdsCampaign.name,
             MetaAdsCampaign.status,
             MetaAdsCampaign.objective,
             MetaAdsCampaign.account_id
-        ).filter(
-            MetaAdsCampaign.organization_id == ctx.org_id
-        )
-        if account_id:
-            campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
+        ).filter(*campaign_filters)
         campaigns = campaign_query.all()
 
         result = []
@@ -888,7 +896,9 @@ async def get_campaigns(
 async def get_campaign_pacing(
     account_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Budget pacing for all campaigns — shows most recent day's spend vs daily/lifetime budget.
@@ -939,6 +949,13 @@ async def get_campaign_pacing(
         }
 
         # Fetch all campaigns with budget fields
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        campaign_filters = [MetaAdsCampaign.organization_id == ctx.org_id]
+        if account_id:
+            campaign_filters.append(MetaAdsCampaign.account_id == account_id)
+        _apply_meta_facility_scope(campaign_filters, MetaAdsCampaign, facility_accounts, override_campaigns)
         campaign_query = db.query(
             MetaAdsCampaign.campaign_id,
             MetaAdsCampaign.name,
@@ -946,9 +963,7 @@ async def get_campaign_pacing(
             MetaAdsCampaign.account_id,
             MetaAdsCampaign.daily_budget,
             MetaAdsCampaign.lifetime_budget,
-        ).filter(MetaAdsCampaign.organization_id == ctx.org_id)
-        if account_id:
-            campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
+        ).filter(*campaign_filters)
         campaigns = campaign_query.all()
 
         # ABO fallback: sum ad-set budgets per campaign so campaigns using
@@ -1106,13 +1121,16 @@ async def get_top_campaigns(
     limit: int = Query(5, ge=1, le=20),
     account_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get top performing campaigns by leads.
 
     Explicitly pass None for the Query-defaulted args on `get_campaigns` — calling
     a FastAPI handler function directly bypasses dep resolution, so defaults stay
     as `Query(...)` sentinels and blow up downstream (e.g. strptime on Query).
+    Facility deps (fctx/resolver) must be threaded through for the same reason.
     """
     account_id = _strip_act(account_id)
     campaigns = await get_campaigns(
@@ -1125,6 +1143,8 @@ async def get_top_campaigns(
         sort_by="spend",
         db=db,
         ctx=ctx,
+        fctx=fctx,
+        resolver=resolver,
     )
     return sorted(campaigns, key=lambda c: c.leads, reverse=True)[:limit]
 
@@ -1138,7 +1158,9 @@ async def get_top_ads_by_leads(
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get top ads by lead count with S3 media URLs from creatives"""
     from app.services.s3_meta_media import (
@@ -1156,6 +1178,10 @@ async def get_top_ads_by_leads(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
 
         # OPTIMIZED: Fetch all insights for the period in ONE query
         all_insights = db.query(
@@ -1299,11 +1325,13 @@ async def get_top_ads_by_efficiency(
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get top ads by CPL efficiency (lowest CPL with minimum leads)"""
     account_id = _strip_act(account_id)
-    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx)
+    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx, fctx, resolver)
     efficient_ads = [a for a in ads if a.leads >= 1]
     return sorted(efficient_ads, key=lambda a: a.cpl)[:limit]
 
@@ -1317,6 +1345,8 @@ async def get_ads_by_creative(
     account_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """All ads (across the org) that share a single creative.
 
@@ -1377,6 +1407,14 @@ async def get_ads_by_creative(
         )
         if account_id:
             ad_query = ad_query.filter(MetaAdsAd.account_id == account_id)
+        # Epic 12 — restrict to the facility's ad accounts/campaigns.
+        _fac_accounts, _fac_overrides = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        _ad_scope_filters: list = []
+        _apply_meta_facility_scope(_ad_scope_filters, MetaAdsAd, _fac_accounts, _fac_overrides)
+        if _ad_scope_filters:
+            ad_query = ad_query.filter(*_ad_scope_filters)
         ads = ad_query.all()
 
         if not ads:
@@ -1621,7 +1659,9 @@ async def get_performance_by_age(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance breakdown by age group"""
     try:
@@ -1629,6 +1669,8 @@ async def get_performance_by_age(
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDemographics, _fac_accounts, _fac_overrides)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1678,7 +1720,9 @@ async def get_performance_by_gender(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance breakdown by gender"""
     try:
@@ -1686,6 +1730,8 @@ async def get_performance_by_gender(
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDemographics, _fac_accounts, _fac_overrides)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1736,7 +1782,9 @@ async def get_age_gender_heatmap(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get age x gender CPL heatmap data"""
     try:
@@ -1744,6 +1792,8 @@ async def get_age_gender_heatmap(
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDemographics, _fac_accounts, _fac_overrides)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1789,7 +1839,9 @@ async def get_performance_by_platform(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance breakdown by publisher platform (Facebook vs Instagram) derived from adset targeting config"""
     try:
@@ -1797,6 +1849,8 @@ async def get_performance_by_platform(
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDemographics, _fac_accounts, _fac_overrides)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1859,7 +1913,9 @@ async def get_day_of_week_heatmap(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Day-of-week x creative type CPL heatmap derived from daily insights + ad creative join.
     No schema changes required — DOW is extracted from existing date column.
@@ -1877,6 +1933,8 @@ async def get_day_of_week_heatmap(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         rows = (
             db.query(
@@ -1933,7 +1991,9 @@ async def get_performance_by_interest(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by interest targeting from adset targeting data.
 
@@ -1978,6 +2038,8 @@ async def get_performance_by_interest(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         insights = db.query(
             MetaAdsInsightsDaily.adset_id,
@@ -2104,7 +2166,9 @@ async def get_performance_by_location(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by location from adset targeting data"""
     try:
@@ -2144,6 +2208,8 @@ async def get_performance_by_location(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         # Get all insights for adsets with location targeting
         insights = db.query(
@@ -2200,7 +2266,9 @@ async def get_performance_by_state(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by US state for map visualization.
 
@@ -2249,6 +2317,8 @@ async def get_performance_by_state(
                 base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
             if campaign_id:
                 base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+            _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+            _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
             query = db.query(
                 MetaAdsInsightsDaily.adset_id,
@@ -2491,7 +2561,9 @@ def _get_city_targeting_with_insights(
     start,
     end,
     campaign_id: Optional[str],
-    require_coords: bool = False
+    require_coords: bool = False,
+    fctx: Optional[FacilityContext] = None,
+    resolver: Optional[FacilityResolver] = None,
 ) -> Dict[str, dict]:
     """
     Shared helper: extract city targeting from adsets, join with daily insights,
@@ -2558,6 +2630,11 @@ def _get_city_targeting_with_insights(
             base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        if fctx is not None:
+            _fac_accounts, _fac_overrides = _facility_meta_scope(
+                db, ctx.org_id, fctx.facility_id, resolver=resolver
+            )
+            _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         q = db.query(
             MetaAdsInsightsDaily.adset_id,
@@ -2617,7 +2694,9 @@ async def get_performance_by_city(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by city for map markers.
 
@@ -2627,7 +2706,7 @@ async def get_performance_by_city(
         account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
-            db, ctx, start, end, campaign_id, require_coords=True
+            db, ctx, start, end, campaign_id, require_coords=True, fctx=fctx, resolver=resolver
         )
 
         results = []
@@ -2669,7 +2748,9 @@ async def get_performance_by_radius_band(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance grouped by targeting radius band.
 
@@ -2680,7 +2761,7 @@ async def get_performance_by_radius_band(
         account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
-            db, ctx, start, end, campaign_id, require_coords=False
+            db, ctx, start, end, campaign_id, require_coords=False, fctx=fctx, resolver=resolver
         )
 
         if not city_data:
@@ -2747,7 +2828,9 @@ async def get_performance_by_dma(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get estimated performance by Designated Market Area (DMA).
 
@@ -2758,7 +2841,7 @@ async def get_performance_by_dma(
         account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
-            db, ctx, start, end, campaign_id, require_coords=False
+            db, ctx, start, end, campaign_id, require_coords=False, fctx=fctx, resolver=resolver
         )
 
         if not city_data:
@@ -2825,7 +2908,9 @@ async def get_quality_rankings(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get quality ranking distribution for ads"""
     try:
@@ -2837,6 +2922,8 @@ async def get_quality_rankings(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         # Get distinct ad_id and their latest quality_ranking
         rankings = db.query(
@@ -2886,7 +2973,9 @@ async def get_cta_performance(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by CTA type using meta_ads_creatives table"""
     try:
@@ -2898,6 +2987,8 @@ async def get_cta_performance(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+        _fac_accounts, _fac_overrides = _facility_meta_scope(db, ctx.org_id, fctx.facility_id, resolver=resolver)
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
         # Get CTA distribution per account from creatives
         cta_by_account = db.query(
@@ -2984,7 +3075,9 @@ async def get_landing_page_performance(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get performance by landing page - link_url data not yet synced from Meta API"""
     account_id = _strip_act(account_id)

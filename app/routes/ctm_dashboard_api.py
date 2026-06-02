@@ -175,12 +175,16 @@ def _base_filters(
         filters.append(func.lower(CallLevelData.source).like(f"%{client.lower()}%"))
     if facility_id is not None and db is not None:
         resolver = FacilityResolver(db, org_id, prewarmed=False)
-        numbers = resolver.get_facility_tracking_numbers(facility_id)
-        if numbers:
-            filters.append(CallLevelData.tracking_number.in_(numbers))
+        # Scope by tracking_SOURCE, not tracking_number: the Settings
+        # facility-mapper assigns CTM sources (ctm_source_facility_mappings),
+        # and call_level_data carries that source label. (Mapping by number was
+        # the wrong dimension — it ignored the Settings mappings entirely.)
+        sources = resolver.get_facility_tracking_sources(facility_id)
+        if sources:
+            filters.append(CallLevelData.tracking_source.in_(sources))
         else:
-            # Facility has no CTM numbers — zero rows, never the org's data.
-            filters.append(CallLevelData.tracking_number == "__no_ctm__")
+            # Facility has no CTM sources mapped — zero rows, never org data.
+            filters.append(CallLevelData.tracking_source == "__no_ctm__")
     return filters
 
 
@@ -291,10 +295,21 @@ async def get_ctm_kpis(
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     tz_name = _resolve_org_tz(db, org_id)
     start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    facility_id = _resolve_facility_scope(x_facility_id)
     f = _base_filters(
         start, end, org_id, resolved_client, tz_name,
-        db=db, facility_id=_resolve_facility_scope(x_facility_id),
+        db=db, facility_id=facility_id,
     )
+
+    # Whether the scoped facility actually has CTM tracking SOURCES mapped
+    # (ctm_source_facility_mappings — the dimension Settings assigns). Lets the
+    # frontend tell apart "no mappings → guide to Settings" from "mapped but no
+    # calls in this range → just empty" (the prior empty state always claimed
+    # the former). Response key stays `facility_has_ctm_numbers` for FE compat.
+    facility_has_ctm_numbers = True
+    if facility_id is not None:
+        _resolver = FacilityResolver(db, org_id, prewarmed=False)
+        facility_has_ctm_numbers = bool(_resolver.get_facility_tracking_sources(facility_id))
 
     try:
         row = db.query(
@@ -323,20 +338,31 @@ async def get_ctm_kpis(
         answer_rate = round(answered / total * 100, 1) if total > 0 else 0
         miss_rate = round(missed / total * 100, 1) if total > 0 else 0
         avg_duration_seconds = _round_or_zero(row.avg_duration)
+        qualified = int(row.qualified or 0)
+        qualified_call_rate = round(qualified / total * 100, 1) if total > 0 else 0
+        avg_ring_time_seconds = _round_or_zero(row.avg_ring_time)
 
         # Epic 12 — benchmarks. Resolve org/facility KPI bands and tag the
         # metrics that have a CTM baseline so the dashboard can color the
         # KPI cards. Best-effort — a resolver failure must not break KPIs.
-        # Maps the displayed dict keys onto the kpi_baselines ctm metric names.
+        # Each displayed key now maps to a real-key-aligned ctm baseline
+        # (answer_rate / miss_rate / avg_call_duration_seconds / ...), not the
+        # legacy connect_rate / voicemail_rate / avg_handle_time_seconds names.
         bands: dict = {}
         try:
             from app.llm.kpi_baselines import band_for, build_baseline_resolver
             _bench = build_baseline_resolver(db, org_id, _resolve_facility_scope(x_facility_id))
             bands = {
-                "answer_rate": band_for("ctm", "connect_rate", answer_rate, _bench),
-                "miss_rate": band_for("ctm", "voicemail_rate", miss_rate, _bench),
+                "answer_rate": band_for("ctm", "answer_rate", answer_rate, _bench),
+                "miss_rate": band_for("ctm", "miss_rate", miss_rate, _bench),
                 "avg_duration_seconds": band_for(
-                    "ctm", "avg_handle_time_seconds", avg_duration_seconds, _bench
+                    "ctm", "avg_call_duration_seconds", avg_duration_seconds, _bench
+                ),
+                "qualified_call_rate": band_for(
+                    "ctm", "qualified_call_rate", qualified_call_rate, _bench
+                ),
+                "avg_ring_time_seconds": band_for(
+                    "ctm", "avg_ring_time_seconds", avg_ring_time_seconds, _bench
                 ),
             }
         except Exception:  # noqa: BLE001
@@ -346,15 +372,17 @@ async def get_ctm_kpis(
             "total_calls": total,
             "answered_calls": answered,
             "missed_calls": missed,
-            "qualified_calls": int(row.qualified or 0),
+            "qualified_calls": qualified,
+            "qualified_call_rate": qualified_call_rate,
             "unique_callers": row.unique_callers or 0,
             "answer_rate": answer_rate,
             "miss_rate": miss_rate,
             "avg_duration_seconds": avg_duration_seconds,
-            "avg_ring_time_seconds": _round_or_zero(row.avg_ring_time),
+            "avg_ring_time_seconds": avg_ring_time_seconds,
             "avg_talk_time_seconds": _round_or_zero(row.avg_talk_time),
             "date_range": {"start": start.isoformat(), "end": end.isoformat()},
             "bands": bands,
+            "facility_has_ctm_numbers": facility_has_ctm_numbers,
         }
     except Exception as e:
         logger.error(f"CTM KPIs error: {e}")
@@ -704,12 +732,12 @@ def _get_agent_wait_times(
     is part of the cache key so a scoped request never serves an org-wide
     cached result. A facility with no numbers yields zero agents.
     """
-    facility_numbers: Optional[list[str]] = None
+    facility_sources: Optional[list[str]] = None
     if facility_id is not None:
         resolver = FacilityResolver(db, org_id, prewarmed=False)
-        facility_numbers = resolver.get_facility_tracking_numbers(facility_id)
-        if not facility_numbers:
-            # No numbers mapped → no calls for this facility.
+        facility_sources = resolver.get_facility_tracking_sources(facility_id)
+        if not facility_sources:
+            # No sources mapped → no calls for this facility.
             return {}
 
     cache_key = generate_cache_key(
@@ -752,7 +780,7 @@ def _get_agent_wait_times(
         FROM gaps GROUP BY agent_name
     """.format(
         client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
-        facility_filter="AND tracking_number = ANY(:facility_numbers)" if facility_numbers else "",
+        facility_filter="AND tracking_source = ANY(:facility_sources)" if facility_sources else "",
     ))
     params: dict = {
         "org_id": org_id, "outbound_pat": "%outbound%",
@@ -761,8 +789,8 @@ def _get_agent_wait_times(
     }
     if resolved_client:
         params["client_pat"] = f"%{resolved_client.lower()}%"
-    if facility_numbers:
-        params["facility_numbers"] = facility_numbers
+    if facility_sources:
+        params["facility_sources"] = facility_sources
 
     wait_rows = db.execute(wait_sql, params).fetchall()
     result = {r.agent_name: int(r.total_wait_time) for r in wait_rows}

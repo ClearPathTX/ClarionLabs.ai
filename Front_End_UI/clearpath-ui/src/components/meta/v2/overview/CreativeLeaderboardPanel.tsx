@@ -6,10 +6,10 @@ import {
   metaAdsApi,
   type MetaAd,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -18,7 +18,7 @@ const fmtCurrency = (n: number): string =>
     ? `$${(n / 1000).toFixed(1)}K`
     : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 
-export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Props) => {
+export const CreativeLeaderboardPanel = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [, setSearchParams] = useSearchParams()
   const [ads, setAds] = useState<MetaAd[]>([])
@@ -41,7 +41,7 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getTopAdsByEfficiency({ account_id: accountId || undefined, days }, 5)
+      .getTopAdsByEfficiency({ ...scope }, 5)
       .then(a => {
         if (!cancelled) setAds(a)
       })
@@ -56,14 +56,14 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   return (
     <div className="ma-panel">
       <div className="ma-panel-head">
         <div>
           <h3>Top creative</h3>
-          <p>By cost per lead · {days} days</p>
+          <p>By cost per lead · {scopeWindowLabel(scope)}</p>
         </div>
         <button
           className="ma-linkbtn"

@@ -7,6 +7,7 @@ import {
   type DMAPerformance,
   type StatePerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 /**
  * Unified audience-detail drawer.
@@ -17,10 +18,7 @@ import {
  * USStateChoropleth so drill UX is consistent across the Audiences tab.
  */
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -60,13 +58,7 @@ const Stat = ({ label, value, accent }: { label: string; value: string; accent?:
   </div>
 )
 
-export const AudienceDetailDrawer = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const AudienceDetailDrawer = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const target = drill.drawer
   const open = !!target && (target.kind === 'state' || target.kind === 'dma' || target.kind === 'interest')
@@ -77,14 +69,8 @@ export const AudienceDetailDrawer = ({
   const [loading, setLoading] = useState(false)
 
   const opts = useMemo(
-    () =>
-      ({
-        account_id: accountId || undefined,
-        days,
-        ...(placement && placement !== 'all' ? { placement } : {}),
-        ...(device && device !== 'all' ? { device } : {}),
-      }) as Parameters<typeof metaAdsApi.getStatePerformance>[0],
-    [accountId, days, placement, device],
+    () => ({ ...scope }) as Parameters<typeof metaAdsApi.getStatePerformance>[0],
+    [scope],
   )
 
   useEffect(() => {
@@ -153,13 +139,13 @@ export const AudienceDetailDrawer = ({
 
   if (target.kind === 'state') {
     title = stateRow?.state_name ?? `State ${target.id}`
-    subtitle = `${target.id} · ${days}-day window`
+    subtitle = `${target.id} · ${scopeWindowLabel(scope)}`
   } else if (target.kind === 'dma') {
     title = dmaRow?.dma_name ?? target.id
-    subtitle = `Designated Market Area · ${days}-day window${dmaRow?.is_estimated ? ' · estimated' : ''}`
+    subtitle = `Designated Market Area · ${scopeWindowLabel(scope)}${dmaRow?.is_estimated ? ' · estimated' : ''}`
   } else if (target.kind === 'interest') {
     title = interestRow?.segment ?? target.id
-    subtitle = `Interest segment · ${days}-day window`
+    subtitle = `Interest segment · ${scopeWindowLabel(scope)}`
   }
 
   return (

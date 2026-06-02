@@ -7,14 +7,10 @@ import {
 } from '../../../../services/metaDashboardV2Api'
 import { metaAdsApi, type MetaAd } from '../../../../services/metaAdsApi'
 import { useDrillState } from '../primitives'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  /** Placement filter — passed through to API calls when present. */
-  placement?: string
-  /** Device filter — passed through to API calls when present. */
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -54,13 +50,7 @@ const PACING_COLOR: Record<string, string> = {
   na: 'var(--ink-mute)',
 }
 
-export const AdSetsManagerTable = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const AdSetsManagerTable = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const focusedAdsetId = drill.focus.adset
 
@@ -79,7 +69,7 @@ export const AdSetsManagerTable = ({
     setError(null)
     setAdsByAdset({})
     metaDashboardV2Api
-      .getAdSets({ account_id: accountId || undefined, days, limit: 100 })
+      .getAdSets({ ...scope, limit: 100 })
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -94,7 +84,7 @@ export const AdSetsManagerTable = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   // When an `?focus_adset=X` param arrives (cross-tab nav from Campaigns),
   // expand that row + scroll to it once the list has loaded.
@@ -122,12 +112,7 @@ export const AdSetsManagerTable = ({
         return ns
       })
       metaAdsApi
-        .getAdsForAdSet(adsetId, {
-          account_id: accountId || undefined,
-          days,
-          placement: placement && placement !== 'all' ? placement : undefined,
-          device: device && device !== 'all' ? device : undefined,
-        })
+        .getAdsForAdSet(adsetId, { ...scope })
         .then(ads => {
           setAdsByAdset(prev => ({ ...prev, [adsetId]: ads }))
         })

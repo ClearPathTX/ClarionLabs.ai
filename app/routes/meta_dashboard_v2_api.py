@@ -36,7 +36,10 @@ from app.models.sqlalchemy_models import (
     MetaAdsCampaign,
     MetaAdsInsightsDaily,
 )
-from app.routes.meta_api import _strip_act
+from app.routes.meta_api import _strip_act, _facility_meta_scope, _apply_meta_facility_scope
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
+from app.services.facility_derivation import derive_meta_leads_facility
 
 router = APIRouter(prefix="/meta/dashboard", tags=["Meta Ads Dashboard V2"])
 
@@ -72,7 +75,7 @@ class InsightCard(BaseModel):
     title: str
     description: str
     tags: List[str]
-    cta_label: str
+    cta_label: Optional[str] = None  # None → no action button (e.g. info-only notes)
     cta_action: Optional[str] = None  # free-form route/action hint
 
 
@@ -80,7 +83,20 @@ class InsightCard(BaseModel):
 # Helpers
 # =============================================================================
 
-def _date_range(days: int) -> tuple[datetime, datetime]:
+def _date_range(
+    days: int,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> tuple[datetime, datetime]:
+    """Resolve the query window. An explicit start_date+end_date (YYYY-MM-DD)
+    wins over the rolling `days` lookback — lets the dashboard's "Custom range"
+    and "All time" selections reach these endpoints (Epic 12 date-range follow-up).
+    """
+    if start_date and end_date:
+        return (
+            datetime.strptime(start_date, "%Y-%m-%d"),
+            datetime.strptime(end_date, "%Y-%m-%d"),
+        )
     end = datetime.utcnow()
     start = end - timedelta(days=days)
     return start, end
@@ -101,13 +117,21 @@ def _campaign_metrics(
     org_id: str,
     account_id: Optional[str],
     days: int,
+    facility_accounts: Optional[list] = None,
+    override_campaigns: Optional[list] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> list[dict]:
     """Aggregate spend / leads / impressions / freq per campaign for the window.
 
     Returns one dict per campaign with the raw numbers plus the MetaAdsCampaign's
     daily_budget so we can compute pacing in the caller.
+
+    Epic 12 — `facility_accounts`/`override_campaigns` (from `_facility_meta_scope`)
+    narrow the rows to the current facility. None = all-facilities (no filter).
+    `start_date`/`end_date` override the rolling `days` window when supplied.
     """
-    start, end = _date_range(days)
+    start, end = _date_range(days, start_date, end_date)
 
     filters = [
         MetaAdsInsightsDaily.organization_id == org_id,
@@ -115,6 +139,7 @@ def _campaign_metrics(
     ]
     if account_id:
         filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    _apply_meta_facility_scope(filters, MetaAdsInsightsDaily, facility_accounts, override_campaigns or [])
 
     rows = (
         db.query(
@@ -235,10 +260,14 @@ def _campaign_metrics(
 
 @router.get("/health", response_model=HealthResponse)
 async def get_account_health(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Composite account health score (0-100).
 
@@ -250,7 +279,8 @@ async def get_account_health(
     - **ROAS consistency**: 100 - coefficient of variation × 100 of per-campaign CPL.
     """
     account_id = _strip_act(account_id)
-    campaigns = _campaign_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    campaigns = _campaign_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
 
     if not campaigns:
         return HealthResponse(
@@ -363,11 +393,15 @@ async def get_account_health(
 
 @router.get("/insights", response_model=List[InsightCard])
 async def get_dashboard_insights(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     limit: int = Query(6, ge=1, le=20),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Rule-based action cards ranked by financial impact.
 
@@ -379,7 +413,8 @@ async def get_dashboard_insights(
     - **no_recent_data** (info): account has no insights in the last 3 days.
     """
     account_id = _strip_act(account_id)
-    campaigns = _campaign_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    campaigns = _campaign_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
     insights: List[InsightCard] = []
 
     if not campaigns:
@@ -406,7 +441,7 @@ async def get_dashboard_insights(
             )
 
     # 2) High-frequency ad sets
-    start, end = _date_range(days)
+    start, end = _date_range(days, start_date, end_date)
     freq_rows = (
         db.query(
             MetaAdsInsightsDaily.adset_id,
@@ -540,16 +575,25 @@ async def get_dashboard_insights(
         )
     else:
         stale_days = (datetime.utcnow() - latest).days if isinstance(latest, datetime) else (datetime.utcnow().date() - latest).days
-        if stale_days >= 3:
+        # Only surface a data-freshness note when the lag is large enough to
+        # actually affect decisions (≥7d). Keep the copy user-facing — describe
+        # impact, not internal pipeline/worker/OAuth mechanics, which are an
+        # ops concern the end user can't act on. (Was nagging every account on
+        # the cloned/stale dev DB with "verify the worker is running".)
+        if stale_days >= 7:
+            last_str = latest.strftime("%b %-d") if hasattr(latest, "strftime") else str(latest)
             insights.append(
                 InsightCard(
                     kind="info",
                     icon="flag-triangle-right",
-                    title=f"Insights data is {stale_days} days stale",
-                    description="The Meta Ads Pipeline normally syncs daily. Verify that the worker is running and the OAuth token is valid.",
-                    tags=["Sync", f"{stale_days}d stale"],
-                    cta_label="Investigate",
-                    cta_action="connection:meta",
+                    title="Recent data may be incomplete",
+                    description=(
+                        f"The latest Meta Ads data is from {last_str}. Figures for the "
+                        "most recent days may be incomplete while reporting catches up."
+                    ),
+                    tags=["Data freshness", f"through {last_str}"],
+                    cta_label=None,
+                    cta_action=None,
                 )
             )
 
@@ -664,18 +708,25 @@ def _adset_metrics(
     org_id: str,
     account_id: Optional[str],
     days: int,
+    facility_accounts: Optional[list] = None,
+    override_campaigns: Optional[list] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> list[dict]:
     """Aggregate per-ad-set metrics for the window, joined to MetaAdsAdSet.
 
     Returns a list of dicts sorted by spend desc.
+    Epic 12 — facility scope via `_apply_meta_facility_scope` (None = all).
+    `start_date`/`end_date` override the rolling `days` window when supplied.
     """
-    start, end = _date_range(days)
+    start, end = _date_range(days, start_date, end_date)
     filters = [
         MetaAdsInsightsDaily.organization_id == org_id,
         MetaAdsInsightsDaily.date.between(start, end),
     ]
     if account_id:
         filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    _apply_meta_facility_scope(filters, MetaAdsInsightsDaily, facility_accounts, override_campaigns or [])
 
     rows = (
         db.query(
@@ -873,13 +924,18 @@ def _adset_metrics(
 
 @router.get("/ad-sets/summary", response_model=AdSetSummaryResponse)
 async def get_ad_set_summary(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     account_id = _strip_act(account_id)
-    rows = _adset_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    rows = _adset_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
 
     done = active = limited = paused = 0
     for r in rows:
@@ -928,15 +984,20 @@ async def get_ad_set_summary(
 
 @router.get("/ad-sets", response_model=List[AdSetRow])
 async def get_ad_sets(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     account_id = _strip_act(account_id)
-    rows = _adset_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    rows = _adset_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
     if campaign_id:
         rows = [r for r in rows if r["campaign_id"] == campaign_id]
     return [
@@ -968,11 +1029,15 @@ async def get_ad_sets(
 
 @router.get("/ad-sets/fatigue", response_model=List[FatigueRow])
 async def get_ad_set_fatigue(
-    days: int = Query(30, ge=14, le=90),
+    days: int = Query(30, ge=14, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=40),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Ad sets most at risk of saturation.
 
@@ -985,7 +1050,8 @@ async def get_ad_set_fatigue(
              low  otherwise
     """
     account_id = _strip_act(account_id)
-    base = _adset_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    base = _adset_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
     if not base:
         return []
 
@@ -1104,11 +1170,15 @@ async def get_ad_set_fatigue(
 
 @router.get("/ad-sets/budget-pacing", response_model=List[BudgetPacingRow])
 async def get_ad_set_budget_pacing(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     limit: int = Query(8, ge=1, le=40),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """ABO ad sets ranked by budget pacing risk.
 
@@ -1124,7 +1194,8 @@ async def get_ad_set_budget_pacing(
     the panel hides itself frontend-side.
     """
     account_id = _strip_act(account_id)
-    base = _adset_metrics(db, tenant.org_id, account_id, days)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    base = _adset_metrics(db, tenant.org_id, account_id, days, _fac_accounts, _fac_overrides, start_date, end_date)
     if not base:
         return []
 
@@ -1214,10 +1285,14 @@ async def get_ad_set_budget_pacing(
 @router.get("/ad-sets/frequency-heatmap", response_model=FrequencyHeatmap)
 async def get_frequency_heatmap(
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     top_n: int = Query(7, ge=3, le=15),
     days: int = Query(10, ge=5, le=30),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Top N ad sets × last `days` days frequency heatmap.
 
@@ -1236,6 +1311,8 @@ async def get_frequency_heatmap(
     ]
     if account_id:
         filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    _apply_meta_facility_scope(filters, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
     # Rank ad sets by total spend in window to pick the top N
     ranked = db.query(
@@ -1328,10 +1405,14 @@ class RotationHealth(BaseModel):
 
 @router.get("/ads/format-mix", response_model=List[FormatMixRow])
 async def get_ads_format_mix(
-    days: int = Query(30, ge=7, le=90),
+    days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Spend / CPL / CTR grouped by ad media_type.
 
@@ -1339,7 +1420,7 @@ async def get_ads_format_mix(
     from the object_story_spec structure when media_type is missing.
     """
     account_id = _strip_act(account_id)
-    start, end = _date_range(days)
+    start, end = _date_range(days, start_date, end_date)
 
     filters = [
         MetaAdsInsightsDaily.organization_id == tenant.org_id,
@@ -1347,6 +1428,8 @@ async def get_ads_format_mix(
     ]
     if account_id:
         filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    _apply_meta_facility_scope(filters, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
     rows = (
         db.query(
@@ -1415,10 +1498,14 @@ async def get_ads_format_mix(
 
 @router.get("/ads/rotation-health", response_model=RotationHealth)
 async def get_ads_rotation_health(
-    days: int = Query(30, ge=14, le=120),
+    days: int = Query(30, ge=14, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Classify ads by creative age.
 
@@ -1428,7 +1515,7 @@ async def get_ads_rotation_health(
       preceding 7 days
     """
     account_id = _strip_act(account_id)
-    start, end = _date_range(days)
+    start, end = _date_range(days, start_date, end_date)
     now = end
 
     filters = [
@@ -1437,6 +1524,8 @@ async def get_ads_rotation_health(
     ]
     if account_id:
         filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    _fac_accounts, _fac_overrides = _facility_meta_scope(db, tenant.org_id, fctx.facility_id, resolver=resolver)
+    _apply_meta_facility_scope(filters, MetaAdsInsightsDaily, _fac_accounts, _fac_overrides)
 
     # First-insight date per ad
     first_rows = db.query(
@@ -1523,18 +1612,23 @@ async def get_leads_summary(
     days: int = Query(30, ge=1, le=365),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Lead pipeline stage counts over the last `days`."""
     from app.models.sqlalchemy_models import OrganizationMetaLead
 
     start = datetime.utcnow() - timedelta(days=days)
-    rows = db.query(
+    lead_q = db.query(
         OrganizationMetaLead.status,
         func.count(OrganizationMetaLead.id).label("count"),
     ).filter(
         OrganizationMetaLead.organization_id == tenant.org_id,
         OrganizationMetaLead.created_at >= start,
-    ).group_by(OrganizationMetaLead.status).all()
+    )
+    # Epic 12 — scope leads to the facility's campaigns.
+    lead_q = derive_meta_leads_facility(lead_q, fctx.facility_id, resolver)
+    rows = lead_q.group_by(OrganizationMetaLead.status).all()
 
     counts = {r.status: int(r.count or 0) for r in rows}
     new_count = counts.get("new", 0) + counts.get("contacted", 0)
@@ -1556,9 +1650,13 @@ async def get_leads_summary(
 async def get_leads_source_attribution(
     days: int = Query(30, ge=7, le=365),
     account_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     limit: int = Query(8, ge=1, le=20),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Top Meta-attributed campaigns ranked by lead count, with qualified+admitted depth.
 
@@ -1569,7 +1667,7 @@ async def get_leads_source_attribution(
 
     start = datetime.utcnow() - timedelta(days=days)
 
-    lead_rows = (
+    lead_q = (
         db.query(
             OrganizationMetaLead.campaign_id,
             OrganizationMetaLead.campaign_name,
@@ -1586,8 +1684,10 @@ async def get_leads_source_attribution(
             OrganizationMetaLead.campaign_name,
             OrganizationMetaLead.status,
         )
-        .all()
     )
+    # Epic 12 — scope leads to the facility's campaigns.
+    lead_q = derive_meta_leads_facility(lead_q, fctx.facility_id, resolver)
+    lead_rows = lead_q.all()
 
     # Fold into per-campaign counts
     by_campaign: dict[str, dict] = {}

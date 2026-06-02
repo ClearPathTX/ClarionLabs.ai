@@ -5,10 +5,10 @@ import {
   metaDashboardV2Api,
   type BudgetPacingRow,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -35,7 +35,7 @@ const fmtBudget = (cents: number, perDay: boolean): string => {
   return perDay ? `${formatted}/d` : formatted
 }
 
-export const BudgetPacingWatchlist = ({ accountId, days, refreshNonce }: Props) => {
+export const BudgetPacingWatchlist = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [rows, setRows] = useState<BudgetPacingRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -47,8 +47,7 @@ export const BudgetPacingWatchlist = ({ accountId, days, refreshNonce }: Props) 
     setError(null)
     metaDashboardV2Api
       .getAdSetBudgetPacing({
-        account_id: accountId || undefined,
-        days,
+        ...scope,
         limit: 8,
       })
       .then(r => {
@@ -65,7 +64,7 @@ export const BudgetPacingWatchlist = ({ accountId, days, refreshNonce }: Props) 
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   // For CBO-only orgs the endpoint returns []. Hide the entire panel rather
   // than render an empty-state — there's nothing useful to say.

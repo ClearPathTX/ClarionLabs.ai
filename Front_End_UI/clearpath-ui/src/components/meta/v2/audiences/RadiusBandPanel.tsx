@@ -3,12 +3,10 @@ import {
   metaAdsApi,
   type RadiusBandPerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -28,13 +26,7 @@ const BAND_DISPLAY: Record<string, string> = {
   '50+mi': '50+ mi',
 }
 
-export const RadiusBandPanel = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const RadiusBandPanel = ({ scope, refreshNonce }: Props) => {
   const [rows, setRows] = useState<RadiusBandPerformance[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -43,14 +35,8 @@ export const RadiusBandPanel = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getRadiusBandPerformance>[0]
     metaAdsApi
-      .getRadiusBandPerformance(opts)
+      .getRadiusBandPerformance({ ...scope })
       .then(r => {
         if (!cancelled) setRows(Array.isArray(r) ? r : [])
       })
@@ -65,7 +51,7 @@ export const RadiusBandPanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const ordered = useMemo(() => {
     return rows.slice().sort((a, b) => (a.band_min ?? 0) - (b.band_min ?? 0))
@@ -85,7 +71,7 @@ export const RadiusBandPanel = ({
       <div className="ma-panel-head">
         <div>
           <h3>Geo radius bands</h3>
-          <p>Leads + spend by distance from facility · {days}d</p>
+          <p>Leads + spend by distance from facility · {scopeWindowLabel(scope)}</p>
         </div>
         <div
           style={{

@@ -3,9 +3,10 @@ import {
   metaDashboardV2Api,
   type FrequencyHeatmap,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -39,7 +40,7 @@ const fmtDay = (iso: string): string => {
   }
 }
 
-export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
+export const FrequencyHeatmapPanel = ({ scope, refreshNonce }: Props) => {
   const [data, setData] = useState<FrequencyHeatmap | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -50,7 +51,7 @@ export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
     setError(null)
     metaDashboardV2Api
       .getFrequencyHeatmap({
-        account_id: accountId || undefined,
+        account_id: scope.account_id,
         top_n: 7,
         days: 10,
       })
@@ -68,7 +69,7 @@ export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, refreshNonce])
+  }, [scope, refreshNonce])
 
   return (
     <div className="ma-panel">

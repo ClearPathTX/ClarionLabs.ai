@@ -40,6 +40,7 @@ import { GlobalNav } from '../components/navigation/GlobalNav'
 import { useFacilityFilter } from '../hooks/useFacilityFilter'
 import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
 import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
+import { FilterSelect } from '../components/ui/FilterSelect'
 import { ctmDashboardApi } from '../services/ctmDashboardApi'
 import { bandAccent } from '../utils/benchmarkBand'
 import type {
@@ -863,19 +864,19 @@ export const CTMDashboard = () => {
           sub={`${callTotal.toLocaleString()} total calls`}
         />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <select
+          <FilterSelect
             value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setCallPage(1) }}
-            className="ctm-select"
-            style={{ maxWidth: 160 }}
-          >
-            <option value="">All Statuses</option>
-            <option value="answered">Answered</option>
-            <option value="no answer">No Answer</option>
-            <option value="hangup">Hangup</option>
-            <option value="busy">Busy</option>
-            <option value="canceled">Canceled</option>
-          </select>
+            onChange={(v) => { setStatusFilter(v); setCallPage(1) }}
+            ariaLabel="Call status filter"
+            options={[
+              { value: '', label: 'All Statuses' },
+              { value: 'answered', label: 'Answered' },
+              { value: 'no answer', label: 'No Answer' },
+              { value: 'hangup', label: 'Hangup' },
+              { value: 'busy', label: 'Busy' },
+              { value: 'canceled', label: 'Canceled' },
+            ]}
+          />
           <button
             type="button"
             onClick={() => loadCallLog(callPage)}
@@ -1007,81 +1008,11 @@ export const CTMDashboard = () => {
 
   return (
     <div className="ctm-v2">
-      <GlobalNav
-        actions={
-          <>
-            {/* Client selector */}
-            {clients.length > 0 && (
-              <select
-                value={selectedClient}
-                onChange={(e) => setSelectedClient(e.target.value)}
-                className="ctm-select"
-              >
-                <option value="">All Clients</option>
-                {clients.map((c) => (
-                  <option key={c.client} value={c.client}>{c.client}</option>
-                ))}
-              </select>
-            )}
+      {/* GlobalNav carries only the module title — matches Meta/Google, which
+          keep all filters out of the top bar. */}
+      <GlobalNav module={{ title: 'Call Tracking', path: '/ctm-dashboard' }} />
 
-            {/* Date range */}
-            <select
-              value={isCustom ? 'custom' : String(days)}
-              onChange={(e) => handleDateChange(e.target.value)}
-              className="ctm-select"
-            >
-              <option value="7">Last 7 days</option>
-              <option value="14">Last 14 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="60">Last 60 days</option>
-              <option value="90">Last 90 days</option>
-              <option value="custom">Custom range</option>
-            </select>
-
-            {isCustom && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <input
-                  type="date"
-                  value={customStart}
-                  min="2020-01-01"
-                  max="2030-12-31"
-                  onChange={(e) => handleCustomStartChange(e.target.value)}
-                  className="ctm-date-input"
-                />
-                <span className="ctm-date-arrow">→</span>
-                <input
-                  type="date"
-                  value={customEnd}
-                  min="2020-01-01"
-                  max="2030-12-31"
-                  onChange={(e) => handleCustomEndChange(e.target.value)}
-                  className="ctm-date-input"
-                />
-                <button
-                  type="button"
-                  onClick={applyCustomRange}
-                  disabled={!customStart || !customEnd}
-                  className="ctm-btn-apply"
-                >
-                  Apply
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => loadAll(true)}
-              disabled={refreshing}
-              className="ctm-icon-btn"
-              title="Refresh"
-            >
-              <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
-            </button>
-          </>
-        }
-      />
-
-      {/* Sub-header — Tabs */}
+      {/* Sub-header — Tabs + facility picker (mirrors .ma-subnav) */}
       <div className="ctm-subnav">
         <div className="ctm-subnav-inner">
           <div className="ctm-tabs">
@@ -1111,6 +1042,81 @@ export const CTMDashboard = () => {
         </div>
       </div>
 
+      {/* Filter bar — client / date range / custom range + Refresh.
+          Mirrors Meta's .ma-filters: a dedicated row below the tabs rather
+          than crammed into the global nav. */}
+      <div className="ctm-filters">
+        <div className="ctm-filters-inner">
+          {clients.length > 0 && (
+            <FilterSelect
+              value={selectedClient}
+              onChange={setSelectedClient}
+              ariaLabel="Client filter"
+              options={[
+                { value: '', label: 'All Clients' },
+                ...clients.map((c) => ({ value: c.client, label: c.client })),
+              ]}
+            />
+          )}
+
+          <FilterSelect
+            value={isCustom ? 'custom' : String(days)}
+            onChange={handleDateChange}
+            ariaLabel="Date range"
+            options={[
+              { value: '7', label: 'Last 7 days' },
+              { value: '14', label: 'Last 14 days' },
+              { value: '30', label: 'Last 30 days' },
+              { value: '60', label: 'Last 60 days' },
+              { value: '90', label: 'Last 90 days' },
+              { value: 'custom', label: 'Custom range' },
+            ]}
+          />
+
+          {isCustom && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input
+                type="date"
+                value={customStart}
+                min="2020-01-01"
+                max="2030-12-31"
+                onChange={(e) => handleCustomStartChange(e.target.value)}
+                className="ctm-date-input"
+              />
+              <span className="ctm-date-arrow">→</span>
+              <input
+                type="date"
+                value={customEnd}
+                min="2020-01-01"
+                max="2030-12-31"
+                onChange={(e) => handleCustomEndChange(e.target.value)}
+                className="ctm-date-input"
+              />
+              <button
+                type="button"
+                onClick={applyCustomRange}
+                disabled={!customStart || !customEnd}
+                className="ctm-btn-apply"
+              >
+                Apply
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => loadAll(true)}
+            disabled={refreshing}
+            className="ctm-btn ctm-btn-primary"
+            style={{ marginLeft: 'auto' }}
+            title="Refresh"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
       {/* Body */}
       <div className="ctm-page">
         {/* Error */}
@@ -1129,11 +1135,12 @@ export const CTMDashboard = () => {
             <div className="ctm-skeleton" style={{ height: 256 }} />
           </div>
         ) : isSpecificFacility && kpis != null && kpis.total_calls === 0 ? (
-          /* Epic 12 Phase C — a specific facility is selected but it has zero
-           * calls in range. The most common cause is no CTM tracking numbers
-           * mapped to this facility (the backend short-circuits to zero rows
-           * rather than leaking the org's calls). Guide the user to the
-           * mapping screen instead of showing a bare empty dashboard. */
+          /* Epic 12 Phase C — a specific facility is selected with zero calls
+           * in range. Two distinct causes, distinguished by
+           * `facility_has_ctm_numbers` so we don't mislead:
+           *   - numbers NOT mapped → actionable: guide to the mapping screen.
+           *   - numbers mapped, just no calls in this window → neutral empty
+           *     state; telling them to "map numbers" would be wrong.        */
           <div className="ctm-panel" style={{ textAlign: 'center', padding: '48px 24px' }}>
             <div
               style={{
@@ -1148,21 +1155,30 @@ export const CTMDashboard = () => {
             <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
               No call data for {facilityFilter.effectiveLabel}
             </h3>
-            <p style={{ margin: '0 auto 20px', maxWidth: 440, color: 'var(--ink-mute)', fontSize: 13, lineHeight: 1.5 }}>
-              This facility has no CTM tracking numbers mapped to it, so there are
-              no calls to show. Map its tracking numbers in Settings to populate
-              this dashboard.
-            </p>
-            <button
-              type="button"
-              className="ctm-btn-apply"
-              onClick={() => {
-                const isSaas = window.location.pathname.startsWith('/saas/')
-                navigate(isSaas ? '/saas/settings?tab=facilities' : '/settings?tab=facilities')
-              }}
-            >
-              Map tracking numbers
-            </button>
+            {kpis.facility_has_ctm_numbers === false ? (
+              <>
+                <p style={{ margin: '0 auto 20px', maxWidth: 440, color: 'var(--ink-mute)', fontSize: 13, lineHeight: 1.5 }}>
+                  This facility has no CTM tracking numbers mapped to it, so there
+                  are no calls to show. Map its tracking numbers in Settings to
+                  populate this dashboard.
+                </p>
+                <button
+                  type="button"
+                  className="ctm-btn-apply"
+                  onClick={() => {
+                    const isSaas = window.location.pathname.startsWith('/saas/')
+                    navigate(isSaas ? '/saas/settings?tab=facilities' : '/settings?tab=facilities')
+                  }}
+                >
+                  Map tracking numbers
+                </button>
+              </>
+            ) : (
+              <p style={{ margin: '0 auto', maxWidth: 440, color: 'var(--ink-mute)', fontSize: 13, lineHeight: 1.5 }}>
+                No calls were tracked for this facility in the selected date
+                range. Try widening the range or switching facilities.
+              </p>
+            )}
           </div>
         ) : (
           <>
@@ -1194,9 +1210,9 @@ export const CTMDashboard = () => {
                 <KPICard
                   label="Qualified (2m+)"
                   value={kpis.qualified_calls.toLocaleString()}
-                  sub="Answered & ≥2 min"
+                  sub={`${kpis.qualified_call_rate}% qualified`}
                   icon={Target}
-                  accent="var(--accent-2)"
+                  accent={bandAccent(kpis.bands?.qualified_call_rate) ?? 'var(--accent-2)'}
                 />
                 <KPICard
                   label="Unique Callers"
@@ -1224,7 +1240,7 @@ export const CTMDashboard = () => {
                   value={fmtDuration(kpis.avg_ring_time_seconds)}
                   sub="All inbound calls"
                   icon={Zap}
-                  accent="var(--warn)"
+                  accent={bandAccent(kpis.bands?.avg_ring_time_seconds) ?? 'var(--warn)'}
                 />
                 <div className="ctm-kpi-daterange">
                   <div className="ctm-kpi-daterange-icon">

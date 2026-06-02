@@ -14,12 +14,10 @@ import {
   type VideoRetentionResponse,
 } from '../../../../services/metaAdsApi'
 import { MASelect } from '../primitives'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -33,10 +31,7 @@ interface Props {
  * "Thruplay".
  */
 export const VideoRetentionCurve = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
 }: Props) => {
   const [ads, setAds] = useState<MetaAd[]>([])
@@ -49,14 +44,14 @@ export const VideoRetentionCurve = ({
   // Fetch the top ads to populate the picker.
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setAds([])
       setAdsLoading(false)
       return
     }
     setAdsLoading(true)
     metaAdsApi
-      .getTopAdsByLeads({ account_id: accountId, days, placement, device }, 25)
+      .getTopAdsByLeads({ ...scope }, 25)
       .then(data => {
         if (cancelled) return
         const list = Array.isArray(data) ? data : []
@@ -84,12 +79,12 @@ export const VideoRetentionCurve = ({
     }
     // selectedAd intentionally not in deps — we only auto-pick on first load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   // Fetch retention curve for the chosen ad (or aggregate).
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setRetention(null)
       setLoading(false)
       return
@@ -98,10 +93,7 @@ export const VideoRetentionCurve = ({
     setError(null)
     metaAdsApi
       .getVideoRetention({
-        account_id: accountId,
-        days,
-        placement,
-        device,
+        ...scope,
         ad_id: selectedAd || undefined,
       })
       .then(data => {
@@ -118,7 +110,7 @@ export const VideoRetentionCurve = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, selectedAd, refreshNonce])
+  }, [scope, selectedAd, refreshNonce])
 
   const chartData = useMemo(() => {
     if (!retention?.curve) return []
@@ -152,7 +144,7 @@ export const VideoRetentionCurve = ({
           <div className="meta-eyebrow ma-eyebrow">VIDEO RETENTION</div>
           <h3>Viewer drop-off curve</h3>
           <p>
-            % of impressions retained at each milestone · last {days} days
+            % of impressions retained at each milestone · {scopeWindowLabel(scope)}
             {totalImpressions > 0 && (
               <> · {totalImpressions.toLocaleString()} impressions</>
             )}
@@ -168,32 +160,32 @@ export const VideoRetentionCurve = ({
         </div>
       </div>
 
-      {!accountId && (
+      {!scope.account_id && (
         <div style={{ height: 220, display: 'grid', placeItems: 'center', color: 'var(--ink-mute, #8b95a5)', fontSize: 13 }}>
           Select an account to view video retention
         </div>
       )}
 
-      {accountId && (loading || adsLoading) && (
+      {scope.account_id && (loading || adsLoading) && (
         <div style={{ height: 220, display: 'grid', placeItems: 'center', color: 'var(--ink-mute, #8b95a5)', fontSize: 13 }}>
           Loading retention curve…
         </div>
       )}
 
-      {accountId && !loading && error && (
+      {scope.account_id && !loading && error && (
         <div style={{ height: 220, display: 'grid', placeItems: 'center', color: 'var(--crit, #ff8a8a)', fontSize: 13 }}>
           {error}
         </div>
       )}
 
-      {accountId && !loading && !error && noVideoData && (
+      {scope.account_id && !loading && !error && noVideoData && (
         <div style={{ height: 220, display: 'grid', placeItems: 'center', color: 'var(--ink-mute, #8b95a5)', fontSize: 13, textAlign: 'center', padding: '0 24px' }}>
           No video impressions in this window. The selected ad may be image/carousel only,
           or the date range has no video plays.
         </div>
       )}
 
-      {accountId && !loading && !error && chartData.length > 0 && retention && retention.impressions > 0 && (
+      {scope.account_id && !loading && !error && chartData.length > 0 && retention && retention.impressions > 0 && (
         <>
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer width="100%" height="100%">

@@ -5,10 +5,10 @@ import {
   type CampaignPacingData,
 } from '../../../../services/metaAdsApi'
 import { useDrillState } from '../primitives'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -122,7 +122,7 @@ const statusLabel = (
   return 'Active'
 }
 
-export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
+export const TopCampaignsTable = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
   const [pacing, setPacing] = useState<CampaignPacingData[]>([])
@@ -142,10 +142,10 @@ export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
     setError(null)
     Promise.all([
       metaAdsApi.getTopCampaigns(
-        { account_id: accountId || undefined, days },
+        { ...scope },
         5,
       ),
-      metaAdsApi.getPacingData(accountId || undefined),
+      metaAdsApi.getPacingData(scope.account_id),
     ])
       .then(([c, p]) => {
         if (cancelled) return
@@ -163,7 +163,7 @@ export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   const pacingById = useMemo(() => {
     const m = new Map<string, CampaignPacingData>()

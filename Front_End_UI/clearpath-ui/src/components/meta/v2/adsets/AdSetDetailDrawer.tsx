@@ -7,6 +7,7 @@ import {
   type BudgetPacingRow,
 } from '../../../../services/metaDashboardV2Api'
 import { metaAdsApi, type MetaAd } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 /**
  * Ad-set detail drawer (86e17zmb2).
@@ -17,8 +18,7 @@ import { metaAdsApi, type MetaAd } from '../../../../services/metaAdsApi'
  * "Open in Ad Sets tab" footer link to convert a peek into a deep dive.
  */
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -81,7 +81,7 @@ const Stat = ({
   </div>
 )
 
-export const AdSetDetailDrawer = ({ accountId, days, refreshNonce }: Props) => {
+export const AdSetDetailDrawer = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const target = drill.drawer
   const open = !!target && target.kind === 'adset'
@@ -91,10 +91,7 @@ export const AdSetDetailDrawer = ({ accountId, days, refreshNonce }: Props) => {
   const [topAds, setTopAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(false)
 
-  const opts = useMemo(
-    () => ({ account_id: accountId || undefined, days }),
-    [accountId, days],
-  )
+  const opts = useMemo(() => ({ ...scope }), [scope])
 
   useEffect(() => {
     if (!open || !target || target.kind !== 'adset') return
@@ -137,10 +134,11 @@ export const AdSetDetailDrawer = ({ accountId, days, refreshNonce }: Props) => {
   if (!open || !target || target.kind !== 'adset') return null
 
   const title = row?.adset_name ?? `Ad Set ${target.id}`
+  const windowLabel = scopeWindowLabel(scope)
   const subtitle =
     row?.campaign_name != null
-      ? `${row.campaign_name} · ${days}-day window`
-      : `${days}-day window`
+      ? `${row.campaign_name} · ${windowLabel}`
+      : windowLabel
 
   const budgetCents = row?.daily_budget ?? row?.lifetime_budget ?? 0
   const isDaily = !!row?.daily_budget

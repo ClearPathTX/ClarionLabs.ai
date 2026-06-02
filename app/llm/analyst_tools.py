@@ -542,7 +542,7 @@ ANALYST_TOOL_DEFINITIONS.append(
         "description": (
             "List this organization's facilities and exactly which Google "
             "Ads accounts/campaigns, Meta accounts/pages, CTM tracking "
-            "numbers, and Salesforce lead sources roll up to each. Use when "
+            "sources, and Salesforce lead sources roll up to each. Use when "
             "the user asks what facilities they have, what's mapped to a "
             "facility, or how facilities are configured. If the org isn't "
             "split into facilities, this reports that all data is org-level. "

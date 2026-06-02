@@ -4,10 +4,10 @@ import {
   metaDashboardV2Api,
   type HealthResponse,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -62,7 +62,7 @@ const ScoreAxis = ({
   </div>
 )
 
-export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
+export const AccountHealthHero = ({ scope, refreshNonce }: Props) => {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [showBreakdown, setShowBreakdown] = useState(false)
@@ -71,7 +71,7 @@ export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     metaDashboardV2Api
-      .getHealth({ account_id: accountId || undefined, days })
+      .getHealth({ ...scope })
       .then(h => {
         if (!cancelled) setHealth(h)
       })
@@ -85,7 +85,7 @@ export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading || !health) return null
   // Hide when there's nothing useful to surface

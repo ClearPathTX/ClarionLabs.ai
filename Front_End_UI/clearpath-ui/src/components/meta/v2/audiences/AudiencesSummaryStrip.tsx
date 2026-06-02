@@ -4,12 +4,10 @@ import {
   type MetaKPIResponse,
   type DemographicPerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -20,13 +18,7 @@ const fmtCompact = (n: number): string =>
       ? `${(n / 1000).toFixed(0)}K`
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
-export const AudiencesSummaryStrip = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const AudiencesSummaryStrip = ({ scope, refreshNonce }: Props) => {
   const [kpis, setKpis] = useState<MetaKPIResponse | null>(null)
   const [age, setAge] = useState<DemographicPerformance[]>([])
   const [loading, setLoading] = useState(true)
@@ -34,15 +26,9 @@ export const AudiencesSummaryStrip = ({
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getKPIs>[0]
     Promise.all([
-      metaAdsApi.getKPIs(opts),
-      metaAdsApi.getPerformanceByAge(opts),
+      metaAdsApi.getKPIs({ ...scope }),
+      metaAdsApi.getPerformanceByAge({ ...scope }),
     ])
       .then(([k, a]) => {
         if (cancelled) return
@@ -59,7 +45,7 @@ export const AudiencesSummaryStrip = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading && !kpis) {
     return (
@@ -129,7 +115,7 @@ export const AudiencesSummaryStrip = ({
           {kpis.reach.value > 0 ? fmtCompact(kpis.reach.value) : '—'}
         </div>
         <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
-          Uniques · {days}d
+          Uniques · {scopeWindowLabel(scope)}
         </div>
       </div>
 

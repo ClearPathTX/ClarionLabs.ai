@@ -18,6 +18,14 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
+from app.services.facility_derivation import (
+    derive_meta_insights_facility,
+    derive_meta_demographics_facility,
+    derive_meta_ad_facility,
+    derive_meta_leads_facility,
+)
 from app.routes.meta_api import _strip_act
 from app.models.sqlalchemy_models import (
     MetaAdsInsightsDaily,
@@ -163,6 +171,8 @@ async def video_retention(
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Parse meta_ads_insights_daily JSONB video columns into a drop-off curve.
@@ -181,6 +191,7 @@ async def video_retention(
         q = q.filter(MetaAdsInsightsDaily.account_id == account_id)
     if campaign_id:
         q = q.filter(MetaAdsInsightsDaily.campaign_id == campaign_id)
+    q = derive_meta_insights_facility(q, fctx.facility_id, resolver)
 
     impressions = 0
     three_sec = 0.0
@@ -239,6 +250,8 @@ async def copy_performance(
     limit: int = Query(100),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Aggregate performance by unique headline / body across creatives.
@@ -260,6 +273,7 @@ async def copy_performance(
         ad_to_creative = ad_to_creative.filter(MetaAdsAd.account_id == account_id)
     if campaign_id:
         ad_to_creative = ad_to_creative.filter(MetaAdsAd.campaign_id == campaign_id)
+    ad_to_creative = derive_meta_ad_facility(ad_to_creative, fctx.facility_id, resolver)
     ad_creative_map = {row.ad_id: row.creative_id for row in ad_to_creative.all()}
 
     creative_rows = (
@@ -285,6 +299,7 @@ async def copy_performance(
         insights_q = insights_q.filter(MetaAdsInsightsDaily.account_id == account_id)
     if campaign_id:
         insights_q = insights_q.filter(MetaAdsInsightsDaily.campaign_id == campaign_id)
+    insights_q = derive_meta_insights_facility(insights_q, fctx.facility_id, resolver)
 
     # Bucket into {key: agg}
     buckets: Dict[tuple, Dict[str, float]] = {}
@@ -348,6 +363,8 @@ async def object_story_decomposition(
     account_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Parse meta_ads_creatives.object_story_spec JSONB and aggregate performance
@@ -362,6 +379,7 @@ async def object_story_decomposition(
     )
     if account_id:
         ads_q = ads_q.filter(MetaAdsAd.account_id == account_id)
+    ads_q = derive_meta_ad_facility(ads_q, fctx.facility_id, resolver)
     ad_creative = {row.ad_id: row.creative_id for row in ads_q.all()}
 
     creatives = (
@@ -417,6 +435,7 @@ async def object_story_decomposition(
     ).group_by(MetaAdsInsightsDaily.ad_id)
     if account_id:
         insights = insights.filter(MetaAdsInsightsDaily.account_id == account_id)
+    insights = derive_meta_insights_facility(insights, fctx.facility_id, resolver)
 
     buckets: Dict[tuple, Dict[str, Any]] = {}
     for r in insights.all():
@@ -461,6 +480,8 @@ async def demographics_time_series(
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
@@ -489,6 +510,7 @@ async def demographics_time_series(
         q = q.filter(MetaAdsInsightsDemographics.account_id == account_id)
     if campaign_id:
         q = q.filter(MetaAdsInsightsDemographics.campaign_id == campaign_id)
+    q = derive_meta_demographics_facility(q, fctx.facility_id, resolver)
 
     out: List[DemoTimeSeriesPoint] = []
     for r in q.all():
@@ -518,6 +540,8 @@ async def lead_forms_summary(
     page_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Per-form aggregates: lead count, last-seen, status mix."""
     start, end = _date_range(days, start_date, end_date)
@@ -546,6 +570,7 @@ async def lead_forms_summary(
     )
     if page_id:
         q = q.filter(OrganizationMetaLead.page_id == page_id)
+    q = derive_meta_leads_facility(q, fctx.facility_id, resolver)
 
     # Bucket by form_id and accumulate status counts
     forms: Dict[str, Dict[str, Any]] = {}
@@ -584,10 +609,12 @@ async def form_response_analysis(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Parse form_responses JSONB into per-question answer distribution."""
     start, end = _date_range(days, start_date, end_date)
-    leads = (
+    leads_q = (
         db.query(OrganizationMetaLead.form_responses)
         .filter(
             OrganizationMetaLead.organization_id == tenant.org_id,
@@ -595,8 +622,9 @@ async def form_response_analysis(
             OrganizationMetaLead.created_at >= start,
             OrganizationMetaLead.created_at <= end,
         )
-        .all()
     )
+    leads_q = derive_meta_leads_facility(leads_q, fctx.facility_id, resolver)
+    leads = leads_q.all()
     # form_responses is typically a list of {name, values: [v1, v2]} or {question, answer}
     by_question: Dict[str, Dict[str, int]] = {}
     for row in leads:
@@ -633,6 +661,8 @@ async def form_response_analysis(
 async def lead_form_pages(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Connected Facebook Pages with subscription health."""
     rows = (
@@ -663,6 +693,8 @@ async def lead_form_volume_trend(
     end_date: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Daily lead counts for a form (or all)."""
     start, end = _date_range(days, start_date, end_date)
@@ -681,6 +713,7 @@ async def lead_form_volume_trend(
     )
     if form_id:
         q = q.filter(OrganizationMetaLead.form_id == form_id)
+    q = derive_meta_leads_facility(q, fctx.facility_id, resolver)
     return [
         {"date": r.d.isoformat() if hasattr(r.d, "isoformat") else str(r.d), "count": int(r.count or 0)}
         for r in q.all()
@@ -700,6 +733,8 @@ async def extended_kpis(
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Hook rate, hold rate, thruplay rate, cost/LPV, quality-ranking portfolio rollup.
@@ -722,6 +757,7 @@ async def extended_kpis(
         q = q.filter(MetaAdsInsightsDaily.account_id == account_id)
     if campaign_id:
         q = q.filter(MetaAdsInsightsDaily.campaign_id == campaign_id)
+    q = derive_meta_insights_facility(q, fctx.facility_id, resolver)
 
     impressions = 0
     spend = 0.0
@@ -739,11 +775,33 @@ async def extended_kpis(
         qr = r.quality_ranking or "UNKNOWN"
         quality_counts[qr] = quality_counts.get(qr, 0) + 1
 
+    hook_rate = (three_sec / impressions * 100.0) if impressions else 0.0
+    hold_rate = (thruplay / three_sec * 100.0) if three_sec else 0.0
+    thruplay_rate = (thruplay / impressions * 100.0) if impressions else 0.0
+    cost_per_lpv = (spend / lpvs) if lpvs else 0.0
+
+    # Epic 12 — benchmarks. Org-level KPI bands for the extended Meta tiles.
+    # Best-effort: a resolver failure must not break the KPI response. This
+    # endpoint is org-scoped (no facility header), so resolve at org level.
+    bands: dict = {}
+    try:
+        from app.llm.kpi_baselines import band_for, build_baseline_resolver
+        _bench = build_baseline_resolver(db, tenant.org_id, None)
+        bands = {
+            "hook_rate": band_for("meta_ads", "hook_rate", hook_rate, _bench),
+            "hold_rate": band_for("meta_ads", "hold_rate", hold_rate, _bench),
+            "thruplay_rate": band_for("meta_ads", "thruplay_rate", thruplay_rate, _bench),
+            "cost_per_lpv": band_for("meta_ads", "cost_per_lpv", cost_per_lpv, _bench),
+        }
+    except Exception:  # noqa: BLE001
+        bands = {}
+
     return {
-        "hook_rate": (three_sec / impressions * 100.0) if impressions else 0.0,
-        "hold_rate": (thruplay / three_sec * 100.0) if three_sec else 0.0,
-        "thruplay_rate": (thruplay / impressions * 100.0) if impressions else 0.0,
-        "cost_per_lpv": (spend / lpvs) if lpvs else 0.0,
+        "hook_rate": hook_rate,
+        "hold_rate": hold_rate,
+        "thruplay_rate": thruplay_rate,
+        "cost_per_lpv": cost_per_lpv,
         "landing_page_views": int(lpvs),
         "quality_ranking_distribution": quality_counts,
+        "bands": bands,
     }

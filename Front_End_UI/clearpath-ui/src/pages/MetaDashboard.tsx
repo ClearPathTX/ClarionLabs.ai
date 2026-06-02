@@ -16,6 +16,7 @@ import { GlobalNav } from '../components/navigation/GlobalNav'
 import { MetaLeadsAccessBanner } from '../components/saas/MetaLeadsAccessBanner'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { MAFilters, MASelect } from '../components/meta/v2/primitives'
+import { buildMetaScope } from '../components/meta/v2/scope'
 import { OverviewTab } from '../components/meta/v2/tabs/OverviewTab'
 import { CampaignsTab } from '../components/meta/v2/tabs/CampaignsTab'
 import { AdSetsTab } from '../components/meta/v2/tabs/AdSetsTab'
@@ -29,7 +30,6 @@ import {
   clearMetaAdsCache,
 } from '../services/metaAdsApi'
 import { clearMetaDashboardV2Cache } from '../services/metaDashboardV2Api'
-import { useCurrentFacility } from '../context/FacilityContext'
 import { useFacilityFilter } from '../hooks/useFacilityFilter'
 import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
 import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
@@ -55,6 +55,8 @@ const DATE_OPTIONS = [
   { value: '7', label: 'Last 7 days' },
   { value: '30', label: 'Last 30 days' },
   { value: '90', label: 'Last 90 days' },
+  { value: 'all', label: 'All time' },
+  { value: 'custom', label: 'Custom range' },
 ]
 
 const PLACEMENT_OPTIONS = [
@@ -80,9 +82,28 @@ export const MetaDashboard = () => {
   const tabParam = searchParams.get('tab')
   const activeTab: TabId = isTabId(tabParam) ? tabParam : 'overview'
   const accountId = searchParams.get('account_id') || ''
-  const days = Number(searchParams.get('days') || '30')
+  // `range` is the dropdown selection: '7' | '30' | '90' | 'all' | 'custom'.
+  // It drives how the date window is sent downstream:
+  //   - numeric  → days=<n>
+  //   - 'all'    → days=ALL_TIME_DAYS (covers the full synced history)
+  //   - 'custom' → start_date/end_date from the date inputs (days omitted)
+  const range = searchParams.get('range') || '30'
+  const isCustomRange = range === 'custom'
+  const customStart = searchParams.get('start_date') || ''
+  const customEnd = searchParams.get('end_date') || ''
   const placement = searchParams.get('placement') || 'all'
   const device = searchParams.get('device') || 'all'
+
+  // Single scope object threaded to every tab/panel. Memoized so it's a stable
+  // useEffect dependency. Adding a future scope dimension touches only this
+  // build call + buildMetaScope — never the panels (see scope.ts).
+  // Today as YYYY-MM-DD — upper bound for the "All time" window. Stable for the
+  // session; recomputed only if these inputs change.
+  const today = new Date().toISOString().slice(0, 10)
+  const scope = useMemo(
+    () => buildMetaScope({ accountId, range, customStart, customEnd, placement, device, today }),
+    [accountId, range, customStart, customEnd, placement, device, today],
+  )
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams)
@@ -95,16 +116,13 @@ export const MetaDashboard = () => {
   const [accountsLoading, setAccountsLoading] = useState(true)
   const [refreshNonce, setRefreshNonce] = useState(0)
   // Epic 12 Phase 3.9 — when a facility is selected, the backend already
-  // restricts /meta/accounts to that facility. The "All accounts" sentinel
-  // is only meaningful in all-facilities mode (org admins).
-  const { isOrgAdmin } = useCurrentFacility()
+  // restricts /meta/accounts to that facility.
   // Epic 12 Phase C — per-view facility override. `effective` is the scope
   // reads use; the picker writes ?facility= which apiFetch sends as
   // X-Facility-Id. `facilityKey` re-keys the tab body and the accounts
   // fetch so both refetch when the scope narrows/clears.
   const facilityFilter = useFacilityFilter()
   const facilityKey = facilityFilter.effective ?? 'aggregate'
-  const inAllFacilitiesMode = facilityFilter.effective === facilityFilter.ALL && isOrgAdmin
 
   useEffect(() => {
     let cancelled = false
@@ -121,15 +139,14 @@ export const MetaDashboard = () => {
           setParam('account_id', null)
           return
         }
-        // Only auto-select when the user has >1 account. Single-account
-        // orgs see the same data with `account_id=''` (no filter, scoped to
-        // the org via tenant context). Auto-selecting in the single-account
-        // case caused a visible flicker (panels fetched once with empty id,
-        // then refetched when the URL updated) — leaving "All accounts" as
-        // the default avoids it.
-        if (!accountId && a.length > 1) {
-          setParam('account_id', a[0].account_id)
-        }
+        // No auto-select. The dashboard defaults to "All accounts"
+        // (account_id=''), which the backend renders as the aggregate —
+        // org-wide in all-facilities mode, or the facility's full account set
+        // when a facility is selected (X-Facility-Id scopes it). Auto-picking
+        // accounts[0] previously made the dashboard open pinned to a single
+        // account (e.g. "Flagler Health") instead of the aggregate, which
+        // read as a confusing default. There's no fetch-twice flicker to
+        // avoid: panels fetch once with the empty id.
       })
       .catch(err => {
         if (cancelled) return
@@ -149,17 +166,16 @@ export const MetaDashboard = () => {
 
   const accountOptions = useMemo(
     () => [
-      // "All accounts" is only available when the user is in
-      // all-facilities mode (org admin viewing X-Facility-Id: all).
-      // In single-facility mode the backend already restricts the
-      // returned account set, so the sentinel would simply repeat the
-      // top of the list — hide it to make the scoping obvious.
-      ...(inAllFacilitiesMode
-        ? [{ value: '', label: accountsLoading ? 'Loading accounts…' : 'All accounts' }]
-        : []),
+      // Always offer "All accounts" — including when a specific facility is
+      // selected. A facility can own several accounts (e.g. Flagler owns 3),
+      // and the user must be able to view them aggregated (account_id=''
+      // + X-Facility-Id scopes the backend to exactly that facility's set).
+      // Previously this was hidden outside all-facilities mode, which left no
+      // way to see a multi-account facility's combined performance (Epic 12).
+      { value: '', label: accountsLoading ? 'Loading accounts…' : 'All accounts' },
       ...accounts.map(a => ({ value: a.account_id, label: a.name })),
     ],
-    [accounts, accountsLoading, inAllFacilitiesMode],
+    [accounts, accountsLoading],
   )
 
   // `cla cla-cp` carries `height: 100vh; overflow: hidden` from analyst-v3.css
@@ -227,11 +243,42 @@ export const MetaDashboard = () => {
           ariaLabel="Ad account"
         />
         <MASelect
-          value={String(days)}
-          onChange={v => setParam('days', v)}
+          value={range}
+          onChange={v => {
+            // Switching range mode clears the now-irrelevant params so the URL
+            // reflects exactly one source of truth for the window.
+            const next = new URLSearchParams(searchParams)
+            next.set('range', v)
+            if (v !== 'custom') {
+              next.delete('start_date')
+              next.delete('end_date')
+            }
+            setSearchParams(next, { replace: true })
+          }}
           options={DATE_OPTIONS}
           ariaLabel="Date range"
         />
+        {isCustomRange && (
+          <>
+            <input
+              type="date"
+              className="ma-date-input"
+              value={customStart}
+              max={customEnd || undefined}
+              onChange={e => setParam('start_date', e.target.value || null)}
+              aria-label="Start date"
+            />
+            <span className="ma-date-arrow" aria-hidden>→</span>
+            <input
+              type="date"
+              className="ma-date-input"
+              value={customEnd}
+              min={customStart || undefined}
+              onChange={e => setParam('end_date', e.target.value || null)}
+              aria-label="End date"
+            />
+          </>
+        )}
         <MASelect
           value={placement}
           onChange={v => setParam('placement', v === 'all' ? null : v)}
@@ -270,69 +317,31 @@ export const MetaDashboard = () => {
             facilityKey IS in the key (Epic 12 Phase C): a scope change is a
             real data-set change, so remounting the body to refetch is
             correct — and it changes only on facility switch, not tab. */}
-        <div className="ma-tabbody" key={`${activeTab}-${facilityKey}`}>
+        <div className="ma-tabbody" key={`${activeTab}-${facilityKey}-${range}-${customStart}-${customEnd}`}>
           {activeTab === 'overview' && (
-            <OverviewTab
-              accountId={accountId}
-              days={days}
-              placement={placement}
-              device={device}
-              refreshNonce={refreshNonce}
-            />
+            <OverviewTab scope={scope} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'campaigns' && (
-            <CampaignsTab
-              accountId={accountId}
-              days={days}
-              placement={placement}
-              device={device}
-              refreshNonce={refreshNonce}
-            />
+            <CampaignsTab scope={scope} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'ad-sets' && (
-            <AdSetsTab
-              accountId={accountId}
-              days={days}
-              placement={placement}
-              device={device}
-              refreshNonce={refreshNonce}
-            />
+            <AdSetsTab scope={scope} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'ads' && (
-            <AdsTab
-              accountId={accountId}
-              days={days}
-              placement={placement}
-              device={device}
-              refreshNonce={refreshNonce}
-            />
+            <AdsTab scope={scope} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'audiences' && (
-            <AudiencesTab
-              accountId={accountId}
-              days={days}
-              placement={placement}
-              device={device}
-              refreshNonce={refreshNonce}
-            />
+            <AudiencesTab scope={scope} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'leads' && (
-            <LeadsTab
-              accountId={accountId}
-              days={days}
-              refreshNonce={refreshNonce}
-            />
+            <LeadsTab scope={scope} refreshNonce={refreshNonce} />
           )}
         </div>
 
         {/* Mounted at root so the ad-set drawer is reachable from any tab
             (e.g. opened from the Campaigns table cascade). Drawer reads
             ?drill=adset:<id> from useDrillState. */}
-        <AdSetDetailDrawer
-          accountId={accountId}
-          days={days}
-          refreshNonce={refreshNonce}
-        />
+        <AdSetDetailDrawer scope={scope} refreshNonce={refreshNonce} />
       </div>
     </div>
   )

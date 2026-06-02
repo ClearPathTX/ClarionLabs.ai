@@ -4,12 +4,10 @@ import {
   metaAdsApi,
   type DMAPerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -27,13 +25,7 @@ const fmtSpend = (v: number) =>
     ? `$${(v / 1000).toFixed(1)}k`
     : `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
 
-export const DMAPerformancePanel = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const DMAPerformancePanel = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [rows, setRows] = useState<DMAPerformance[]>([])
   const [loading, setLoading] = useState(true)
@@ -44,16 +36,8 @@ export const DMAPerformancePanel = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    // placement / device are forwarded if backend accepts them. Type is widened
-    // because Workstream B adds those fields to MetaApiOptions; harmless if absent.
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getDMAPerformance>[0]
     metaAdsApi
-      .getDMAPerformance(opts)
+      .getDMAPerformance({ ...scope })
       .then(r => {
         if (!cancelled) setRows(Array.isArray(r) ? r : [])
       })
@@ -68,7 +52,7 @@ export const DMAPerformancePanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const sorted = useMemo(() => {
     const list = rows.slice()
@@ -88,7 +72,7 @@ export const DMAPerformancePanel = ({
       <div className="ma-panel-head">
         <div>
           <h3>DMA performance</h3>
-          <p>Top 20 designated market areas · {days}d</p>
+          <p>Top 20 designated market areas · {scopeWindowLabel(scope)}</p>
         </div>
         <MASelect
           value={sort}

@@ -8,24 +8,15 @@ import { LeadsFunnelPanel } from '../overview/LeadsFunnelPanel'
 import { InsightsRail } from '../overview/InsightsRail'
 import { AccountHealthHero } from '../overview/AccountHealthHero'
 import { PlacementBreakdownPanel, TimeOfDayHeatmap } from '../breakdowns'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface OverviewTabProps {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
-export const OverviewTab = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: OverviewTabProps) => {
-  const commonProps = { accountId, days, refreshNonce }
-  const breakdownProps = { accountId, days, placement, device, refreshNonce }
+export const OverviewTab = ({ scope, refreshNonce }: OverviewTabProps) => {
+  const commonProps = { scope, refreshNonce }
 
   return (
     <>
@@ -37,7 +28,7 @@ export const OverviewTab = ({
         <h2>Executive snapshot</h2>
         <div className="ma-sec-rule" />
         <p>
-          {days} days · vs. previous {days} days
+          {scopeWindowLabel(scope)} · vs. previous {scopeWindowLabel(scope)}
         </p>
       </div>
       <ExecutiveKPIGrid {...commonProps} />
@@ -51,7 +42,7 @@ export const OverviewTab = ({
         }}
       >
         <PerformanceChart {...commonProps} />
-        <BudgetPacingPanel accountId={accountId} refreshNonce={refreshNonce} />
+        <BudgetPacingPanel {...commonProps} />
       </div>
 
       <div className="ma-sec-head">
@@ -76,7 +67,7 @@ export const OverviewTab = ({
       <div className="ma-sec-head">
         <h2>Lead pipeline</h2>
         <div className="ma-sec-rule" />
-        <p>Meta → CRM · last {days} days</p>
+        <p>Meta → CRM · last {scopeWindowLabel(scope)}</p>
       </div>
       <LeadsFunnelPanel {...commonProps} />
 
@@ -84,10 +75,10 @@ export const OverviewTab = ({
       <div className="ma-sec-head" style={{ marginTop: 36 }}>
         <h2>Placement &amp; timing breakdowns</h2>
         <div className="ma-sec-rule" />
-        <p>Where and when ads convert · last {days} days</p>
+        <p>Where and when ads convert · last {scopeWindowLabel(scope)}</p>
       </div>
-      <PlacementBreakdownPanel {...breakdownProps} />
-      <TimeOfDayHeatmap {...breakdownProps} />
+      <PlacementBreakdownPanel {...commonProps} />
+      <TimeOfDayHeatmap {...commonProps} />
     </>
   )
 }

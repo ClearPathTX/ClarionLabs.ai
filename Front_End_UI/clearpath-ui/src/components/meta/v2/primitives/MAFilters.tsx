@@ -1,4 +1,5 @@
 import type { PropsWithChildren } from 'react'
+import { FilterSelect, type FilterSelectOption } from '../../../ui/FilterSelect'
 
 export const MAFilters = ({ children }: PropsWithChildren) => {
   return <div className="ma-filters">{children}</div>
@@ -17,22 +18,19 @@ interface MASelectProps {
 }
 
 export const MASelect = ({ value, onChange, options, ariaLabel }: MASelectProps) => {
+  // Normalize the string-or-object option forms into the shape FilterSelect
+  // expects, then defer to the shared design-system dropdown so the open
+  // popup matches the rest of the app (was a native <select> with an
+  // OS-rendered popup on Windows).
+  const normalized: FilterSelectOption[] = options.map(o =>
+    typeof o === 'string' ? { value: o, label: o } : { value: o.value, label: o.label },
+  )
   return (
-    <select
-      className="ma-pill-select"
+    <FilterSelect
       value={value}
-      onChange={e => onChange(e.target.value)}
-      aria-label={ariaLabel}
-    >
-      {options.map(o => {
-        const v = typeof o === 'string' ? o : o.value
-        const label = typeof o === 'string' ? o : o.label
-        return (
-          <option key={v} value={v}>
-            {label}
-          </option>
-        )
-      })}
-    </select>
+      onChange={onChange}
+      options={normalized}
+      ariaLabel={ariaLabel}
+    />
   )
 }

@@ -6,12 +6,10 @@ import {
   type StatePerformance,
   type CityPerformance,
 } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -32,13 +30,7 @@ const fmtCompact = (n: number): string =>
 
 const fmtCurrency = (n: number) => `$${fmtCompact(n)}`
 
-export const USStateChoropleth = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const USStateChoropleth = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [states, setStates] = useState<StatePerformance[]>([])
   const [cities, setCities] = useState<CityPerformance[]>([])
@@ -58,15 +50,9 @@ export const USStateChoropleth = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getStatePerformance>[0]
     Promise.all([
-      metaAdsApi.getStatePerformance(opts),
-      metaAdsApi.getCityPerformance(opts),
+      metaAdsApi.getStatePerformance({ ...scope }),
+      metaAdsApi.getCityPerformance({ ...scope }),
     ])
       .then(([s, c]) => {
         if (cancelled) return
@@ -84,7 +70,7 @@ export const USStateChoropleth = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const summary = useMemo(() => {
     const totalLeads = states.reduce((acc, s) => acc + s.leads, 0)
@@ -125,7 +111,7 @@ export const USStateChoropleth = ({
             {summary.activeStates} active state
             {summary.activeStates === 1 ? '' : 's'} ·{' '}
             {fmtCompact(summary.totalLeads)} leads · {fmtCurrency(summary.totalSpend)}{' '}
-            spend · {days}d
+            spend · {scopeWindowLabel(scope)}
           </p>
         </div>
         <MASelect

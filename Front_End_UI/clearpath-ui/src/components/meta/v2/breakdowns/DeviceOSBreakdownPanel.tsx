@@ -5,12 +5,10 @@ import {
 } from '../../../../services/metaAdsApi'
 import { formatCurrency, formatNumber } from '../../../../lib/utils'
 import { MADonut } from '../primitives'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -27,10 +25,7 @@ interface Props {
  * Then drop the stub branch in `metaAdsApi.getDeviceBreakdown`.
  */
 export const DeviceOSBreakdownPanel = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
 }: Props) => {
   const [data, setData] = useState<DeviceBreakdownResponse>({ devices: [], os_rows: [] })
@@ -39,7 +34,7 @@ export const DeviceOSBreakdownPanel = ({
 
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setData({ devices: [], os_rows: [] })
       setLoading(false)
       return
@@ -48,10 +43,7 @@ export const DeviceOSBreakdownPanel = ({
     setError(null)
     metaAdsApi
       .getDeviceBreakdown({
-        account_id: accountId,
-        days,
-        placement,
-        device,
+        ...scope,
       })
       .then(res => {
         if (!cancelled) {
@@ -69,7 +61,7 @@ export const DeviceOSBreakdownPanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const totalLeads = data.devices.reduce((acc, d) => acc + (d.leads || 0), 0)
   const top = data.devices[0]
@@ -93,18 +85,18 @@ export const DeviceOSBreakdownPanel = ({
         <div>
           <div className="meta-eyebrow ma-eyebrow">DEVICE &amp; OS</div>
           <h3>Performance by device</h3>
-          <p>Mobile vs desktop · iOS vs Android · last {days} days</p>
+          <p>Mobile vs desktop · iOS vs Android · {scopeWindowLabel(scope)}</p>
         </div>
       </div>
 
-      {!accountId && renderEmpty('Select an account to view device breakdown')}
-      {accountId && loading && renderEmpty('Loading device performance…')}
-      {accountId && !loading && error && (
+      {!scope.account_id && renderEmpty('Select an account to view device breakdown')}
+      {scope.account_id && loading && renderEmpty('Loading device performance…')}
+      {scope.account_id && !loading && error && (
         <div style={{ padding: '24px 0', color: 'var(--crit, #ff8a8a)', fontSize: 13 }}>
           {error}
         </div>
       )}
-      {accountId &&
+      {scope.account_id &&
         !loading &&
         !error &&
         data.devices.length === 0 &&
@@ -113,7 +105,7 @@ export const DeviceOSBreakdownPanel = ({
           'Device breakdown not yet available — backend endpoint pending. (TODO: /meta/demographics/device)',
         )}
 
-      {accountId && !loading && !error && (data.devices.length > 0 || data.os_rows.length > 0) && (
+      {scope.account_id && !loading && !error && (data.devices.length > 0 || data.os_rows.length > 0) && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 24 }}>
           {/* Donut + device list */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>

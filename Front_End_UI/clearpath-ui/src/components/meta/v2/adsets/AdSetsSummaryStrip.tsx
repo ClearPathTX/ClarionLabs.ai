@@ -4,10 +4,10 @@ import {
   metaDashboardV2Api,
   type AdSetSummary,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -18,7 +18,7 @@ const fmtCompact = (n: number): string =>
       ? `${(n / 1000).toFixed(0)}K`
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
-export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => {
+export const AdSetsSummaryStrip = ({ scope, refreshNonce }: Props) => {
   const [sum, setSum] = useState<AdSetSummary | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -26,7 +26,7 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
     let cancelled = false
     setLoading(true)
     metaDashboardV2Api
-      .getAdSetSummary({ account_id: accountId || undefined, days })
+      .getAdSetSummary({ ...scope })
       .then(s => {
         if (!cancelled) setSum(s)
       })
@@ -40,7 +40,7 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading && !sum) {
     return (

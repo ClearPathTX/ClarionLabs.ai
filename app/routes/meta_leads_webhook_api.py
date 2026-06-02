@@ -27,6 +27,9 @@ from loguru import logger
 
 from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
+from app.services.facility_derivation import derive_meta_leads_facility
 from app.db.session import get_db, get_unscoped_session
 from app.models.sqlalchemy_models import (
     OrganizationMetaPage,
@@ -345,11 +348,16 @@ async def list_meta_leads(
     per_page: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """List meta leads for the current organization."""
     query = db.query(OrganizationMetaLead).filter(
         OrganizationMetaLead.organization_id == tenant.org_id
     )
+    # Epic 12 — scope leads to the current facility's campaigns (the Leads tab
+    # was showing the same org-wide leads for every facility).
+    query = derive_meta_leads_facility(query, fctx.facility_id, resolver)
 
     # Filter by status
     if status:
@@ -518,22 +526,30 @@ async def promote_meta_lead_to_dialer(
 async def get_meta_lead_stats(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get summary stats for meta leads."""
     org_id = tenant.org_id
-    base_q = db.query(OrganizationMetaLead).filter(
-        OrganizationMetaLead.organization_id == org_id
+    # Epic 12 — scope all stat sub-queries to the current facility's campaigns.
+    base_q = derive_meta_leads_facility(
+        db.query(OrganizationMetaLead).filter(OrganizationMetaLead.organization_id == org_id),
+        fctx.facility_id,
+        resolver,
     )
 
     total = base_q.count()
 
     # By status
     status_counts = (
-        db.query(
-            OrganizationMetaLead.status,
-            func.count(OrganizationMetaLead.id),
+        derive_meta_leads_facility(
+            db.query(
+                OrganizationMetaLead.status,
+                func.count(OrganizationMetaLead.id),
+            ).filter(OrganizationMetaLead.organization_id == org_id),
+            fctx.facility_id,
+            resolver,
         )
-        .filter(OrganizationMetaLead.organization_id == org_id)
         .group_by(OrganizationMetaLead.status)
         .all()
     )
@@ -541,11 +557,14 @@ async def get_meta_lead_stats(
 
     # By page
     page_counts = (
-        db.query(
-            OrganizationMetaLead.page_id,
-            func.count(OrganizationMetaLead.id),
+        derive_meta_leads_facility(
+            db.query(
+                OrganizationMetaLead.page_id,
+                func.count(OrganizationMetaLead.id),
+            ).filter(OrganizationMetaLead.organization_id == org_id),
+            fctx.facility_id,
+            resolver,
         )
-        .filter(OrganizationMetaLead.organization_id == org_id)
         .group_by(OrganizationMetaLead.page_id)
         .all()
     )

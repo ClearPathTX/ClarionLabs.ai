@@ -1,11 +1,11 @@
 import { useState } from 'react'
+import type { MetaScope } from '../scope'
 import { LeadsSummaryStrip } from '../leads/LeadsSummaryStrip'
 import { LeadsSourceAttribution } from '../leads/LeadsSourceAttribution'
 import { LeadsListKanban } from '../leads/LeadsListKanban'
 
 interface LeadsTabProps {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -14,12 +14,12 @@ export interface SelectedCampaign {
   campaign_name: string
 }
 
-export const LeadsTab = ({ accountId, days, refreshNonce }: LeadsTabProps) => {
+export const LeadsTab = ({ scope, refreshNonce }: LeadsTabProps) => {
   const [selectedCampaign, setSelectedCampaign] = useState<SelectedCampaign | null>(null)
 
   return (
     <>
-      <LeadsSummaryStrip days={days} refreshNonce={refreshNonce} />
+      <LeadsSummaryStrip scope={scope} refreshNonce={refreshNonce} />
 
       <div
         style={{
@@ -30,8 +30,7 @@ export const LeadsTab = ({ accountId, days, refreshNonce }: LeadsTabProps) => {
         }}
       >
         <LeadsSourceAttribution
-          accountId={accountId}
-          days={days}
+          scope={scope}
           refreshNonce={refreshNonce}
           selectedCampaignId={selectedCampaign?.campaign_id ?? null}
           onSelectCampaign={setSelectedCampaign}

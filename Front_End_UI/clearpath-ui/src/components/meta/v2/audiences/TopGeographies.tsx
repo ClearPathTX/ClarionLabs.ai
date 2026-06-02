@@ -5,24 +5,16 @@ import {
   type StatePerformance,
 } from '../../../../services/metaAdsApi'
 import { useDrillState } from '../primitives'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
 type GeoMode = 'states' | 'cities'
 
-export const TopGeographies = ({
-  accountId,
-  days,
-  placement,
-  device,
-  refreshNonce,
-}: Props) => {
+export const TopGeographies = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [mode, setMode] = useState<GeoMode>('states')
   const [states, setStates] = useState<StatePerformance[]>([])
@@ -34,15 +26,9 @@ export const TopGeographies = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    const opts = {
-      account_id: accountId || undefined,
-      days,
-      ...(placement && placement !== 'all' ? { placement } : {}),
-      ...(device && device !== 'all' ? { device } : {}),
-    } as Parameters<typeof metaAdsApi.getStatePerformance>[0]
     Promise.all([
-      metaAdsApi.getStatePerformance(opts),
-      metaAdsApi.getCityPerformance(opts),
+      metaAdsApi.getStatePerformance({ ...scope }),
+      metaAdsApi.getCityPerformance({ ...scope }),
     ])
       .then(([s, c]) => {
         if (cancelled) return
@@ -60,7 +46,7 @@ export const TopGeographies = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const rows = useMemo(() => {
     if (mode === 'states') {
@@ -90,7 +76,7 @@ export const TopGeographies = ({
       <div className="ma-panel-head">
         <div>
           <h3>Top geographies</h3>
-          <p>Spend share · last {days} days</p>
+          <p>Spend share · {scopeWindowLabel(scope)}</p>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           {(

@@ -176,6 +176,30 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-line);
 }
+/* Custom date-range inputs (shown when the date dropdown = "Custom range"). */
+.meta-v2 .ma-date-input {
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink);
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 0.15s ease;
+}
+.meta-v2 .ma-date-input:hover {
+  border-color: var(--accent);
+}
+.meta-v2 .ma-date-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.meta-v2 .ma-date-arrow {
+  color: var(--ink-mute);
+  font-size: 13px;
+  align-self: center;
+}
 
 /* ===== Slab / panel ========================================== */
 .meta-v2 .ma-panel,

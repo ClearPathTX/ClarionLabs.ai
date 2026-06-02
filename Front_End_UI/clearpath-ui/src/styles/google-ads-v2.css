@@ -89,22 +89,38 @@
 }
 .gads-v2 .gads-pill-select {
   appearance: none;
+  -webkit-appearance: none;
   padding: 8px 34px 8px 14px;
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--hairline-2);
   color: var(--ink);
   border-radius: var(--r-md);
   font-family: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='currentColor' stroke-width='1.5' fill='none' stroke-linecap='round' opacity='0.5'/></svg>");
   background-repeat: no-repeat;
   background-position: right 12px center;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
-.gads-v2 .gads-pill-select:focus {
+.gads-v2 .gads-pill-select:hover {
+  border-color: var(--accent);
+  background-color: var(--surface-2);
+}
+.gads-v2 .gads-pill-select:focus,
+.gads-v2 .gads-pill-select:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-line);
+}
+/* Theme the option popup where the engine honors it (Chromium/Firefox on
+   most platforms style the listbox from the select's own bg/color; the
+   native OS popup on some Windows builds ignores this — see custom-dropdown
+   note in GAFilters). */
+.gads-v2 .gads-pill-select option {
+  background-color: var(--surface);
+  color: var(--ink);
 }
 .gads-v2 .gads-date-input {
   padding: 8px 12px;
@@ -114,6 +130,10 @@
   border-radius: var(--r-md);
   font-family: inherit;
   font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.gads-v2 .gads-date-input:hover {
+  border-color: var(--accent);
 }
 .gads-v2 .gads-date-input:focus {
   outline: none;

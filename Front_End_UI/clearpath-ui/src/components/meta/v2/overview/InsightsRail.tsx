@@ -12,10 +12,10 @@ import {
   metaDashboardV2Api,
   type InsightCard,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -27,7 +27,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   'trending-down': TrendingDown,
 }
 
-export const InsightsRail = ({ accountId, days, refreshNonce }: Props) => {
+export const InsightsRail = ({ scope, refreshNonce }: Props) => {
   const [cards, setCards] = useState<InsightCard[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +37,7 @@ export const InsightsRail = ({ accountId, days, refreshNonce }: Props) => {
     setLoading(true)
     setError(null)
     metaDashboardV2Api
-      .getInsights({ account_id: accountId || undefined, days, limit: 4 })
+      .getInsights({ ...scope, limit: 4 })
       .then(c => {
         if (!cancelled) setCards(c)
       })
@@ -52,7 +52,7 @@ export const InsightsRail = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading) return null
   if (error || cards.length === 0) return null
@@ -86,10 +86,12 @@ export const InsightsRail = ({ accountId, days, refreshNonce }: Props) => {
                   ))}
                 </div>
               </div>
-              <button className="ma-insight-cta" type="button">
-                {c.cta_label}
-                <ArrowRight size={11} />
-              </button>
+              {c.cta_label && (
+                <button className="ma-insight-cta" type="button">
+                  {c.cta_label}
+                  <ArrowRight size={11} />
+                </button>
+              )}
             </div>
           )
         })}

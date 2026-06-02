@@ -3,11 +3,11 @@ import {
   metaDashboardV2Api,
   type LeadSourceRow,
 } from '../../../../services/metaDashboardV2Api'
+import type { MetaScope } from '../scope'
 import type { SelectedCampaign } from '../tabs/LeadsTab'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
   selectedCampaignId: string | null
   onSelectCampaign: (selection: SelectedCampaign | null) => void
@@ -19,8 +19,7 @@ const fmtPct = (numer: number, denom: number): string => {
 }
 
 export const LeadsSourceAttribution = ({
-  accountId,
-  days,
+  scope,
   refreshNonce,
   selectedCampaignId,
   onSelectCampaign,
@@ -35,8 +34,7 @@ export const LeadsSourceAttribution = ({
     setError(null)
     metaDashboardV2Api
       .getLeadSourceAttribution({
-        account_id: accountId || undefined,
-        days,
+        ...scope,
         limit: 10,
       })
       .then(r => {
@@ -53,7 +51,7 @@ export const LeadsSourceAttribution = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   const maxLeads = useMemo(
     () => rows.reduce((acc, r) => Math.max(acc, r.leads), 1),

@@ -5,12 +5,10 @@ import {
 } from '../../../../services/metaAdsApi'
 import { formatCurrency, formatNumber } from '../../../../lib/utils'
 import { MADonut } from '../primitives'
+import { type MetaScope } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
-  placement?: string
-  device?: string
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -26,10 +24,7 @@ interface Props {
  * cuts; currently this panel renders the publisher-platform level only.
  */
 export const PlacementBreakdownPanel = ({
-  accountId,
-  days,
-  placement,
-  device,
+  scope,
   refreshNonce,
 }: Props) => {
   const [rows, setRows] = useState<DemographicPerformance[]>([])
@@ -38,7 +33,7 @@ export const PlacementBreakdownPanel = ({
 
   useEffect(() => {
     let cancelled = false
-    if (!accountId) {
+    if (!scope.account_id) {
       setRows([])
       setLoading(false)
       return
@@ -47,10 +42,7 @@ export const PlacementBreakdownPanel = ({
     setError(null)
     metaAdsApi
       .getPlacementBreakdown({
-        account_id: accountId,
-        days,
-        placement,
-        device,
+        ...scope,
       })
       .then(data => {
         if (!cancelled) setRows(Array.isArray(data) ? data : [])
@@ -66,7 +58,7 @@ export const PlacementBreakdownPanel = ({
     return () => {
       cancelled = true
     }
-  }, [accountId, days, placement, device, refreshNonce])
+  }, [scope, refreshNonce])
 
   const { maxCpl, totalSpend } = useMemo(() => {
     const cpls = rows.map(r => r.cpl || 0).filter(v => v > 0)
@@ -85,27 +77,27 @@ export const PlacementBreakdownPanel = ({
         </div>
       </div>
 
-      {!accountId && (
+      {!scope.account_id && (
         <PlacementSkeleton message="Select an account to view placement breakdown" />
       )}
 
-      {accountId && loading && rows.length === 0 && (
+      {scope.account_id && loading && rows.length === 0 && (
         <PlacementSkeleton message="Loading placement performance…" />
       )}
 
-      {accountId && !loading && error && (
+      {scope.account_id && !loading && error && (
         <div style={{ padding: '24px 0', color: 'var(--crit, #ff8a8a)', fontSize: 13 }}>
           {error}
         </div>
       )}
 
-      {accountId && !loading && !error && rows.length === 0 && (
+      {scope.account_id && !loading && !error && rows.length === 0 && (
         <div style={{ padding: '24px 0', color: 'var(--ink-mute, #8b95a5)', fontSize: 13 }}>
           No placement data for this window.
         </div>
       )}
 
-      {accountId && !loading && !error && rows.length > 0 && (
+      {scope.account_id && !loading && !error && rows.length > 0 && (
         <div
           style={{
             display: 'grid',

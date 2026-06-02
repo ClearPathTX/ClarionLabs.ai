@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { metaAdsApi, type TimeSeriesPoint } from '../../../../services/metaAdsApi'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
-export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
+export const PerformanceChart = ({ scope, refreshNonce }: Props) => {
   const [series, setSeries] = useState<TimeSeriesPoint[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -19,7 +19,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getTimeSeries({ account_id: accountId || undefined, days })
+      .getTimeSeries({ ...scope })
       .then(pts => {
         if (!cancelled) setSeries(pts)
       })
@@ -34,7 +34,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   const { spend, leads, labels, maxS, maxL, peakIdx, peakVal } = useMemo(() => {
     const spend = series.map(s => Number(s.spend) || 0)
@@ -85,7 +85,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
       <div className="ma-panel-head">
         <div>
           <h3>Performance over time</h3>
-          <p>Spend vs. Leads · daily · {days} days</p>
+          <p>Spend vs. Leads · daily · {scopeWindowLabel(scope)}</p>
         </div>
         <div
           style={{

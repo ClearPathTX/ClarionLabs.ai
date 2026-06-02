@@ -583,8 +583,8 @@ def _build_facility_structure_section(
             bits.append(f"{f['meta_page_count']} Meta page(s)")
         if f["meta_campaign_overrides"]:
             bits.append(f"{f['meta_campaign_overrides']} Meta campaign override(s)")
-        if f["ctm_number_count"]:
-            bits.append(f"{f['ctm_number_count']} CTM number(s)")
+        if f["ctm_source_count"]:
+            bits.append(f"{f['ctm_source_count']} CTM source(s)")
         if f["sf_lead_source_count"]:
             bits.append(f"{f['sf_lead_source_count']} SF lead source(s)")
         mapped = "; ".join(bits) if bits else "no data sources mapped yet"

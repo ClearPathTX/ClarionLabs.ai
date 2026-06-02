@@ -4,9 +4,10 @@ import {
   metaDashboardV2Api,
   type LeadSummary,
 } from '../../../../services/metaDashboardV2Api'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -26,7 +27,7 @@ const toneColor = (tone: Tone): string => {
   }
 }
 
-export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
+export const LeadsSummaryStrip = ({ scope, refreshNonce }: Props) => {
   const [sum, setSum] = useState<LeadSummary | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -34,7 +35,7 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     metaDashboardV2Api
-      .getLeadSummary({ days })
+      .getLeadSummary({ ...scope })
       .then(s => {
         if (!cancelled) setSum(s)
       })
@@ -48,7 +49,7 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading && !sum) {
     return (
@@ -74,7 +75,7 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
     sub: string
   }> = [
     {
-      label: `New · ${days}d`,
+      label: `New · ${scopeWindowLabel(scope)}`,
       value: sum.new_count,
       tone: 'ink',
       icon: UserPlus,

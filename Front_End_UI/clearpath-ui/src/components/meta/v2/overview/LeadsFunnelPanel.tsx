@@ -13,10 +13,10 @@ import {
 } from '../../../../services/metaAdsApi'
 import { useDrillState } from '../primitives'
 import { LeadsByStatusDrawer } from '../leads/LeadsByStatusDrawer'
+import { type MetaScope, scopeWindowLabel } from '../scope'
 
 interface Props {
-  accountId?: string
-  days: number
+  scope: MetaScope
   refreshNonce?: number
 }
 
@@ -50,7 +50,7 @@ const STEPS = [
   },
 ] as const
 
-export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
+export const LeadsFunnelPanel = ({ scope, refreshNonce }: Props) => {
   const drill = useDrillState()
   const [funnel, setFunnel] = useState<ConversionFunnel | null>(null)
   const [loading, setLoading] = useState(true)
@@ -61,7 +61,7 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getConversionFunnel({ account_id: accountId || undefined, days })
+      .getConversionFunnel({ ...scope })
       .then(f => {
         if (!cancelled) setFunnel(f)
       })
@@ -76,7 +76,7 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [scope, refreshNonce])
 
   if (loading) {
     return (
@@ -322,7 +322,7 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
               <span style={{ color: 'var(--ok)', fontWeight: 600 }}>
                 {((qualified / leads) * 100).toFixed(1)}% of submitted leads
               </span>{' '}
-              are qualified in the last {days} days.
+              are qualified in the last {scopeWindowLabel(scope)}.
             </div>
           )}
           {crmHasNoData && (
