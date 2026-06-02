@@ -1635,8 +1635,13 @@ export const Leads = () => {
                           <td className="px-4 py-2.5 text-(--ink-soft) text-xs">
                             <div className="flex items-center gap-1.5">
                               <LeadSourceIcon source={opp.lead_source} />
-                              <span className="truncate max-w-[140px]" title={opp.lead_source || ''}>
+                              <span className="relative group truncate max-w-[220px]">
                                 {opp.lead_source || '—'}
+                                {opp.lead_source && opp.lead_source.length > 28 && (
+                                  <span className="invisible group-hover:visible absolute left-0 top-full mt-1 z-20 whitespace-nowrap rounded-md bg-(--surface-4) px-2 py-1 text-xs text-(--ink) shadow-lg border border-(--hairline)">
+                                    {opp.lead_source}
+                                  </span>
+                                )}
                               </span>
                               {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
                             </div>
