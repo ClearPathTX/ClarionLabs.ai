@@ -16,6 +16,7 @@ from typing import Optional, Tuple
 
 from loguru import logger
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.sqlalchemy_models import (
@@ -272,8 +273,67 @@ def create_prospect_from_source(
         is_deleted=False,
         lead_score=0,
     )
-    db.add(lead)
-    db.flush()  # Get lead.id before commit
+
+    # Race-safe INSERT: the partial unique index ix_crm_enh_phone_org_active_uniq
+    # (migration 237) on (organization_id, contact_phone_hash) WHERE
+    # contact_phone_hash IS NOT NULL AND is_deleted IS NOT TRUE will raise
+    # IntegrityError if a concurrent webhook just inserted the same phone for
+    # the same org. We wrap in SAVEPOINT so the outer transaction survives the
+    # rollback and we can re-SELECT the winning row and upsert against it. See
+    # the analogous SAVEPOINT pattern in vob_records.py:756 for why the outer
+    # txn survives — without nested(), the failed flush() poisons the session
+    # and every subsequent query raises InFailedSqlTransaction.
+    nested = db.begin_nested()
+    try:
+        db.add(lead)
+        db.flush()  # Get lead.id before commit
+        nested.commit()
+    except IntegrityError as exc:
+        nested.rollback()
+
+        # Only the phone-hash unique index can produce a recoverable
+        # collision here. Other IntegrityErrors (FK violation, malformed
+        # data) should re-raise unchanged.
+        if phone_hash is None or "ix_crm_enh_phone_org_active_uniq" not in str(exc.orig):
+            raise
+
+        existing = db.query(CRMEnhancement).filter(
+            CRMEnhancement.organization_id == org_id,
+            CRMEnhancement.contact_phone_hash == phone_hash,
+            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+        ).first()
+
+        if existing is None:
+            # Defensive — the index said "duplicate" but our SELECT can't
+            # find it. Possible if the racing row was soft-deleted between
+            # the IntegrityError and this re-query. Bail loudly rather than
+            # silently retry-insert (which would infinite-loop the racer).
+            logger.error(
+                f"[PROSPECT-INTAKE] IntegrityError on phone hash but no live row found "
+                f"for org {org_id}, phone_hash={phone_hash[:8]}... — re-raising"
+            )
+            raise
+
+        existing.last_activity_at = datetime.utcnow()
+        existing.updated_at = datetime.utcnow()
+
+        db.add(CRMNote(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            lead_id=existing.id,
+            user_id=None,
+            content=(
+                f"Race-deduped concurrent intake from {lead_source} "
+                f"(phone match, lost INSERT race)."
+            ),
+            note_type="system",
+        ))
+
+        logger.info(
+            f"[PROSPECT-INTAKE] Race-deduped against existing lead {existing.id} "
+            f"for org {org_id}, new_source={lead_source}"
+        )
+        return (existing, "deduped")
 
     # ── Meta reverse-link ────────────────────────────────────────────────
     if meta_lead_record_id:
