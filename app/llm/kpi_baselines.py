@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 
 Band = Literal["excellent", "good", "review", "action"]
-Platform = Literal["google_ads", "meta_ads", "salesforce", "ctm"]
+Platform = Literal["google_ads", "meta_ads", "salesforce", "ctm", "funnel"]
 Direction = Literal["higher_is_better", "lower_is_better"]
 Unit = Literal["usd", "percent", "ratio", "seconds", "days", "count"]
 
@@ -46,7 +46,15 @@ _BAND_EMOJI = {
 }
 
 _VALID_BANDS = set(_BAND_DISPLAY.keys())
-_VALID_PLATFORMS = {"google_ads", "meta_ads", "salesforce", "ctm"}
+# Everything that can be classified / overridden / rendered in the Benchmarks
+# editor. Includes "funnel" — the cross-platform stage-conversion group.
+_VALID_PLATFORMS = {"google_ads", "meta_ads", "salesforce", "ctm", "funnel"}
+# Platforms that get spliced into the AI Analyst / Pulse SYSTEM PROMPTS via
+# render_baselines_for_prompt(platform=None). Deliberately EXCLUDES "funnel":
+# funnel bands are an editor/dashboard concern, not something we want injected
+# into every cross-platform prompt (it would change prompt content + break
+# caching). A caller can still render funnel explicitly with platform="funnel".
+_PROMPT_PLATFORMS = {"google_ads", "meta_ads", "salesforce", "ctm"}
 
 _BASELINE_PATH = Path(__file__).parent / "kpi_baselines.yaml"
 
@@ -237,7 +245,10 @@ def render_baselines_for_prompt(
     if platform:
         platforms = [platform] if platform in raw else []
     else:
-        platforms = [p for p in _VALID_PLATFORMS if p in raw]
+        # Cross-platform prompt: only the four ad/CRM/call platforms. "funnel"
+        # is intentionally excluded here (see _PROMPT_PLATFORMS) so it never
+        # silently lands in every analyst/Pulse system prompt.
+        platforms = [p for p in _PROMPT_PLATFORMS if p in raw]
 
     if not platforms:
         return ""
@@ -267,6 +278,7 @@ def render_baselines_for_prompt(
         "google_ads": "Google Ads",
         "salesforce": "Salesforce CRM",
         "ctm": "CTM (Call Tracking)",
+        "funnel": "Funnel (stage conversion)",
     }
 
     for plat in platforms:

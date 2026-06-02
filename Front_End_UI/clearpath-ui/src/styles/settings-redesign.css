@@ -3229,30 +3229,474 @@
 .settings-shell .msg.success { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
 .settings-shell .msg.error { background: var(--crit-soft); color: var(--crit); border: 1px solid var(--crit-line); }
 
-/* ---- Benchmarks (KPI threshold overrides) band editor ---- */
-.benchmark-bands {
+/* =========================================================
+ * BENCHMARKS — "The Spectrum" (KPI threshold overrides)
+ * Each metric reads as a calibrated excellent→action band bar;
+ * the precise editor expands inline. All token-driven.
+ * ========================================================= */
+
+/* ---- Control surface: scope + platform tabs ---- */
+.settings-shell .bench-control {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 16px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  background: linear-gradient(135deg, var(--accent-soft) 0%, var(--surface) 55%);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
 }
-.benchmark-band-row {
+.settings-shell .bench-scope {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 10px 14px;
 }
-.benchmark-band-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
+.settings-shell .bench-scope-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--f-mono);
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
   color: var(--ink-mute);
 }
-.benchmark-band-field.grow { flex: 1; min-width: 160px; }
-.benchmark-band-field input {
-  width: 110px;
-  padding: 5px 8px;
-  font-size: 13px;
+.settings-shell .bench-scope-label svg { color: var(--accent); }
+.settings-shell .bench-scope-static {
+  font-size: 13.5px; font-weight: 600; color: var(--ink);
+  padding: 7px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
 }
-.benchmark-band-field.grow input { width: 100%; }
+.settings-shell .bench-scope-hint {
+  flex: 1; min-width: 220px;
+  font-size: 12px; color: var(--ink-mute); line-height: 1.45;
+  text-align: right;
+}
+
+.settings-shell .bench-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  overflow-x: auto;
+}
+.settings-shell .bench-tab {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex; align-items: center; gap: 8px;
+  flex: 1; justify-content: center;
+  min-width: max-content;
+  padding: 9px 16px;
+  border-radius: calc(var(--r-md) - 3px);
+  font-family: var(--f-display);
+  font-size: 13.5px; font-weight: 600;
+  color: var(--ink-mute);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.settings-shell .bench-tab:hover { color: var(--ink); background: var(--surface-2); }
+.settings-shell .bench-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.settings-shell .bench-tab svg { opacity: 0.85; }
+.settings-shell .bench-tab-count {
+  display: inline-grid; place-items: center;
+  min-width: 18px; height: 18px; padding: 0 5px;
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+}
+
+/* ---- List + row shell ---- */
+.settings-shell .bench-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-shell .bench-row {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  animation: benchRowIn 0.34s var(--ease) both;
+}
+.settings-shell .bench-row:hover { border-color: var(--accent-line); }
+.settings-shell .bench-row.open {
+  border-color: var(--accent-line);
+  box-shadow: 0 6px 22px -14px rgba(0, 0, 0, 0.5);
+}
+@keyframes benchRowIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+/* stagger the first several rows on mount */
+.settings-shell .bench-row:nth-child(1) { animation-delay: 0.02s; }
+.settings-shell .bench-row:nth-child(2) { animation-delay: 0.06s; }
+.settings-shell .bench-row:nth-child(3) { animation-delay: 0.10s; }
+.settings-shell .bench-row:nth-child(4) { animation-delay: 0.14s; }
+.settings-shell .bench-row:nth-child(5) { animation-delay: 0.18s; }
+.settings-shell .bench-row:nth-child(6) { animation-delay: 0.22s; }
+
+/* ---- Row header (toggle) ---- */
+.settings-shell .bench-row-head {
+  all: unset;
+  box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%;
+  padding: 13px 16px 11px;
+  cursor: pointer;
+}
+.settings-shell .bench-chevron {
+  display: inline-grid; place-items: center;
+  color: var(--ink-mute);
+  transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.settings-shell .bench-row-head:hover .bench-chevron { color: var(--accent); }
+.settings-shell .bench-chevron.open { transform: rotate(90deg); color: var(--accent); }
+.settings-shell .bench-row-name {
+  font-family: var(--f-display);
+  font-size: 15px; font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.settings-shell .bench-row-dir {
+  font-family: var(--f-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 2px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+}
+.settings-shell .bench-row-unit {
+  margin-left: auto;
+  font-family: var(--f-mono);
+  font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .bench-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.settings-shell .bench-pill.custom {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+.settings-shell .bench-pill.draft {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+}
+.settings-shell .bench-dot {
+  width: 6px; height: 6px; border-radius: 999px;
+  background: currentColor;
+}
+
+/* ---- The spectrum bar ---- */
+.settings-shell .bench-spectrum {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 0 16px 14px;
+}
+.settings-shell .bench-zone {
+  position: relative;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--zone-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--zone) 22%, transparent);
+  overflow: hidden;
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+/* a calibrated tick of full-strength color along the top edge */
+.settings-shell .bench-zone::before {
+  content: '';
+  position: absolute; inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--zone);
+  opacity: 0.9;
+}
+.settings-shell .bench-row:hover .bench-zone {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--zone) 40%, transparent);
+}
+.settings-shell .bench-zone-tier {
+  font-family: var(--f-mono);
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--zone);
+}
+.settings-shell .bench-zone-range {
+  font-family: var(--f-display);
+  font-size: 15px; font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-shell .bench-row-rationale {
+  margin: 0;
+  padding: 0 16px 13px;
+  font-size: 12px; color: var(--ink-mute); line-height: 1.45;
+}
+
+/* ---- Inline precise editor ---- */
+.settings-shell .bench-editor {
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+  padding: 16px;
+  animation: benchEditorIn 0.26s var(--ease) both;
+}
+@keyframes benchEditorIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+.settings-shell .bench-editor-rationale {
+  display: flex; align-items: flex-start; gap: 7px;
+  margin: 0 0 14px;
+  font-size: 12.5px; color: var(--ink-mute); line-height: 1.5;
+}
+.settings-shell .bench-editor-rationale svg { color: var(--accent); flex-shrink: 0; margin-top: 1px; }
+.settings-shell .bench-editor-grid {
+  display: flex; flex-direction: column;
+  gap: 6px;
+}
+.settings-shell .bench-editor-head,
+.settings-shell .bench-editor-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 1fr 2.2fr;
+  gap: 10px;
+  align-items: center;
+}
+.settings-shell .bench-editor-head {
+  font-family: var(--f-mono);
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 0 2px 2px;
+}
+.settings-shell .bench-editor-tier {
+  font-size: 12px; font-weight: 700;
+  text-align: center;
+  padding: 7px 8px;
+  border-radius: var(--r-md);
+}
+.settings-shell .bench-editor-row input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: var(--f-mono);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.settings-shell .bench-editor-row input[type='text'] { font-family: var(--f-display); }
+.settings-shell .bench-editor-row input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.settings-shell .bench-editor-row input::placeholder { color: var(--ink-mute); }
+
+.settings-shell .bench-editor-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.settings-shell .bench-editor-help {
+  flex: 1; min-width: 260px;
+  font-size: 11.5px; color: var(--ink-mute); line-height: 1.45;
+}
+.settings-shell .bench-editor-actions { display: flex; gap: 8px; }
+
+/* ---- Loading / empty ---- */
+.settings-shell .bench-loading {
+  display: flex; justify-content: center;
+  padding: 48px;
+  color: var(--accent);
+}
+.settings-shell .bench-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 48px 20px;
+  color: var(--ink-mute);
+  background: var(--surface);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--r-lg);
+}
+.settings-shell .bench-empty p { margin: 0; font-size: 13.5px; }
+
+/* ---- Goals & Economics panel ---- */
+.settings-shell .bench-econ {
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, var(--accent-soft) 0%, transparent 55%),
+    var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-lg);
+}
+.settings-shell .bench-econ-head { margin-bottom: 16px; }
+.settings-shell .bench-econ-eye {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--f-mono);
+  font-size: 11px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--accent);
+}
+.settings-shell .bench-econ-sub {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px; color: var(--ink-mute); line-height: 1.5;
+  max-width: 720px;
+}
+.settings-shell .bench-econ-sub em { color: var(--ink); font-style: italic; }
+
+.settings-shell .bench-econ-anchors {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.settings-shell .bench-anchor {
+  display: flex; flex-direction: column; gap: 6px;
+}
+.settings-shell .bench-anchor-label {
+  font-family: var(--f-display);
+  font-size: 13px; font-weight: 700; color: var(--ink);
+}
+.settings-shell .bench-anchor-input {
+  position: relative;
+  display: flex; align-items: center; gap: 6px;
+}
+.settings-shell .bench-anchor-input input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  font-family: var(--f-mono);
+  font-size: 16px; font-weight: 600;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+/* unit affordance — prefix $ for usd, suffix % for percent */
+.settings-shell .bench-anchor-input.u-usd input { padding-left: 22px; }
+.settings-shell .bench-anchor-input.u-usd::before {
+  content: '$';
+  position: absolute; left: 11px;
+  font-family: var(--f-mono); font-size: 14px; font-weight: 600;
+  color: var(--ink-mute); pointer-events: none;
+}
+.settings-shell .bench-anchor-input.u-percent input { padding-right: 26px; }
+.settings-shell .bench-anchor-input.u-percent::after {
+  content: '%';
+  position: absolute; right: 12px;
+  font-family: var(--f-mono); font-size: 14px; font-weight: 600;
+  color: var(--ink-mute); pointer-events: none;
+}
+.settings-shell .bench-anchor-input input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.settings-shell .bench-anchor-input input::placeholder { color: var(--ink-mute); }
+.settings-shell .bench-anchor-input .lucide { color: var(--accent); flex-shrink: 0; }
+.settings-shell .bench-anchor-hint {
+  font-size: 11px; color: var(--ink-mute); line-height: 1.4;
+}
+
+/* the derived (back-calculated) readout */
+.settings-shell .bench-econ-empty {
+  display: flex; align-items: flex-start; gap: 7px;
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  font-size: 12.5px; color: var(--ink-mute); line-height: 1.5;
+  background: var(--surface-2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .bench-econ-empty svg { color: var(--accent); flex-shrink: 0; margin-top: 1px; }
+.settings-shell .bench-derived {
+  margin-top: 16px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .bench-derived-eye {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--f-mono);
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--accent);
+}
+.settings-shell .bench-derived-eye em {
+  color: var(--ink-mute); font-style: normal; letter-spacing: 0.04em;
+  text-transform: none; font-weight: 600;
+}
+.settings-shell .bench-derived-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.settings-shell .bench-derived-cell {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .bench-derived-v {
+  font-family: var(--f-display);
+  font-size: 19px; font-weight: 800;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.settings-shell .bench-derived-k {
+  font-size: 11px; color: var(--ink-mute);
+}
+.settings-shell .bench-derived-foot {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px; color: var(--ink-mute);
+}
+
+/* derived-ceiling chip on a benchmark row */
+.settings-shell .bench-pill.derived {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px dashed var(--accent-line);
+}
+.settings-shell .bench-pill.derived svg { flex-shrink: 0; }
+
+@media (max-width: 720px) {
+  .settings-shell .bench-spectrum { grid-template-columns: repeat(2, 1fr); }
+  .settings-shell .bench-editor-head { display: none; }
+  .settings-shell .bench-editor-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .settings-shell .bench-editor-tier { grid-column: 1 / -1; }
+  .settings-shell .bench-editor-row input[type='text'] { grid-column: 1 / -1; }
+  .settings-shell .bench-scope-hint { text-align: left; }
+  .settings-shell .bench-econ-anchors { grid-template-columns: repeat(2, 1fr); }
+}

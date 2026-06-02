@@ -120,6 +120,26 @@ meta_ads:
       - { tier: review,    min: 28, max: 45,   label: "Aging — plan refresh" }
       - { tier: action,    min: 45,            label: "Long in-flight — fatigue almost certain" }
 
+  cost_per_lpv:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per landing-page view. Early funnel-efficiency signal — cheaper than CPL and isolates ad→LP cost before the form."
+    bands:
+      - { tier: excellent, max: 1.0,           label: "Efficient traffic" }
+      - { tier: good,      min: 1.0, max: 2.0, label: "On target" }
+      - { tier: review,    min: 2.0, max: 4.0, label: "Elevated — check targeting + LP load speed" }
+      - { tier: action,    min: 4.0,           label: "High — audience fit or landing-page friction" }
+
+  hold_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of 3-second viewers who reached ThruPlay (15s / completion). Measures whether the hook actually holds attention."
+    bands:
+      - { tier: action,    max: 35,            label: "Weak hold — message loses viewers after the hook" }
+      - { tier: review,    min: 35, max: 50,   label: "Below target" }
+      - { tier: good,      min: 50, max: 65,   label: "On target" }
+      - { tier: excellent, min: 65,            label: "Strong retention past the hook" }
+
 # ----------------------------------------------------------------------
 # Google Ads
 # ----------------------------------------------------------------------
@@ -173,6 +193,26 @@ google_ads:
       - { tier: review,    min: 4,  max: 6,    label: "Below ideal" }
       - { tier: good,      min: 6,  max: 8,    label: "Healthy" }
       - { tier: excellent, min: 8,             label: "Top of the auction" }
+
+  cpc:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per click on search. Addiction/behavioral-health intent keywords are among the most expensive in Google Ads."
+    bands:
+      - { tier: excellent, max: 3,             label: "Efficient for behavioral health" }
+      - { tier: good,      min: 3,  max: 6,    label: "On target for the vertical" }
+      - { tier: review,    min: 6,  max: 10,   label: "Elevated — audit match types + competitor terms" }
+      - { tier: action,    min: 10,            label: "High — broad-match leakage or aggressive bidding" }
+
+  roas:
+    unit: ratio
+    direction: higher_is_better
+    rationale: "Return on ad spend (conversion value ÷ spend). Below 1x means tracked value is under-water vs spend."
+    bands:
+      - { tier: action,    max: 1,             label: "Under water — tracked value below spend" }
+      - { tier: review,    min: 1,  max: 2,    label: "Below target" }
+      - { tier: good,      min: 2,  max: 4,    label: "On target" }
+      - { tier: excellent, min: 4,             label: "Strong return on spend" }
 
 # ----------------------------------------------------------------------
 # Salesforce CRM
@@ -301,3 +341,122 @@ ctm:
       - { tier: review,    min: 70, max: 85,   label: "QA capability degraded" }
       - { tier: good,      min: 85, max: 95,   label: "On target" }
       - { tier: excellent, min: 95,            label: "Healthy QA pipeline" }
+
+  # --- Real-key-aligned CTM metrics ------------------------------------
+  # The CTM dashboard returns answer_rate / miss_rate / avg_duration_seconds /
+  # qualified_calls / avg_ring_time_seconds directly. The three legacy metrics
+  # above (connect_rate, voicemail_rate, avg_handle_time_seconds) were written
+  # before the dashboard existed and were aliased onto these at the call site,
+  # which mis-colored a few tiers. The metrics below match the live data keys
+  # 1:1; the dashboard now resolves against them. Legacy keys are retained so
+  # existing Analyst/Pulse references keep resolving.
+  answer_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of inbound calls answered by a live agent (the exact key the CTM dashboard returns). Below 60% is heavy leakage."
+    bands:
+      - { tier: action,    max: 60,            label: "Low — staffing or routing issue" }
+      - { tier: review,    min: 60, max: 75,   label: "Below target" }
+      - { tier: good,      min: 75, max: 88,   label: "On target" }
+      - { tier: excellent, min: 88,            label: "Strong live-answer rate" }
+
+  miss_rate:
+    unit: percent
+    direction: lower_is_better
+    rationale: "% of calls that went unanswered (no answer / hangup / busy / canceled). Broader than voicemail_rate — it is the true leakage figure."
+    bands:
+      - { tier: excellent, max: 12,            label: "Minimal leakage" }
+      - { tier: good,      min: 12, max: 25,   label: "On target" }
+      - { tier: review,    min: 25, max: 40,   label: "Coverage gap forming" }
+      - { tier: action,    min: 40,            label: "High — major staffing or after-hours gap" }
+
+  avg_call_duration_seconds:
+    unit: seconds
+    direction: higher_is_better
+    rationale: "Avg length of answered calls. Intake calls under 90s rarely qualify; 3-10 min is the healthy intake window."
+    bands:
+      - { tier: action,    max: 90,            label: "Too short — calls aren't qualifying" }
+      - { tier: review,    min: 90,  max: 180, label: "Short — incomplete intakes likely" }
+      - { tier: good,      min: 180, max: 600, label: "Healthy intake length" }
+      - { tier: review,    min: 600,           label: "Long — process or system drag" }
+
+  qualified_call_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of total calls answered and lasting >= 120s — the behavioral-health intake-qualification signal."
+    bands:
+      - { tier: action,    max: 15,            label: "Low — few calls reaching qualification" }
+      - { tier: review,    min: 15, max: 25,   label: "Below target" }
+      - { tier: good,      min: 25, max: 40,   label: "On target" }
+      - { tier: excellent, min: 40,            label: "Strong qualification flow" }
+
+  avg_ring_time_seconds:
+    unit: seconds
+    direction: lower_is_better
+    rationale: "Avg seconds a call rings before pickup. Long ring time drives pre-answer abandonment."
+    bands:
+      - { tier: excellent, max: 10,            label: "Fast pickup" }
+      - { tier: good,      min: 10, max: 20,   label: "Acceptable" }
+      - { tier: review,    min: 20, max: 35,   label: "Slow — abandonment risk rising" }
+      - { tier: action,    min: 35,            label: "Long ring — callers dropping before pickup" }
+
+# ----------------------------------------------------------------------
+# Funnel — cross-platform stage-conversion rates
+# ----------------------------------------------------------------------
+# These are the lead→admit funnel conversion rates computed in
+# app/llm/fetchers/funnel_fetcher.py (conversion_rates{}). They are NOT a
+# single ad platform — they span Google/Meta/CTM/Salesforce — so they live
+# under their own "funnel" group. The marketing specialist uses these to see
+# WHICH stage is leaking vs healthy. Metric keys mirror the fetcher's keys
+# exactly. Distinct from salesforce.lead_to_vob_rate / vob_to_admit_rate,
+# which are CRM-internal rates with their own (legacy) bands.
+funnel:
+  click_to_lead:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of ad clicks that became a lead. The top-of-funnel landing-page + offer health check."
+    bands:
+      - { tier: action,    max: 3,             label: "Low — landing page or form friction" }
+      - { tier: review,    min: 3,  max: 6,    label: "Below target" }
+      - { tier: good,      min: 6,  max: 12,   label: "On target" }
+      - { tier: excellent, min: 12,            label: "Strong click-to-lead conversion" }
+
+  lead_to_vob:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of leads that reached insurance verification (VOB). Low = lead quality or slow rep follow-up."
+    bands:
+      - { tier: action,    max: 20,            label: "Low — lead quality or follow-up issue" }
+      - { tier: review,    min: 20, max: 35,   label: "Below target" }
+      - { tier: good,      min: 35, max: 55,   label: "On target" }
+      - { tier: excellent, min: 55,            label: "Strong VOB conversion" }
+
+  vob_to_admit:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of verified (VOB) leads that admitted. Reflects clinical fit, commitment, and follow-through."
+    bands:
+      - { tier: action,    max: 15,            label: "Low — clinical fit or follow-through issue" }
+      - { tier: review,    min: 15, max: 25,   label: "Below target" }
+      - { tier: good,      min: 25, max: 40,   label: "On target" }
+      - { tier: excellent, min: 40,            label: "Strong admit conversion" }
+
+  lead_to_admit:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of leads that admitted, end-to-end. The single rate that ties marketing spend to admits — drives the cost-per-admit math."
+    bands:
+      - { tier: action,    max: 3,             label: "Low — funnel leaking before admit" }
+      - { tier: review,    min: 3,  max: 6,    label: "Below target" }
+      - { tier: good,      min: 6,  max: 12,   label: "On target" }
+      - { tier: excellent, min: 12,            label: "Strong lead-to-admit conversion" }
+
+  click_to_call:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of ad clicks that produced a tracked phone call. Behavioral-health buyers often call rather than form-fill."
+    bands:
+      - { tier: action,    max: 2,             label: "Low — call extensions or click-to-call not landing" }
+      - { tier: review,    min: 2,  max: 5,    label: "Below target" }
+      - { tier: good,      min: 5,  max: 10,   label: "On target" }
+      - { tier: excellent, min: 10,            label: "Strong click-to-call rate" }

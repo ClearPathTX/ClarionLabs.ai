@@ -3797,6 +3797,66 @@ class KpiThresholdOverride(Base):
     )
 
 
+class OrgEconomicTarget(Base):
+    """Org-wide economic anchors the owner sets (Epic 12 — benchmarks economics).
+
+    The facility owner tells Clarion their *business* targets — what an admit is
+    allowed to cost, how many admits/month they need, the expected lead→admit
+    rate, a spend ceiling. Clarion back-calculates acceptable upstream costs
+    (CPL/CPC ceilings, required lead volume, suggested budget) from these and the
+    org's own measured funnel conversion rates, so it can judge metrics against
+    the customer's economics rather than the generic behavioral-health rubric.
+
+    ORG-WIDE only (no facility_id) by product decision — distinct from:
+      - `FacilityGoal` (per-facility, versioned, single metric target value)
+      - `KpiThresholdOverride` (the 4-tier good/bad band structure)
+
+    Current-only (not versioned): an anchor is a config preference. One active
+    row per (org, metric). `log_audit` records change history. Metric ids:
+    target_cost_per_admit (usd), monthly_admit_goal (count), target_admit_rate
+    (percent), spend_cap (usd / month).
+    """
+
+    __tablename__ = "org_economic_targets"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    metric = Column(String(64), nullable=False)
+    target_value = Column(Numeric(14, 4), nullable=False)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        # One active anchor per (org, metric).
+        Index(
+            "uq_org_economic_target",
+            "organization_id",
+            "metric",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+    )
+
+
 # =============================================================================
 # DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================

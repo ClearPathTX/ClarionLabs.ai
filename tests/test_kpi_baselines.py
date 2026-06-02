@@ -66,6 +66,46 @@ def _fresh_cache():
         # CTM — voicemail_rate (lower_is_better)
         ("ctm", "voicemail_rate", 5, "excellent"),
         ("ctm", "voicemail_rate", 30, "action"),
+        # --- Metrics added for the computed-today benchmark expansion --------
+        # Google Ads — cpc (lower_is_better): <3 / 3-6 / 6-10 / >=10
+        ("google_ads", "cpc", 2, "excellent"),
+        ("google_ads", "cpc", 5, "good"),
+        ("google_ads", "cpc", 8, "review"),
+        ("google_ads", "cpc", 12, "action"),
+        # Google Ads — roas (higher_is_better): <1 / 1-2 / 2-4 / >=4
+        ("google_ads", "roas", 0.5, "action"),
+        ("google_ads", "roas", 1.5, "review"),
+        ("google_ads", "roas", 3, "good"),
+        ("google_ads", "roas", 5, "excellent"),
+        # Meta Ads — cost_per_lpv (lower_is_better)
+        ("meta_ads", "cost_per_lpv", 0.5, "excellent"),
+        ("meta_ads", "cost_per_lpv", 5, "action"),
+        # Meta Ads — hold_rate (higher_is_better)
+        ("meta_ads", "hold_rate", 20, "action"),
+        ("meta_ads", "hold_rate", 70, "excellent"),
+        # CTM — real-key-aligned metrics (answer_rate / miss_rate / etc.)
+        ("ctm", "answer_rate", 55, "action"),
+        ("ctm", "answer_rate", 90, "excellent"),
+        ("ctm", "miss_rate", 5, "excellent"),
+        ("ctm", "miss_rate", 50, "action"),
+        ("ctm", "avg_call_duration_seconds", 60, "action"),
+        ("ctm", "avg_call_duration_seconds", 300, "good"),
+        ("ctm", "qualified_call_rate", 10, "action"),
+        ("ctm", "qualified_call_rate", 45, "excellent"),
+        ("ctm", "avg_ring_time_seconds", 5, "excellent"),
+        ("ctm", "avg_ring_time_seconds", 40, "action"),
+        # --- Funnel — cross-platform stage-conversion rates ----------------
+        ("funnel", "click_to_lead", 1, "action"),
+        ("funnel", "click_to_lead", 15, "excellent"),
+        ("funnel", "lead_to_vob", 10, "action"),
+        ("funnel", "lead_to_vob", 60, "excellent"),
+        ("funnel", "vob_to_admit", 10, "action"),
+        ("funnel", "vob_to_admit", 45, "excellent"),
+        ("funnel", "lead_to_admit", 2, "action"),
+        ("funnel", "lead_to_admit", 8, "good"),
+        ("funnel", "lead_to_admit", 15, "excellent"),
+        ("funnel", "click_to_call", 1, "action"),
+        ("funnel", "click_to_call", 12, "excellent"),
     ],
 )
 def test_classify_returns_expected_band(
@@ -156,6 +196,24 @@ def test_render_baselines_for_prompt_includes_all_platforms():
     assert "Salesforce" in rendered
     assert "CTM" in rendered
     assert "KPI BASELINES" in rendered
+
+
+def test_render_baselines_for_prompt_excludes_funnel():
+    """The funnel group must NOT leak into the cross-platform prompt — it is
+    an editor/dashboard concern, gated out via _PROMPT_PLATFORMS. Leaking it
+    would change every analyst/Pulse system prompt and break caching."""
+    rendered = render_baselines_for_prompt()  # all-platforms (platform=None)
+    assert "Funnel" not in rendered
+    assert "click_to_lead" not in rendered
+    assert "lead_to_admit" not in rendered
+
+
+def test_render_baselines_for_prompt_funnel_explicit_still_works():
+    """Asking for funnel explicitly still renders it (only the implicit
+    all-platforms path excludes it)."""
+    rendered = render_baselines_for_prompt("funnel")
+    assert "click_to_lead" in rendered
+    assert "lead_to_admit" in rendered
 
 
 def test_render_baselines_for_prompt_single_platform():
