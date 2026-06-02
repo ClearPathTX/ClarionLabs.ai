@@ -121,6 +121,21 @@ const formatStatusAsLabel = (status: string | null | undefined): string => {
     .join(' ')
 }
 
+/**
+ * Humanize a stage label. Backend sometimes returns `stage_name` already-
+ * formatted ("Needs F/U", "Pending VOB") and sometimes raw ("ltfu_potential",
+ * "mhs_facility_call"). Detect the raw form (underscore or all-lowercase)
+ * and run it through the snake_case → Title Case converter. Leaves already-
+ * formatted labels untouched.
+ */
+const humanizeStage = (raw: string): string => {
+  if (!raw) return raw
+  if (raw.includes('_') || raw === raw.toLowerCase()) {
+    return formatStatusAsLabel(raw)
+  }
+  return raw
+}
+
 const formatAmount = (amount: number | null) => {
   if (!amount) return null
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amount)
@@ -982,7 +997,7 @@ export const Leads = () => {
     // whatever their first picklist stage is). They go into a virtual
     // "Unstaged" bucket rendered as a trailing column when populated.
     for (const opp of filtered) {
-      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged'
+      const stage = humanizeStage(opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged')
       if (map[stage]) {
         map[stage].push(opp)
       } else {
@@ -1567,7 +1582,7 @@ export const Leads = () => {
                       // status look like "Pending VOB" / "Pending Admit" depending
                       // on which stage the org sorted first in their picklist
                       // (Flagler 2026-05-28 feedback).
-                      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged'
+                      const stage = humanizeStage(opp.stage_name || formatStatusAsLabel(opp.status) || 'Unstaged')
                       const stageColor = STAGE_COLORS[stage] || 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                       const isSelected = selected.has(opp.id)
                       const isHovered = hoveredRow === opp.id
