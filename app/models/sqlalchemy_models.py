@@ -4794,6 +4794,79 @@ class OrganizationMetaAdsAccount(Base):
         return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
 
 
+class OrganizationCtmAccount(Base):
+    """
+    CallTrackingMetrics account connections per organization.
+
+    This is the SAME table the Connections page uses to store CTM OAuth
+    connections for external orgs — a pre-existing connected-account table
+    (integer PK + sync-tracking columns, sibling of the Google Ads / GA4 /
+    Salesforce account tables). The Meta → CTM multi-account feature REUSES it
+    rather than introducing a parallel table.
+
+    The Meta → CTM feature adds four columns (guarded ADD COLUMN in migration
+    235): encrypted access/secret keys, the selected-reactor subset, and an
+    is_default flag.
+
+    The default row (is_default=True) typically has NULL encrypted keys — that
+    signals "read credentials from settings.CTM_* (env)". Connected rows carry
+    the access/secret key encrypted at rest (app.core.encryption, same pattern
+    as OAuth tokens). See resolve_ctm_credentials() in app/services/ctm_service.py.
+    """
+    __tablename__ = "organization_ctm_accounts"
+
+    # Integer autoincrement PK — this table predates the String(36) UUID
+    # convention used by newer tables.
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # CTM account identity — the {account_id} in /api/v1/accounts/{account_id}/...
+    ctm_account_id = Column(String(50), nullable=False)
+
+    # --- Existing connected-account columns (created outside this model) ---
+    account_name = Column(String(255), nullable=True)  # human label
+    status = Column(String(50), nullable=True, server_default='active')
+    timezone = Column(String(255), nullable=True)
+    sync_enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
+    last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_sync_status = Column(String(255), nullable=True)
+    last_sync_record_count = Column(Integer, nullable=True, server_default='0')
+    historical_sync_status = Column(String(50), nullable=True)
+    historical_sync_completed_at = Column(DateTime(timezone=True), nullable=True)
+    earliest_data_date = Column(Date, nullable=True)
+    discovered_at = Column(DateTime(timezone=True), nullable=True, server_default=sa.text('CURRENT_TIMESTAMP'))
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')
+    initial_sync_completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # --- Meta → CTM feature columns (added by migration 235) ---
+    # Encrypted credentials. NULL on the default row => read from env.
+    encrypted_access_key = Column(Text, nullable=True)
+    encrypted_secret_key = Column(Text, nullable=True)
+    # Persisted subset of CTM reactor ids the user chose to sync (NULL = all,
+    # which is the default-account behavior). Recurring sync respects this so a
+    # reactor temporarily vanishing from CTM doesn't lose its "selected" status.
+    selected_ctm_reactor_ids = Column(JSON, nullable=True)
+    is_default = Column(Boolean, nullable=False, server_default=sa.text('false'))
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_account_id', name='uq_user_ctm_account'),
+        Index('ix_user_ctm_accounts_user', 'organization_id'),
+    )
+
+    # IMPORTANT: `sync_enabled` is CPTS's flag — its CTM dispatchers
+    # (daily_ctm_dispatcher / ctm_incremental_dispatcher) enumerate this table
+    # to pull CALL DATA into the warehouse. Accounts connected here purely for
+    # Meta→CTM lead FORWARDING set sync_enabled=False so CPTS skips them; they
+    # are still "active" for our forwarding feature. So our active/visibility
+    # notion is decoupled from sync_enabled — it keys off `status` only.
+    @property
+    def is_active(self) -> bool:
+        return (self.status or 'active') not in ('deleted', 'disabled', 'archived')
+
+    def __repr__(self):
+        return f"<OrganizationCtmAccount(org={self.organization_id}, ctm_account_id={self.ctm_account_id}, default={self.is_default})>"
+
+
 class OrganizationGA4Account(Base):
     """
     GA4 property connections per organization.
@@ -6450,6 +6523,17 @@ class CtmFormReactor(Base):
         nullable=False,
         index=True,
     )
+    # Which CTM account this reactor belongs to (FK -> organization_ctm_accounts,
+    # which has an INTEGER PK). Nullable for the migration's ADD COLUMN step;
+    # backfilled to the org's default account. The same ctm_reactor_id can
+    # legitimately appear under two different CTM accounts, so uniqueness is
+    # keyed on (account, reactor) not (org, reactor).
+    organization_ctm_account_id = Column(
+        Integer,
+        ForeignKey("organization_ctm_accounts.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
 
     # CTM identifiers
     ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
@@ -6477,7 +6561,7 @@ class CtmFormReactor(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        UniqueConstraint('organization_ctm_account_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_account_id'),
         Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
         Index('ix_ctm_form_reactors_tracking_source_id', 'ctm_tracking_source_id'),
     )

@@ -321,8 +321,11 @@ const AddFormsModal = ({
 // ============================================================================
 export const MetaFormsSettings = ({
   onFlash,
+  ctmAccountId,
 }: {
   onFlash?: (kind: 'success' | 'error', text: string) => void
+  // Which connected CTM account the view is scoped to (undefined = default).
+  ctmAccountId?: string
 }) => {
   const [forms, setForms] = useState<MetaForm[]>([])
   const [loading, setLoading] = useState(true)
@@ -361,7 +364,7 @@ export const MetaFormsSettings = ({
   const loadForms = async () => {
     setLoading(true)
     try {
-      const list = await metaFormsApi.listForms()
+      const list = await metaFormsApi.listForms(ctmAccountId)
       setForms(list)
     } catch (e) {
       flash('error', e instanceof Error ? e.message : 'Failed to load forms')
@@ -373,7 +376,7 @@ export const MetaFormsSettings = ({
   const loadReactors = async () => {
     setReactorsLoading(true)
     try {
-      const list = await metaFormsApi.listCtmReactors()
+      const list = await metaFormsApi.listCtmReactors(ctmAccountId)
       setReactors(list)
     } catch (e) {
       flash('error', e instanceof Error ? e.message : 'Failed to load CTM reactors')
@@ -382,10 +385,14 @@ export const MetaFormsSettings = ({
     }
   }
 
+  // Reload when the selected CTM account changes. Tracking sources are
+  // per-account, so drop the cached list too.
   useEffect(() => {
+    setTrackingSources(null)
     loadForms()
     loadReactors()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctmAccountId])
 
   // ==========================================================================
   // Meta form discovery (refresh Meta)
@@ -409,7 +416,7 @@ export const MetaFormsSettings = ({
   const handleReactorsSync = async () => {
     setReactorsSyncing(true)
     try {
-      await metaFormsApi.refreshCtmReactors()
+      await metaFormsApi.refreshCtmReactors(ctmAccountId)
       flash('success', 'CTM sync queued — reactors will refresh shortly')
       setTimeout(() => {
         loadReactors()
@@ -488,7 +495,7 @@ export const MetaFormsSettings = ({
     if (trackingSources !== null) return
     setTrackingSourcesLoading(true)
     try {
-      const list = await metaFormsApi.listCtmTrackingSources()
+      const list = await metaFormsApi.listCtmTrackingSources(ctmAccountId)
       setTrackingSources(list)
     } catch (e) {
       flash('error', e instanceof Error ? e.message : 'Failed to load tracking sources')
@@ -500,7 +507,7 @@ export const MetaFormsSettings = ({
   const runAutoDiscover = async () => {
     setAutoDiscovering(true)
     try {
-      const resp = await metaFormsApi.autoDiscoverTrackingSources({ apply: true })
+      const resp = await metaFormsApi.autoDiscoverTrackingSources({ apply: true, ctmAccountId })
       // Refresh reactors so the picker chips flip from "Not linked" to "linked".
       await loadReactors()
       const unresolvedNote =

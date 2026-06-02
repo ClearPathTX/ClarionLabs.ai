@@ -32,6 +32,8 @@ interface Props {
   onOpenManualSync: (formId: string) => void
   onSelectForm: (formId: string) => void
   refreshSignal?: number
+  // Which connected CTM account this view is scoped to (undefined = default).
+  ctmAccountId?: string
 }
 
 type StatusFilter = 'all' | 'success' | 'failed' | 'queued' | 'skipped' | 'unknown'
@@ -127,7 +129,7 @@ const STATUS_TABS: { id: StatusFilter; label: string }[] = [
   { id: 'unknown', label: 'Not tracked' },
 ]
 
-export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSelectForm, refreshSignal }: Props) => {
+export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSelectForm, refreshSignal, ctmAccountId }: Props) => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [start, setStart] = useState<string>('')
   const [end, setEnd] = useState<string>('')
@@ -206,7 +208,7 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
     const ids = page.items.map((l) => l.lead_id)
     setPresenceLoading(true)
     metaFormsApi
-      .checkCtmPresence(ids)
+      .checkCtmPresence(ids, ctmAccountId)
       .then((resp) => {
         if (cancelled) return
         setCtmPresence((prev) => {
@@ -224,7 +226,8 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
     return () => {
       cancelled = true
     }
-  }, [page])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, ctmAccountId])
 
   const handleRetry = async (lead: FormLead, force = false) => {
     setRetryingLeadId(lead.lead_id)

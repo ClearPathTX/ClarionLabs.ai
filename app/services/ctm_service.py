@@ -291,7 +291,174 @@ def _ctm_basic_auth_header() -> Optional[str]:
     return None
 
 
-async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
+# =============================================================================
+# Per-account credentials
+# =============================================================================
+#
+# The Meta -> CTM module supports multiple CTM accounts. The default account is
+# env-backed (settings.CTM_*); connected accounts store their keys encrypted in
+# organization_ctm_accounts. Functions that hit the CTM API accept an optional
+# `creds`; when None they fall back to the env account (legacy behavior), so
+# existing callers — e.g. the dialer's update_ctm_call — are unaffected.
+
+
+@dataclass(frozen=True)
+class CtmCredentials:
+    """Resolved credentials for one CTM account."""
+    account_id: str
+    auth_token: str  # pre-computed Basic token (base64 of access:secret)
+    base_url: str = ""
+
+    @property
+    def _base(self) -> str:
+        return self.base_url or settings.CTM_API_BASE_URL
+
+
+def _env_ctm_credentials() -> Optional[CtmCredentials]:
+    """Build CtmCredentials from settings.CTM_* — the legacy default account."""
+    token = _ctm_basic_auth_header()
+    if not token or not settings.CTM_ACCOUNT_ID:
+        return None
+    return CtmCredentials(
+        account_id=settings.CTM_ACCOUNT_ID,
+        auth_token=token,
+        base_url=settings.CTM_API_BASE_URL,
+    )
+
+
+def resolve_ctm_credentials(account_row) -> Optional[CtmCredentials]:
+    """
+    Resolve credentials for an OrganizationCtmAccount row.
+
+    Default row (is_default or no encrypted keys) -> env creds.
+    Connected row -> decrypt access/secret keys and build a Basic token.
+    Returns None if creds are missing or a decrypt fails — callers should log
+    and skip that account rather than crash (one bad account must not abort a
+    multi-account sync batch).
+    """
+    if account_row is None:
+        return _env_ctm_credentials()
+    if getattr(account_row, "is_default", False) or not account_row.encrypted_access_key:
+        return _env_ctm_credentials()
+
+    from app.core.encryption import decrypt_token
+
+    try:
+        access = decrypt_token(account_row.encrypted_access_key)
+        secret = decrypt_token(account_row.encrypted_secret_key)
+    except Exception as e:
+        logger.error(f"[CTM] failed to decrypt creds for account {account_row.id}: {e}")
+        return None
+    if not access or not secret:
+        logger.error(f"[CTM] empty creds after decrypt for account {account_row.id}")
+        return None
+
+    raw = f"{access}:{secret}"
+    return CtmCredentials(
+        account_id=account_row.ctm_account_id,
+        auth_token=base64.b64encode(raw.encode()).decode(),
+        base_url=settings.CTM_API_BASE_URL,
+    )
+
+
+async def discover_ctm_accounts(
+    access_key: str, secret_key: str
+) -> tuple[bool, List[Dict[str, Any]]]:
+    """
+    Look up the CTM account(s) a set of credentials can access.
+
+    Used by the connect flow so the user only has to paste their access/secret
+    key — the account id is derived from CTM rather than typed by hand.
+
+    CTM endpoint: GET /api/v1/accounts.json
+    Returns (valid, [{"id": <account_id>, "name": <label>}, ...]). On auth or
+    connection failure returns (False, []).
+    """
+    if not access_key or not secret_key:
+        return False, []
+    token = base64.b64encode(f"{access_key}:{secret_key}".encode()).decode()
+    url = f"{settings.CTM_API_BASE_URL}/api/v1/accounts.json"
+    headers = {"Authorization": f"Basic {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.get(url, headers=headers, params={"per_page": 100})
+    except Exception as e:
+        logger.warning(f"[CTM] discover_ctm_accounts request failed: {e}")
+        return False, []
+    if response.status_code != 200:
+        logger.warning(
+            f"[CTM] discover_ctm_accounts non-200: status={response.status_code} "
+            f"body={response.text[:300]}"
+        )
+        return False, []
+
+    data = response.json() if response.text else {}
+    raw_accounts: List[Dict[str, Any]] = []
+    if isinstance(data, list):
+        raw_accounts = data
+    elif isinstance(data, dict):
+        for key in ("accounts", "data", "results"):
+            value = data.get(key)
+            if isinstance(value, list):
+                raw_accounts = value
+                break
+
+    out: List[Dict[str, Any]] = []
+    for a in raw_accounts:
+        if not isinstance(a, dict):
+            continue
+        acct_id = a.get("id") or a.get("account_id") or a.get("uuid")
+        if acct_id is None:
+            continue
+        out.append({
+            "id": str(acct_id).strip(),
+            "name": a.get("name") or a.get("account_name") or a.get("label"),
+        })
+    return (len(out) > 0), out
+
+
+async def validate_and_list_reactors(
+    creds: CtmCredentials,
+) -> tuple[bool, List[Dict[str, Any]]]:
+    """
+    Validate a set of CTM credentials by fetching their form reactors.
+
+    Unlike list_ctm_form_reactors (which swallows errors into []), this returns
+    (False, []) on an auth/connection failure so the connect endpoint can return
+    a 400 "invalid keys" rather than silently saving bad creds.
+    """
+    if not creds or not creds.auth_token or not creds.account_id:
+        return False, []
+    base = f"{creds._base}/api/v1/accounts/{creds.account_id}/form_reactors.json"
+    headers = {"Authorization": f"Basic {creds.auth_token}"}
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(base, headers=headers, params={"per_page": 100})
+    except Exception as e:
+        logger.warning(f"[CTM] validate_and_list_reactors request failed: {e}")
+        return False, []
+    if response.status_code != 200:
+        logger.warning(
+            f"[CTM] validate_and_list_reactors non-200: status={response.status_code} "
+            f"body={response.text[:300]}"
+        )
+        return False, []
+    data = response.json() if response.text else {}
+    reactors: List[Dict[str, Any]] = []
+    if isinstance(data, list):
+        reactors = data
+    elif isinstance(data, dict):
+        for key in ("forms", "form_reactors", "formreactors", "data", "results"):
+            value = data.get(key)
+            if isinstance(value, list):
+                reactors = value
+                break
+    return True, reactors
+
+
+async def list_ctm_form_reactors(
+    creds: Optional[CtmCredentials] = None,
+) -> List[Dict[str, Any]]:
     """
     Fetch the list of FormReactors from CTM. Returns an empty list on error.
 
@@ -299,20 +466,22 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
     Handles CTM's cursor-style pagination if present (`next_page` or
     `paging.next_page`). Caller is responsible for normalizing the returned
     dicts (field names vary by CTM tier).
+
+    `creds` selects the CTM account; when None, falls back to the env account.
     """
-    auth_token = _ctm_basic_auth_header()
-    if not auth_token:
+    creds = creds or _env_ctm_credentials()
+    if not creds or not creds.auth_token:
         logger.error("[CTM] No CTM API credentials configured")
         return []
-    if not settings.CTM_ACCOUNT_ID:
+    if not creds.account_id:
         logger.error("[CTM] CTM_ACCOUNT_ID not configured")
         return []
 
     base = (
-        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
-        f"{settings.CTM_ACCOUNT_ID}/form_reactors.json"
+        f"{creds._base}/api/v1/accounts/"
+        f"{creds.account_id}/form_reactors.json"
     )
-    headers = {"Authorization": f"Basic {auth_token}"}
+    headers = {"Authorization": f"Basic {creds.auth_token}"}
 
     results: List[Dict[str, Any]] = []
     url: Optional[str] = base
@@ -363,7 +532,7 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
                     if next_raw.startswith("http"):
                         url = next_raw
                     elif next_raw.startswith("/"):
-                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                        url = f"{creds._base}{next_raw}"
                     else:
                         url = None
                     params = None
@@ -376,7 +545,9 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
     return results
 
 
-async def list_ctm_tracking_sources() -> List[Dict[str, Any]]:
+async def list_ctm_tracking_sources(
+    creds: Optional[CtmCredentials] = None,
+) -> List[Dict[str, Any]]:
     """
     Fetch the list of Tracking Sources from CTM. Used to map our FormReactors
     to the tracking-source IDs that CTM tags on activities.
@@ -386,16 +557,18 @@ async def list_ctm_tracking_sources() -> List[Dict[str, Any]]:
       - id              CTM SID like "TSOF...."   (== activity.source_sid)
       - filter_id       numeric    e.g. 2275191   (== activity.source_id)
       - name            human label              (== activity.source)
+
+    `creds` selects the CTM account; when None, falls back to the env account.
     """
-    auth_token = _ctm_basic_auth_header()
-    if not auth_token or not settings.CTM_ACCOUNT_ID:
+    creds = creds or _env_ctm_credentials()
+    if not creds or not creds.auth_token or not creds.account_id:
         return []
 
     base = (
-        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
-        f"{settings.CTM_ACCOUNT_ID}/sources.json"
+        f"{creds._base}/api/v1/accounts/"
+        f"{creds.account_id}/sources.json"
     )
-    headers = {"Authorization": f"Basic {auth_token}"}
+    headers = {"Authorization": f"Basic {creds.auth_token}"}
     results: List[Dict[str, Any]] = []
     url: Optional[str] = base
     params: Optional[Dict[str, Any]] = {"per_page": 100}
@@ -436,7 +609,7 @@ async def list_ctm_tracking_sources() -> List[Dict[str, Any]]:
                     if next_raw.startswith("http"):
                         url = next_raw
                     elif next_raw.startswith("/"):
-                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                        url = f"{creds._base}{next_raw}"
                     else:
                         url = None
                     params = None
@@ -449,7 +622,10 @@ async def list_ctm_tracking_sources() -> List[Dict[str, Any]]:
     return results
 
 
-async def search_calls_by_phone(phone: str) -> List[Dict[str, Any]]:
+async def search_calls_by_phone(
+    phone: str,
+    creds: Optional[CtmCredentials] = None,
+) -> List[Dict[str, Any]]:
     """
     Look up CTM activities (calls, form submissions, texts) by caller phone.
 
@@ -461,6 +637,8 @@ async def search_calls_by_phone(phone: str) -> List[Dict[str, Any]]:
     Returns the list of matching activities, or [] on any failure. Caller
     typically only cares whether the list is non-empty plus the most-recent
     activity's timestamp.
+
+    `creds` selects the CTM account; when None, falls back to the env account.
     """
     if not phone:
         return []
@@ -468,15 +646,15 @@ async def search_calls_by_phone(phone: str) -> List[Dict[str, Any]]:
     if not normalized:
         return []
 
-    auth_token = _ctm_basic_auth_header()
-    if not auth_token or not settings.CTM_ACCOUNT_ID:
+    creds = creds or _env_ctm_credentials()
+    if not creds or not creds.auth_token or not creds.account_id:
         return []
 
     url = (
-        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
-        f"{settings.CTM_ACCOUNT_ID}/calls/search.json"
+        f"{creds._base}/api/v1/accounts/"
+        f"{creds.account_id}/calls/search.json"
     )
-    headers = {"Authorization": f"Basic {auth_token}"}
+    headers = {"Authorization": f"Basic {creds.auth_token}"}
     params = {"caller_number": normalized, "per_page": 50}
 
     try:
