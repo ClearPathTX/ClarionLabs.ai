@@ -100,6 +100,31 @@ HOTLIST = [
     ("Deena Downs",            "(615) 580-8292", "Patek Philippe",  "Needs FU"),
 ]
 
+# For hotlist leads that DON'T already exist in crm_enhancement, create a new
+# record from the PDF data, then hotlist it. Keyed by the HOTLIST `name`.
+# (name -> dict of create fields). lead_source uses the exact stored-string
+# spelling so the new record is consistent with the source buckets.
+HOTLIST_CREATE_DATA = {
+    "Donyn Bird Kelly": {
+        "contact_phone": "(929) 773-7518",
+        "lead_source": "West Hollywood - Website",
+        "insurance_name": "Cigna",
+        "member_id": "U6304084402",
+    },
+    "Carol Jordan": {
+        "contact_phone": None,
+        "lead_source": "GHL Meta Forms",
+        "insurance_name": "Wellpoint",
+        "member_id": "664M80577",
+    },
+    "Katie Robbiani Pisano": {
+        "contact_phone": None,
+        "lead_source": "ClearPath",
+        "insurance_name": "HIGHMARK BCBS OF NY",
+        "member_id": "GQX134805018001",
+    },
+}
+
 
 def _log(msg):
     # Plain print so it shows in the ECS one-off task logs.
@@ -113,6 +138,14 @@ def upgrade() -> None:
 
     dry = os.environ.get("CRM_BULK_DRY_RUN") == "1"
     from app.core.pii_encryption import compute_crm_phone_hash
+
+    # The Pass-1 UPDATE touches ~378k rows for Flagler, which exceeds the
+    # 120s per-session statement_timeout that app.db.session sets on connect.
+    # Lift the cap for this one-off maintenance migration (same approach as
+    # migration 228). Scoped to this transaction's session only.
+    if not dry:
+        bind.execute(sa.text("SET statement_timeout = 0"))
+        bind.execute(sa.text("SET idle_in_transaction_session_timeout = 0"))
 
     base = (
         "FROM crm_enhancement "
@@ -232,26 +265,71 @@ def upgrade() -> None:
             "      OR COALESCE(lead_created_at, created_at) IS NULL)"
         ), {**p_hot, "meta": list(META_SOURCES)})
 
-    # ── Pass 3 — Hotlist: clear all, then set the matched rows ──────────────
+    # ── Pass 3 — Hotlist: clear all, set matched rows, CREATE unmatched ─────
+    # Unmatched hotlist leads (not yet in crm_enhancement) are created as new
+    # records from HOTLIST_CREATE_DATA via create_prospect_from_source (so all
+    # encryption / hashes / contact_name_search / dedup_key / lead_id are set
+    # correctly by the same code path the app uses), then hotlisted.
+    to_create = [r for r in match_report if r[3] is None]
+    _log(f"PASS3 hotlist: {len(matched)} matched rows to flag, "
+         f"{len(to_create)} new records to create")
+    for name, method, n, cid, target_status in to_create:
+        data = HOTLIST_CREATE_DATA.get(name)
+        if not data:
+            _log(f"  !! NO CREATE-DATA for unmatched hotlist lead {name!r} — skipping")
+        else:
+            _log(f"  + CREATE {name!r} source={data['lead_source']!r} "
+                 f"phone={data.get('contact_phone')!r} -> {target_status} (hotlist)")
+
     if not dry:
         bind.execute(sa.text(
             "UPDATE crm_enhancement SET is_hotlist=false "
             "WHERE organization_id=:org AND is_hotlist=true"
         ), p)
+        # Flag the matched rows.
         for name, method, n, cid, target_status in match_report:
             if cid is None:
                 continue
             bind.execute(sa.text(
                 "UPDATE crm_enhancement SET status=:st, is_hotlist=true WHERE id=:id"
             ), {"st": target_status, "id": cid})
-        _log(f"PASS3 hotlist: set is_hotlist+status on {len(matched)} rows")
+        # Create + flag the unmatched ones. create_prospect_from_source needs
+        # a Session (it uses .add/.flush/.query); bind a Session to the SAME
+        # connection so the inserts share this migration's transaction.
+        from sqlalchemy.orm import Session as _Session
+        from app.services.crm_prospect_intake import create_prospect_from_source
+        sess = _Session(bind=bind)
+        created = 0
+        for name, method, n, cid, target_status in to_create:
+            data = HOTLIST_CREATE_DATA.get(name)
+            if not data:
+                continue
+            lead, _action = create_prospect_from_source(
+                db=sess,
+                org_id=ORG_ID,
+                contact_name=name,
+                contact_phone=data.get("contact_phone"),
+                lead_source=data["lead_source"],
+                attribution_channel="manual",
+                match_method="manual",
+                notes=(
+                    "Created from SF Master Hot List (2026-06-01). "
+                    f"Insurance: {data.get('insurance_name')}, "
+                    f"Member ID: {data.get('member_id')}."
+                ),
+                initial_status_override=target_status,
+            )
+            bind.execute(sa.text(
+                "UPDATE crm_enhancement SET is_hotlist=true WHERE id=:id"
+            ), {"id": lead.id})
+            created += 1
+        _log(f"PASS3 hotlist: flagged {len(matched)} existing + created {created} new")
 
     if dry:
-        # In dry mode we never issued any UPDATE (all writes are guarded by
-        # `if not dry`), so there is nothing to roll back here. The only DB
-        # work done was read-only counts + match resolution. Alembic's
-        # surrounding transaction is rolled back by the caller / not committed.
-        _log("DRY RUN — no UPDATEs were issued (read-only counts + matches only).")
+        # In dry mode we never issued any write (all guarded by `if not dry`).
+        # The CREATE lines above are reported as "+ CREATE ..." only.
+        _log("DRY RUN — no writes were issued (read-only counts + matches + "
+             "would-create report only).")
 
 
 def downgrade() -> None:
