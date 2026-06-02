@@ -5,7 +5,7 @@ This module contains all Pydantic models for the CRM API,
 extracted from crm_api.py for better organization and reusability.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -414,6 +414,13 @@ class LeadDetail(BaseModel):
     def _coerce_str_to_list(cls, v):
         if isinstance(v, str):
             return [s.strip() for s in v.split(";") if s.strip()] if v else []
+        return v
+
+    @field_validator("patient_dob", "subscriber_dob", "sec_subscriber_dob", mode="before")
+    @classmethod
+    def _coerce_date_to_iso(cls, v):
+        if isinstance(v, (date, datetime)):
+            return v.isoformat()[:10]
         return v
 
     class Config:
