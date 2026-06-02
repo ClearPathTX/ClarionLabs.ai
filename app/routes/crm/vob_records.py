@@ -745,10 +745,33 @@ async def update_vob(
             db, vob, lead, old_status=old_status, new_status=new_status, org_id=org_id,
         )
 
-    db.commit()
-    db.refresh(vob)
-
-    return _to_response(vob)
+    # Why: if anything below raises (Postgres constraint violation, pending-
+    # rollback session from a side-effect flush, Pydantic response validation
+    # error from a column-type drift), we want the 500 to land as an
+    # HTTPException so FastAPI's exception handler routes it through CORS
+    # middleware. Otherwise the response goes back without
+    # Access-Control-Allow-Origin and the browser surfaces "Failed to fetch"
+    # instead of a usable error — exact pattern from the Apr 20 vob-queue UUID
+    # cast incident (see commit 80e012a4).
+    try:
+        db.commit()
+        db.refresh(vob)
+        return _to_response(vob)
+    except HTTPException:
+        raise
+    except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        logger.exception(
+            f"VOB PATCH commit/serialize failed: vob_id={vob_id} lead_id={lead_id} "
+            f"new_status={new_status}"
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"VOB update failed: {type(e).__name__}: {e}"[:500],
+        )
 
 
 @router.delete("/leads/{lead_id}/vobs/{vob_id}", status_code=204)

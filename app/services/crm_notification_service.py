@@ -137,18 +137,35 @@ def notify_crm_event(
     prefs = get_user_crm_pref(db, target_user_id, event_type)
 
     if prefs["in_app"]:
-        notification = Notification(
-            organization_id=org_id,
-            user_id=target_user_id,
-            title=title,
-            message=message,
-            notification_type=f"crm_{event_type}",
-            severity="info",
-            extra_data=extra_data or {},
-        )
-        db.add(notification)
-        db.flush()
-        logger.debug(f"CRM notification created: {event_type} for user {target_user_id}")
+        # Why: db.flush() inside the outer caller's transaction can blow up the
+        # WHOLE transaction if this INSERT errors (FK violation on a stale
+        # user_id, RLS rejection, etc.). The caller's try/except then catches
+        # the exception — but SQLAlchemy leaves the Session in a pending-rollback
+        # state and the next db.commit() in the route handler raises
+        # PendingRollbackError, returning a 500 OUTSIDE the FastAPI exception
+        # handler chain — which means the response misses CORS headers and the
+        # browser shows "Failed to fetch". Run the INSERT inside a SAVEPOINT so
+        # a failure here only rolls back the notification, not the caller's tx.
+        # How to apply: any in-band side-effect that calls db.add/flush from
+        # within a caller's transaction should use begin_nested() like this.
+        try:
+            with db.begin_nested():
+                notification = Notification(
+                    organization_id=org_id,
+                    user_id=target_user_id,
+                    title=title,
+                    message=message,
+                    notification_type=f"crm_{event_type}",
+                    severity="info",
+                    extra_data=extra_data or {},
+                )
+                db.add(notification)
+            logger.debug(f"CRM notification created: {event_type} for user {target_user_id}")
+        except Exception as e:
+            logger.warning(
+                f"In-app notification insert failed for user {target_user_id} "
+                f"(event={event_type}, org={org_id}): {type(e).__name__}: {e}"
+            )
 
     if prefs["email"]:
         try:
