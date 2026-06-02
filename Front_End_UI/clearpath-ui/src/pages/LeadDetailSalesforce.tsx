@@ -774,6 +774,29 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     checked: Boolean(checked),
   }))
 
+  // Current VOB workflow status — derived from the most-recent VOB record.
+  // Falls back to lead.vob_verified flag when no records exist yet.
+  const latestVobRecord = vobRecords.length === 0 ? null : vobRecords.reduce((latest, v) => {
+    const lt = new Date(latest.updated_at || latest.created_at).getTime()
+    const vt = new Date(v.updated_at || v.created_at).getTime()
+    return vt > lt ? v : latest
+  })
+  const VOB_STATUS_DISPLAY: Record<string, { label: string; tone: string }> = {
+    new: { label: 'New', tone: 'bg-(--accent-soft) text-(--accent) border-(--accent-line)' },
+    claimed: { label: 'Claimed', tone: 'bg-(--accent-soft) text-(--accent) border-(--accent-line)' },
+    in_progress: { label: 'In Progress', tone: 'bg-blue-500/20 text-blue-300 border-blue-500/40' },
+    pending_approval: { label: 'Pending Approval', tone: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
+    approved: { label: 'Approved', tone: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
+    approved_with_funds: { label: 'Approved w/ Funds', tone: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
+    denied: { label: 'Denied', tone: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)' },
+    sent: { label: 'Sent', tone: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+  }
+  const vobStatusDisplay = latestVobRecord
+    ? (VOB_STATUS_DISPLAY[latestVobRecord.status] ?? { label: latestVobRecord.status, tone: 'bg-(--surface-3) text-(--ink-soft) border-(--hairline-2)' })
+    : lead.vob_verified
+    ? { label: 'Verified', tone: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' }
+    : { label: 'Not Started', tone: 'bg-(--surface-3) text-(--ink-soft) border-(--hairline-2)' }
+
   // Admit Alert facilities list removed with FacilityCheckboxGrid (Issue 12).
   // facility_admit_alerts JSONB column persists in DB for any historical
   // toggle state — surface in a Facility Routing section if needed.
@@ -862,11 +885,16 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         {/* Quick Stats */}
         <div className="flex items-center gap-6 mb-8 py-4 px-1 border-b border-(--hairline)">
           <div className="flex items-center gap-2.5">
-            <div className={`w-2 h-2 rounded-full ${lead.vob_verified ? 'bg-(--ok)' : 'bg-gray-600'}`} />
             <span className="text-xs text-(--ink-mute)">VOB</span>
-            <span className={`text-sm font-semibold ${lead.vob_verified ? 'text-(--ok)' : 'text-(--ink-soft)'}`}>
-              {lead.vob_verified ? 'Verified' : 'Not Verified'}
+            <span
+              className={`px-2 py-0.5 text-xs font-semibold rounded-full border ${vobStatusDisplay.tone}`}
+              title={latestVobRecord ? `Latest VOB record updated ${new Date(latestVobRecord.updated_at || latestVobRecord.created_at).toLocaleString()}` : 'No VOB records yet'}
+            >
+              {vobStatusDisplay.label}
             </span>
+            {latestVobRecord && vobRecords.length > 1 && (
+              <span className="text-[10px] text-(--ink-mute)">({vobRecords.length} records)</span>
+            )}
           </div>
           <div className="h-4 w-px bg-(--surface-3)" />
           <div className="flex items-center gap-2.5">
