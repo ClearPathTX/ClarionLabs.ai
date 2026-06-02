@@ -388,10 +388,12 @@ async def list_meta_forms(
 
     query = db.query(MetaLeadForm).filter(MetaLeadForm.organization_id == org_id)
     if account is not None:
-        # reactor ids belonging to this account
+        # reactor ids belonging to this account. Querying a single column
+        # yields 1-tuples of the id VALUE — unpack the value directly (do NOT
+        # treat it as an ORM object with a .id attribute).
         account_reactor_ids = [
-            r.id
-            for (r,) in db.query(CtmFormReactor.id)
+            rid
+            for (rid,) in db.query(CtmFormReactor.id)
             .filter(CtmFormReactor.organization_ctm_account_id == account.id)
             .all()
         ]
@@ -1059,9 +1061,10 @@ async def delete_ctm_account(
 
     # Forms linked to this account's reactors — disable forwarding before the
     # FK gets nulled, so a stale receiver_url doesn't keep being used.
+    # Single-column query yields 1-tuples of the id value.
     reactor_ids = [
-        r.id
-        for (r,) in db.query(CtmFormReactor.id)
+        rid
+        for (rid,) in db.query(CtmFormReactor.id)
         .filter(CtmFormReactor.organization_ctm_account_id == account.id)
         .all()
     ]

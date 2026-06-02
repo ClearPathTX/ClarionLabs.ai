@@ -281,3 +281,33 @@ def test_sync_respects_selected_subset_for_connected_account(db):
     )
     ids = {r.ctm_reactor_id for r in rows}
     assert ids == {"FR_KEEP"}, f"non-selected reactor was synced: {ids}"
+
+
+# ---------------------------------------------------------------------------
+# Route query shape — single-column id unpacking (regression for the prod 500)
+# ---------------------------------------------------------------------------
+
+
+def test_single_column_reactor_id_query_unpacks_to_values(db):
+    """db.query(CtmFormReactor.id) yields 1-tuples of the id VALUE, not ORM
+    objects. list_meta_forms / delete_ctm_account unpack `(rid,)` and use rid
+    directly; using rid.id would AttributeError -> unhandled 500 (the prod
+    'CORS' error was actually this 500)."""
+    acct = _account(db, ctm_account_id="ROUTEQ", access="x", secret="y")
+    db.add(CtmFormReactor(
+        organization_id=ORG, organization_ctm_account_id=acct.id,
+        ctm_reactor_id="FR_Q1", name="q1", is_active=True,
+    ))
+    db.commit()
+
+    rows = (
+        db.query(CtmFormReactor.id)
+        .filter(CtmFormReactor.organization_ctm_account_id == acct.id)
+        .all()
+    )
+    # This is exactly the comprehension the routes use.
+    ids = [rid for (rid,) in rows]
+    assert len(ids) == 1
+    # Each element is the scalar id (a uuid string), NOT an ORM row.
+    assert isinstance(ids[0], str)
+    assert not hasattr(ids[0], "id")
