@@ -50,6 +50,11 @@ _CACHE_TTL_SECONDS = 1800  # 30 minutes
 _BLOCKED_FORM_IDS: set[str] = {
     "824036880225290",      # "Home team A-copy" on Flagler Health & Wellness page
     "26604675215866121",    # "Home team A-copy-copy" on Flagler Health & Wellness page
+    # FHW CALL CENTER forms — these leads must never enter the power dialer
+    # (Flagler call-center forms; handled outside the dialer). Blocked at the
+    # sync + backfill chokepoints so no PowerDialerLead is ever created.
+    "1708414197274869",     # "4.22.26 | 11QCL | PQ | W/MP | FHW CALL CENTER"
+    "1780203946665096",     # "4.22.26 | 11QCL | PQ | No MP | FHW CALL CENTER"
 }
 
 
