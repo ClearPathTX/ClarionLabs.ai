@@ -1846,6 +1846,19 @@ class StediService:
             if parsed["plan_type"] and parsed["plan_name"]:
                 break
 
+        # Last resort: many BlueCard/BCBS 271s never declare a network plan type
+        # (PPO/HMO/EPO) — they only carry an insurance *class* like "Commercial"
+        # (insuranceTypeCode C1). Fall back to that class label so the UI shows a
+        # meaningful plan type instead of a bare "-". Mirrors VerifyTx, which
+        # surfaces "Commercial" for these responses. A real network type, when the
+        # payer declares one, always wins (this only runs when plan_type is empty).
+        if not parsed["plan_type"]:
+            for benefit in benefits[:5]:
+                ins_type_label = (benefit.get("insuranceType") or "").strip()
+                if ins_type_label:
+                    parsed["plan_type"] = ins_type_label.title()
+                    break
+
         parsed["is_aso"] = self._detect_aso_thin_pattern(parsed, response)
 
         return parsed
@@ -1868,7 +1881,16 @@ class StediService:
           - no cost data populated on any standard benefit field
           - at least one benefitsInformation entry with code "U" (Contact
             Following Entity for Eligibility or Benefit Info)
+
+        NOT asserted on a BlueCard-hub (QDTRP) response: that 271 is thin because
+        of inter-plan ROUTING, not a self-insured SPD — the member's home plan may
+        return full PPO benefits on a direct 271. ASO-thin and hub-thin are
+        indistinguishable here, so we defer the call until the prefix converges to
+        a direct home-plan route (the response-as-truth / self-heal path).
         """
+        if (response.get("tradingPartnerServiceId") or "").upper() == "QDTRP":
+            return False
+
         if parsed.get("is_active") is not True:
             return False
 

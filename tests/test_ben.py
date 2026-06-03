@@ -2542,6 +2542,33 @@ class TestParseResponse:
         ))
         assert parsed["plan_type"] == "POS"
 
+    # 5.7b — Commercial-class fallback when no network type is declared.
+    def test_plan_type_falls_back_to_commercial_class(self):
+        # BlueCard/BCBS 271s often declare no network type (PPO/HMO) — only an
+        # insurance class "Commercial" (C1) on the benefit lines. Fall back to that
+        # so the UI shows "Commercial" instead of "-" (matches VerifyTx).
+        svc = self._svc()
+        parsed = svc.parse_response(_base_response(
+            planStatus=[{"statusCode": "1", "planCoverage": "COMMERCIAL"}],
+            planInformation={"groupNumber": "6111A0025"},  # no insuranceTypeCode
+            benefitsInformation=[
+                {"code": "1", "name": "Active Coverage", "insuranceTypeCode": "C1",
+                 "insuranceType": "Commercial", "planCoverage": "COMMERCIAL"},
+            ],
+        ))
+        assert parsed["plan_type"] == "Commercial"
+
+    # 5.7c — A declared network type still wins over the Commercial fallback.
+    def test_network_plan_type_wins_over_commercial_fallback(self):
+        svc = self._svc()
+        parsed = svc.parse_response(_base_response(
+            planInformation={"groupNumber": "G1"},  # no top-level type code
+            benefitsInformation=[
+                {"code": "1", "insuranceTypeCode": "PP", "insuranceType": "Commercial"},
+            ],
+        ))
+        assert parsed["plan_type"] == "PPO"
+
     # 5.8 — Insurance type Medicaid
     def test_plan_type_medicaid(self):
         svc = self._svc()
@@ -3838,6 +3865,27 @@ class TestPayersSearchNormalizerFallback:
         ids = [p["id"] for p in result["payers"]]
         assert "DTQAZ" in ids
 
+    def test_unknown_bcbs_prefix_does_not_crash(self):
+        """An unknown BCBS prefix returns name=None from lookup_bcbs_by_prefix
+        (home plan not yet identified). The member-id branch must skip name-based
+        matching instead of calling .lower() on None (was a 500)."""
+        from app.routes.ben.payers import search_payers
+        from app.services.smart_payer_service import SmartPayerService
+
+        with patch("app.routes.ben.payers.get_smart_payer_service") as mock_get:
+            svc = MagicMock(spec=SmartPayerService)
+            svc.search_payers.return_value = []
+            svc.lookup_bcbs_by_prefix.return_value = {
+                "name": None, "state": None, "stedi_id": "QDTRP", "home_plan_known": False,
+            }
+            mock_get.return_value = svc
+
+            # Must not raise AttributeError; unknown prefix → no confident best_match.
+            result = asyncio.run(
+                search_payers(q="blue cross", member_id="XBE100011634282")
+            )
+        assert result["best_match"] is None
+
 
 class TestSmartVerifyNormalizerFirst:
     """Smart-verify should consult the normalizer before Stedi search for payer_name."""
@@ -4143,9 +4191,13 @@ class TestWrongRouteHubFallbackPhaseC:
         return base
 
     def _run(self, kwargs, hub_parsed=None, hub_resp=None):
-        """Drive the async fn with stedi_service mocked. Returns (result, mock)."""
+        """Drive the async fn with stedi_service mocked. Returns (result, mock).
+
+        The helper lives in app.services.ben_eligibility_routing now (re-exported
+        from eligibility), so the stedi_service patch must target that module.
+        """
         from unittest.mock import AsyncMock, patch
-        import app.routes.ben.eligibility as elig
+        import app.services.ben_eligibility_routing as routing
 
         hub_resp = hub_resp if hub_resp is not None else {
             "tradingPartnerServiceId": "QDTRP", "benefitsInformation": [{"code": "1"}],
@@ -4154,10 +4206,10 @@ class TestWrongRouteHubFallbackPhaseC:
             "payer_error_code": None, "is_active": True, "plan_name": "PPO",
             "group_number_from_response": None, "administered_by_name": "Anthem BCBS of Wisconsin",
         }
-        with patch.object(elig, "stedi_service") as mock_svc:
+        with patch.object(routing, "stedi_service") as mock_svc:
             mock_svc.check_eligibility = AsyncMock(return_value=({"req": 1}, hub_resp))
             mock_svc.parse_response = MagicMock(return_value=hub_parsed)
-            result = asyncio.run(elig._maybe_bluecard_hub_retry(**kwargs))
+            result = asyncio.run(routing._maybe_bluecard_hub_retry(**kwargs))
         return result, mock_svc
 
     def test_prefix_resolved_member_not_found_triggers_hub(self):
@@ -4201,3 +4253,366 @@ class TestWrongRouteHubFallbackPhaseC:
         kwargs = self._kwargs(parsed, {}, payer_id="QDTRP", route_was_prefix_resolved=True)
         (result, mock_svc) = self._run(kwargs)
         mock_svc.check_eligibility.assert_not_called()
+
+
+# =============================================================================
+# 2026-06-02 — BlueCross/BlueShield concatenated-spelling fold + administered-by
+# promotion guard. A live XBE check routed through the QDTRP hub returned
+# administered_by="BlueCross BlueShield of South Carolina" (concatenated, the way
+# Stedi's 271 NM1*VER entity name arrives). Without the fold it collapsed to the
+# generic "Blue Cross Blue Shield" + the QDTRP hub id, which (a) regressed the
+# displayed payer from the specific responder name and (b) polluted the prefix
+# map with a non-actionable learned row.
+# =============================================================================
+
+
+class TestNormalizerBlueCrossFold:
+    """normalize_insurance splits concatenated BlueCross/BlueShield spellings."""
+
+    def test_concatenated_south_carolina_resolves_specific(self):
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("BlueCross BlueShield of South Carolina")
+        assert r.canonical_name == "Blue Cross Blue Shield of South Carolina"
+        assert r.stedi_payer_id == "NYNYD"   # specific direct id, NOT the QDTRP hub
+        assert r.state_hint == "SC"
+
+    def test_concatenated_anthem_bluecross_resolves_specific(self):
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("Anthem BlueCross")
+        assert r.canonical_name == "Anthem Blue Cross"
+        assert r.stedi_payer_id == "LAESW"
+
+    def test_already_spaced_bcbs_unchanged(self):
+        # Regression guard: the fold must not disturb the canonical spaced form.
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("Blue Cross Blue Shield of Texas")
+        assert r.canonical_name == "Blue Cross Blue Shield of Texas"
+        assert r.state_hint == "TX"
+
+    def test_and_connected_caps_form_unchanged(self):
+        # Stedi's spaced "BLUE CROSS AND BLUE SHIELD OF TEXAS" still resolves.
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("BLUE CROSS AND BLUE SHIELD OF TEXAS")
+        assert r.canonical_name == "Blue Cross Blue Shield of Texas"
+
+    def test_non_bcbs_payers_untouched(self):
+        # The fold only ever splits a blue+cross/shield token — carriers with no
+        # "blue" token must resolve exactly as before.
+        from app.services.insurance_normalizer import normalize_insurance
+        assert normalize_insurance("Ambetter").canonical_name == "Ambetter"
+        assert normalize_insurance("Cigna").canonical_name == "Cigna Health Life Insurance Company"
+        assert normalize_insurance("UnitedHealthcare").canonical_name == "UnitedHealthcare"
+        assert normalize_insurance("Aetna").canonical_name == "Aetna"
+        assert normalize_insurance("Humana").canonical_name == "Humana"
+
+
+class TestNormalizerStateDerivation:
+    """Unmapped BlueCard state plans resolve to a SPECIFIC name (not bare generic)
+    so the alpha-prefix self-heal loop can fire (eligibility.py promote/learn gate
+    rejects only the bare generic 'Blue Cross Blue Shield')."""
+
+    _GENERIC = ("blue cross blue shield", "bcbs")
+
+    def _assert_self_heal_ok(self, raw, expected_name, expected_state):
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance(raw)
+        assert r.canonical_name == expected_name, (raw, r.canonical_name)
+        assert r.canonical_name.strip().lower() not in self._GENERIC  # passes the gate
+        assert r.state_hint == expected_state
+
+    def test_full_form_no_id_state_derives_specific(self):
+        # Minnesota has no hardcoded Stedi id, but must still resolve to a specific
+        # name so the prefix self-heals from live 271s.
+        self._assert_self_heal_ok(
+            "Blue Cross Blue Shield of Minnesota",
+            "Blue Cross Blue Shield of Minnesota", "MN")
+
+    def test_abbrev_form_derives_specific(self):
+        self._assert_self_heal_ok("BCBS of Nebraska",
+                                  "Blue Cross Blue Shield of Nebraska", "NE")
+
+    def test_two_word_state_beats_substring(self):
+        # "west virginia" must win over "virginia"; "new york" over nothing.
+        self._assert_self_heal_ok("BCBS of West Virginia",
+                                  "Blue Cross Blue Shield of West Virginia", "WV")
+        self._assert_self_heal_ok("BCBS of Western New York",
+                                  "Blue Cross Blue Shield of New York", "NY")
+
+    def test_trailing_abbrev_derives_specific(self):
+        self._assert_self_heal_ok("BCBS of VT",
+                                  "Blue Cross Blue Shield of Vermont", "VT")
+
+    def test_montana_not_misrouted_to_missouri(self):
+        # Regression: "bcbs of montana" used to prefix-match the Missouri key
+        # "bcbs of mo". Word-boundary matching + state derivation fix it.
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("BCBS of Montana")
+        assert r.canonical_name == "Blue Cross Blue Shield of Montana"
+        assert "Missouri" not in r.canonical_name
+
+    def test_kansas_city_not_mislabeled_kansas(self):
+        # Blue KC is a distinct MO-based plan; the city-guard must not call it Kansas.
+        from app.services.insurance_normalizer import normalize_insurance
+        r = normalize_insurance("BCBS of Kansas City")
+        assert r.canonical_name == "Blue Cross Blue Shield of Kansas City"
+
+    def test_bare_generic_still_generic(self):
+        # The bare names must remain generic (no spurious state derivation).
+        from app.services.insurance_normalizer import normalize_insurance
+        assert normalize_insurance("Blue Cross Blue Shield").canonical_name == "Blue Cross Blue Shield"
+        assert normalize_insurance("BCBS").canonical_name == "Blue Cross Blue Shield"
+
+    def test_newly_mapped_ids(self):
+        # The three gaps that had a verified Stedi id but collapsed before.
+        from app.services.insurance_normalizer import normalize_insurance
+        assert normalize_insurance("Blue Cross Blue Shield of Mississippi").stedi_payer_id == "AGBDX"
+        assert normalize_insurance("Blue Cross Blue Shield of North Dakota").stedi_payer_id == "AWBDZ"
+        assert normalize_insurance("Empire Blue Cross Blue Shield").stedi_payer_id == "OLQXL"
+
+    def test_known_specific_plans_unchanged(self):
+        # Regression: the hardcoded direct-id plans must still resolve exactly.
+        from app.services.insurance_normalizer import normalize_insurance
+        assert normalize_insurance("Blue Cross Blue Shield of Texas").stedi_payer_id == "QDTRP"
+        assert normalize_insurance("Blue Cross Blue Shield of South Carolina").stedi_payer_id == "NYNYD"
+        assert normalize_insurance("Florida Blue").stedi_payer_id == "ULXRI"
+
+
+class TestPromoteAndLearnAdministeredBy:
+    """_promote_and_learn_administered_by: promote specific home plans, guard generic."""
+
+    def _call(self, parsed, db, member_id="XBE100011634282", routed="QDTRP"):
+        from app.routes.ben.eligibility import _promote_and_learn_administered_by
+        return _promote_and_learn_administered_by(
+            db, parsed, member_id=member_id, routed_payer_id=routed, label="test",
+        )
+
+    def test_concatenated_home_plan_promoted_and_learned(self):
+        # The live XBE case: hub responder = BCBS Texas, administered_by = the
+        # concatenated SC home plan. Promote to the specific SC name, learn NYNYD.
+        parsed = {
+            "payer_name_from_response": "Blue Cross Blue Shield of Texas",
+            "administered_by_name": "BlueCross BlueShield of South Carolina",
+        }
+        db = _SelfHealFakeDB(None)   # no existing prefix row → INSERT learned
+        result = self._call(parsed, db)
+        assert result == "NYNYD"
+        assert parsed["payer_name_from_response"] == "Blue Cross Blue Shield of South Carolina"
+        writes = db.writes()
+        assert len(writes) == 1 and "INSERT INTO bcbs_prefix_mappings" in writes[0]
+
+    def test_generic_administered_by_keeps_responder_and_learns_nothing(self):
+        # administered_by that only resolves to the bare generic "Blue Cross Blue
+        # Shield" must NOT overwrite the specific responder name or write a row.
+        parsed = {
+            "payer_name_from_response": "Blue Cross Blue Shield of Texas",
+            "administered_by_name": "Blue Cross Blue Shield",  # generic, no plan identity
+        }
+        db = _SelfHealFakeDB(None)
+        result = self._call(parsed, db)
+        assert result is None
+        assert parsed["payer_name_from_response"] == "Blue Cross Blue Shield of Texas"
+        assert db.writes() == []   # nothing learned
+
+    def test_no_administered_by_is_noop(self):
+        parsed = {"payer_name_from_response": "Aetna", "administered_by_name": None}
+        db = _SelfHealFakeDB(None)
+        assert self._call(parsed, db) is None
+        assert db.writes() == []
+
+
+class TestThinToDirectUpgradePreservesPromotedName:
+    """smart_verify: a thin→direct upgrade must not regress the promoted payer name.
+
+    Live XBE case: the hub (QDTRP) 271 names the responder "BCBS of Texas" and
+    administered_by "BlueCross BlueShield of South Carolina" → promotion resolves
+    the home plan to "Blue Cross Blue Shield of South Carolina" / NYNYD. The
+    in-request upgrade then fires a direct 270 to NYNYD, whose 271 names the payer
+    with the abbreviation "BLUECROSS BLUESHIELD OF SC" (→ generic). The upgraded
+    response's benefits win, but the displayed payer must stay the specific
+    promoted home-plan name, not regress to generic.
+    """
+
+    def test_upgrade_keeps_specific_home_plan_name(self):
+        from app.routes.ben.eligibility import smart_verify
+        from app.models.ben_schemas import SmartVerifyRequest
+
+        req = SmartVerifyRequest(
+            first_name="Test", last_name="Patient",
+            date_of_birth=date(1980, 1, 1),
+            member_id="XBE100011634282",
+            payer_name="Blue Cross Blue Shield of Texas",  # normalizer → QDTRP hub
+            state="SC",
+        )
+
+        hub_resp = {"tradingPartnerServiceId": "QDTRP", "benefitsInformation": [{"code": "1"}]}
+        direct_resp = {"tradingPartnerServiceId": "NYNYD", "benefitsInformation": [{"code": "1"}]}
+        hub_parsed = {
+            "payer_error_code": None, "is_active": True, "coverage_status": "Active",
+            "plan_name": "COMMERCIAL",
+            "payer_name_from_response": "Blue Cross Blue Shield of Texas",
+            "administered_by_name": "BlueCross BlueShield of South Carolina",
+        }
+        # The direct NYNYD 271 names the payer with the "OF SC" abbreviation, which
+        # normalizes to the bare generic — exactly the regression we are guarding.
+        direct_parsed = {
+            "payer_error_code": None, "is_active": True, "coverage_status": "Active",
+            "plan_name": "COMMERCIAL",
+            "payer_name_from_response": "Blue Cross Blue Shield",
+            "administered_by_name": "BlueCross BlueShield of South Carolina",
+        }
+
+        def _check(**kw):
+            return (({"tradingPartnerServiceId": "NYNYD"}, direct_resp)
+                    if kw.get("payer_id") == "NYNYD"
+                    else ({"tradingPartnerServiceId": "QDTRP"}, hub_resp))
+
+        def _parse(resp, **kw):
+            return dict(direct_parsed if (resp or {}).get("tradingPartnerServiceId") == "NYNYD"
+                        else hub_parsed)
+
+        # The initial 270 runs in eligibility; the routing pipeline (hub-retry,
+        # promote/learn, thin→direct upgrade) runs in ben_eligibility_routing —
+        # both hold their own ref to the stedi_service singleton, so patch both.
+        mock_stedi = MagicMock()
+        mock_stedi.check_eligibility = AsyncMock(side_effect=_check)
+        mock_stedi.parse_response = MagicMock(side_effect=_parse)
+        mock_stedi.extract_benefits = MagicMock(return_value=[])
+        mock_get = MagicMock()
+        mock_get.return_value = MagicMock()  # record_learned_mapping → no-op
+        with patch("app.routes.ben.eligibility.get_smart_payer_service", mock_get), \
+             patch("app.services.ben_eligibility_routing.get_smart_payer_service", mock_get), \
+             patch("app.routes.ben.eligibility.stedi_service", mock_stedi), \
+             patch("app.services.ben_eligibility_routing.stedi_service", mock_stedi):
+            mock_ctx = MagicMock()
+            mock_ctx.user = None
+            result = asyncio.run(smart_verify(request=req, db=MagicMock(), ctx=mock_ctx))
+
+        # The upgrade fired (direct 270 to NYNYD) ...
+        assert any(c.kwargs.get("payer_id") == "NYNYD"
+                   for c in mock_stedi.check_eligibility.call_args_list)
+        # ... but the displayed payer stayed the specific promoted home plan.
+        assert result.payer_name == "Blue Cross Blue Shield of South Carolina"
+
+
+class TestRunBcbsRoutingOrchestrator:
+    """run_bcbs_routing: the single pipeline shared by check_eligibility,
+    smart_verify, and the CRM run-vob-check route. A hub-answered BlueCard 271 with
+    an administered_by must promote the home plan, learn it, fire the thin→direct
+    upgrade, and carry the promoted name forward — all in one call."""
+
+    def test_hub_answer_promotes_learns_and_upgrades(self):
+        from unittest.mock import AsyncMock, patch
+        import app.services.ben_eligibility_routing as routing
+
+        hub_resp = {"tradingPartnerServiceId": "QDTRP", "benefitsInformation": [{"code": "1"}]}
+        direct_resp = {"tradingPartnerServiceId": "NYNYD", "benefitsInformation": [{"code": "1"}]}
+        # The direct NYNYD 271 names the payer with the "OF SC" abbreviation (→ generic);
+        # the promoted SC name must survive the upgrade.
+        direct_parsed = {
+            "payer_error_code": None, "is_active": True, "coverage_status": "Active",
+            "plan_name": "COMMERCIAL",
+            "payer_name_from_response": "Blue Cross Blue Shield",
+            "administered_by_name": "BlueCross BlueShield of South Carolina",
+        }
+
+        def _check(**kw):
+            return (({"tradingPartnerServiceId": "NYNYD"}, direct_resp)
+                    if kw.get("payer_id") == "NYNYD"
+                    else ({"tradingPartnerServiceId": "QDTRP"}, hub_resp))
+
+        def _parse(resp, **kw):
+            return dict(direct_parsed)
+
+        parsed = {
+            "payer_error_code": None, "is_active": True, "coverage_status": "Active",
+            "payer_name_from_response": "Blue Cross Blue Shield of Texas",
+            "administered_by_name": "BlueCross BlueShield of South Carolina",
+        }
+        with patch.object(routing, "get_smart_payer_service") as mock_get, \
+             patch.object(routing, "stedi_service") as mock_stedi:
+            mock_get.return_value = MagicMock()  # record_learned_mapping → no-op
+            mock_stedi.check_eligibility = AsyncMock(side_effect=_check)
+            mock_stedi.parse_response = MagicMock(side_effect=_parse)
+            result = asyncio.run(routing.run_bcbs_routing(
+                db=MagicMock(),
+                parsed=parsed,
+                response_payload={"tradingPartnerServiceId": "QDTRP"},
+                request_payload={},
+                check_label="CRM VOB test",
+                routed_payer_id="QDTRP",
+                member_id="XBE100011634282",
+                first_name="Test", last_name="Patient",
+                date_of_birth=date(1980, 1, 1), gender="U",
+                service_type_codes=["30"],
+            ))
+
+        assert result.hub_answered is True
+        assert result.home_plan_direct_id == "NYNYD"     # promoted + resolved
+        assert result.upgraded is True                    # direct 270 to NYNYD fired
+        assert result.resolved_payer_id == "NYNYD"
+        # The specific promoted home-plan name survives the upgrade's generic 271.
+        assert result.parsed["payer_name_from_response"] == "Blue Cross Blue Shield of South Carolina"
+        assert any(c.kwargs.get("payer_id") == "NYNYD"
+                   for c in mock_stedi.check_eligibility.call_args_list)
+
+    def test_clean_direct_response_is_passthrough(self):
+        # A healthy direct (non-hub) Active response makes NO extra Stedi calls and
+        # returns unchanged — the pipeline must be a no-op for the common case.
+        from unittest.mock import AsyncMock, patch
+        import app.services.ben_eligibility_routing as routing
+
+        parsed = {"payer_error_code": None, "is_active": True, "plan_name": "PPO",
+                  "payer_name_from_response": "Aetna", "administered_by_name": None}
+        with patch.object(routing, "stedi_service") as mock_stedi:
+            mock_stedi.check_eligibility = AsyncMock()
+            result = asyncio.run(routing.run_bcbs_routing(
+                db=MagicMock(), parsed=parsed,
+                response_payload={"tradingPartnerServiceId": "HPQRS"},
+                request_payload={}, check_label="t", routed_payer_id="HPQRS",
+                member_id="W123456789", first_name="A", last_name="B",
+                date_of_birth=date(1980, 1, 1), gender="U", service_type_codes=["30"],
+            ))
+        mock_stedi.check_eligibility.assert_not_called()
+        assert result.upgraded is False and result.hub_answered is False
+        assert result.resolved_payer_id == "HPQRS"
+
+
+class TestEnsureBenPayer:
+    """_ensure_ben_payer: a freshly-routed home plan must not FK-fail the save."""
+
+    def _db_with_existing(self, exists):
+        db = MagicMock()
+        db.query.return_value.filter.return_value.first.return_value = (
+            ("NYNYD",) if exists else None
+        )
+        return db
+
+    def test_inserts_stub_when_payer_missing(self):
+        from app.routes.ben.eligibility import _ensure_ben_payer
+        db = self._db_with_existing(False)
+        _ensure_ben_payer(db, "NYNYD", "BlueCross BlueShield of South Carolina")
+        db.add.assert_called_once()
+        added = db.add.call_args.args[0]
+        assert added.id == "NYNYD"
+        assert added.name == "BlueCross BlueShield of South Carolina"
+        db.flush.assert_called_once()
+
+    def test_noop_when_payer_exists(self):
+        from app.routes.ben.eligibility import _ensure_ben_payer
+        db = self._db_with_existing(True)
+        _ensure_ben_payer(db, "NYNYD", "BlueCross BlueShield of South Carolina")
+        db.add.assert_not_called()
+
+    def test_noop_on_empty_payer_id(self):
+        from app.routes.ben.eligibility import _ensure_ben_payer
+        db = MagicMock()
+        _ensure_ben_payer(db, None, "whatever")
+        db.query.assert_not_called()
+        db.add.assert_not_called()
+
+    def test_swallows_errors(self):
+        # Learning/insert failures must never break the verification save path.
+        from app.routes.ben.eligibility import _ensure_ben_payer
+        db = MagicMock()
+        db.query.side_effect = RuntimeError("boom")
+        _ensure_ben_payer(db, "NYNYD", "X")  # must not raise
