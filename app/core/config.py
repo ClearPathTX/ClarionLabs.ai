@@ -405,6 +405,25 @@ class Settings(BaseSettings):
         "true"
     ).lower() in ("true", "1", "yes")
 
+    # ── Epic 12 facility scoping — per-module kill switches ──────────────────
+    # The facility restructure (Epic 12) is plumbed through the CRM and the
+    # rep dialer, but those modules aren't ready to be facility-scoped yet
+    # (the CRM is Flagler-specific/barebones; the dialer is internal-only).
+    # When OFF (the default), the module's facility dependency resolves to a
+    # NULL facility scope, so every apply_facility_filter / check / RLS path is
+    # a no-op and the module behaves exactly as it did pre-Epic-12 (org-scoped
+    # only). The facility_id columns, RLS policies, and all call sites stay in
+    # place — flip these to "true" to re-enable scoping with zero code changes.
+    # NOTE: this is the Epic 12 TENANT facility (Facility/facility_id), NOT the
+    # dialer's own facility_name / FacilityRepAssignmentDB system, which is
+    # independent and always active.
+    CRM_FACILITY_SCOPING_ENABLED: bool = os.getenv(
+        "CRM_FACILITY_SCOPING_ENABLED", "false"
+    ).lower() in ("true", "1", "yes")
+    DIALER_FACILITY_SCOPING_ENABLED: bool = os.getenv(
+        "DIALER_FACILITY_SCOPING_ENABLED", "false"
+    ).lower() in ("true", "1", "yes")
+
     # ==========================================================================
     # SALESFORCE JWT BEARER FLOW - For Power Dialer Integration
     # ==========================================================================

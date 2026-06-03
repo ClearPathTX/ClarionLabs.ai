@@ -312,7 +312,20 @@ async def get_optional_facility_context(
     bogus ``X-Facility-Id``) propagate so the request still fails closed.
     Other exceptions (network, DB unavailable, etc.) are downgraded to
     None — the request continues with unscoped facility filtering.
+
+    Epic 12 kill switch: when ``CRM_FACILITY_SCOPING_ENABLED`` is False (the
+    default), this returns None unconditionally. Returning None makes every
+    downstream helper (apply_facility_id_scope / check_lead_facility_id_access
+    / resolve_write_facility_id) a no-op and never activates the RLS facility
+    session var, so the CRM stays org-scoped regardless of the X-Facility-Id
+    header / global facility picker. The columns + RLS plumbing stay in place;
+    flip the flag to re-enable. The CRM is not yet ready for facility scoping.
     """
+    from app.core.config import settings
+
+    if not settings.CRM_FACILITY_SCOPING_ENABLED:
+        return None
+
     # Lazy import to avoid circulars during module load.
     from app.core.facility_context import get_facility_context
     from app.core.tenant import get_tenant_context

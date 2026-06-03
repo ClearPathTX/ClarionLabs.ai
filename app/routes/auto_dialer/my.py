@@ -50,6 +50,51 @@ from .helpers import get_dialer_service, _clear_active_calls_for_lead
 
 logger = logging.getLogger(__name__)
 
+
+async def get_dialer_facility_context(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+) -> FacilityContext:
+    """Dialer-local facility context with an Epic 12 kill switch.
+
+    The dialer is internal-only and not yet ready for the Epic 12 tenant
+    facility restructure. When ``DIALER_FACILITY_SCOPING_ENABLED`` is False
+    (the default), this returns a context with ``facility_id=None`` — so
+    ``apply_facility_filter(q, PowerDialerLead, fctx.facility_id)`` is a no-op,
+    the RLS facility session var is never set, and the strict
+    ``get_facility_context`` 400/403 paths never fire. The dialer behaves
+    exactly as it did pre-Epic-12 (org-scoped), regardless of the global
+    facility picker / X-Facility-Id header.
+
+    IMPORTANT: this only neutralizes the Epic 12 TENANT facility scope. The
+    dialer's own ``facility_name`` / ``FacilityRepAssignmentDB`` system (the
+    ``?facility=`` query param + rep-to-facility-name assignments) is separate
+    and stays fully active.
+
+    Flip ``DIALER_FACILITY_SCOPING_ENABLED`` to re-enable real scoping — it
+    then delegates to the shared ``get_facility_context``.
+    """
+    from app.core.config import settings
+    from app.core.facility_roles import FacilityAccessRole
+
+    if settings.DIALER_FACILITY_SCOPING_ENABLED:
+        return await get_facility_context(
+            request=request,
+            tenant=tenant,
+            db=db,
+            x_facility_id=request.headers.get("x-facility-id"),
+        )
+
+    # Scoping disabled → org-level context, no facility filter, no RLS var.
+    return FacilityContext(
+        facility=None,
+        role=FacilityAccessRole.ADMIN,
+        user=tenant.user,
+        facility_id=None,
+        tenant=tenant,
+    )
+
 router = APIRouter(tags=["Auto-Dialer - My Session"])
 
 
@@ -226,7 +271,7 @@ async def post_my_client_event(
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    fctx: FacilityContext = Depends(get_facility_context),
+    fctx: FacilityContext = Depends(get_dialer_facility_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
     limit: int = 100,
@@ -276,7 +321,7 @@ async def get_my_assigned_leads(
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    fctx: FacilityContext = Depends(get_facility_context),
+    fctx: FacilityContext = Depends(get_dialer_facility_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
@@ -1971,7 +2016,7 @@ async def get_my_dialer_stats(
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    fctx: FacilityContext = Depends(get_facility_context),
+    fctx: FacilityContext = Depends(get_dialer_facility_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
@@ -2147,7 +2192,7 @@ async def get_age_group_selection(
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_db),
-    fctx: FacilityContext = Depends(get_facility_context),
+    fctx: FacilityContext = Depends(get_dialer_facility_context),
 ):
     """Get lead counts per age group for the rep's assigned facilities.
 
