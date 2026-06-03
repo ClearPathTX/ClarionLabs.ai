@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
 from app.core.security import validate_path_segment
+from app.core.security import get_password_hash as get_internal_password_hash
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
@@ -490,9 +491,19 @@ async def register(
         legacy_role = 'client'
 
     # 1. Create unified User
+    #
+    # Hash with the scheme that user's login verifier expects. Internal users
+    # (team-invite into the Clarion org) log in via /auth/login, which uses the
+    # raw-bcrypt internal verifier; SaaS users log in via /saas/auth/login,
+    # which uses the SHA-256-pre-hash verifier. Hashing internal users with the
+    # SaaS scheme here previously locked them out of the dialer (the internal
+    # verifier couldn't match the pre-hashed bcrypt hash).
+    _hash_password = (
+        get_internal_password_hash if user_type_value == 'internal' else get_password_hash
+    )
     user = User(
         email=request.email.strip().lower(),
-        hashed_password=get_password_hash(request.password),
+        hashed_password=_hash_password(request.password),
         full_name=full_name,
         first_name=request.first_name,
         last_name=request.last_name,

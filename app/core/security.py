@@ -49,14 +49,38 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 120  # 2 hours (internal app)
 
 # Password utilities
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against a hash using bcrypt directly"""
+    """Verify a password against a bcrypt hash.
+
+    Accepts hashes written by EITHER scheme used in the codebase:
+      - internal: raw bcrypt of the (≤72-byte truncated) password
+      - saas:     bcrypt of a SHA-256 pre-hash (app.core.saas_security)
+
+    The two were previously non-interoperable in this direction — an account
+    provisioned via the SaaS-scheme hasher (e.g. the team-invite registration
+    path) but logging in through the internal endpoint could not be verified,
+    locking the user out. Trying the SHA-256 pre-hash here first, with a
+    fallback to raw bcrypt, mirrors the SaaS verifier and removes that gap.
+    """
+    import hashlib
+
+    hash_bytes = hashed_password.encode('utf-8')
+
+    # SaaS-scheme: bcrypt(sha256(password)). Try this first so accounts created
+    # via the SaaS hasher verify here too.
+    try:
+        prehashed = hashlib.sha256(plain_password.encode('utf-8')).hexdigest().encode('utf-8')
+        if bcrypt.checkpw(prehashed, hash_bytes):
+            return True
+    except Exception as e:
+        logger.error(f"Password verification error (pre-hash): {e}")
+
+    # Internal-scheme: raw bcrypt of the (truncated) password.
     try:
         # Bcrypt has a 72 byte limit
         password_bytes = plain_password.encode('utf-8')[:72]
-        hash_bytes = hashed_password.encode('utf-8')
         return bcrypt.checkpw(password_bytes, hash_bytes)
     except Exception as e:
-        print(f"Password verification error: {e}")
+        logger.error(f"Password verification error (legacy): {e}")
         return False
 
 
