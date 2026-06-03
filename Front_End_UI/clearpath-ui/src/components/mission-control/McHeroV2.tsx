@@ -105,6 +105,8 @@ export function McHeroV2({
         <McStateOfBusinessRibbon
           chips={sob?.chips ?? []}
           loading={sobLoading}
+          scopeUnsupported={sob?.state === 'scope_unsupported'}
+          scopeMessage={sob?.scope_message}
           onAsk={handleAsk}
           onNavigate={handleNavigate}
         />

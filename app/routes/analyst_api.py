@@ -544,6 +544,7 @@ def _build_project_memory_section(
 def _build_facility_structure_section(
     resolver: "FacilityResolver",
     facility_id: Optional[str],
+    facility_ids: Optional[List[str]] = None,
 ) -> str:
     """Compose a facility-structure addendum for the system prompt (Epic 12).
 
@@ -590,7 +591,17 @@ def _build_facility_structure_section(
         mapped = "; ".join(bits) if bits else "no data sources mapped yet"
         roster_lines.append(f"  - {f['name']}: {mapped}")
 
-    if facility_id is None:
+    if facility_ids:
+        my_names = [names_by_id.get(fid, "Unknown") for fid in facility_ids]
+        scope_line = (
+            f"Active scope: **your {len(facility_ids)} facilities** "
+            f"({', '.join(my_names)}) — every tool returns the AGGREGATE across "
+            "exactly these facilities (not the whole org, not a single one). "
+            "When the user asks for totals (e.g. total spend) or rates (e.g. "
+            "CPL), report the combined figure across these facilities. Do not "
+            "reference or compare facilities outside this set."
+        )
+    elif facility_id is None:
         scope_line = (
             "Active scope: **all facilities** (org-aggregate view). You may "
             "compare across the facilities below when an admin asks."
@@ -731,13 +742,15 @@ def _assemble_system_prompt(
     org_id: Optional[str],
     resolver: Optional[FacilityResolver] = None,
     facility_id: Optional[str] = None,
+    facility_ids: Optional[List[str]] = None,
 ) -> str:
     """Compose the system prompt from the static addenda (module context,
     project context, grounding artifact). Single seam for Phase 4 Track B
     to extend with `_build_project_memory_section()`.
 
-    ``resolver`` + ``facility_id`` (Epic 12) drive the optional facility-
-    structure section — silently omitted for org-level-only orgs."""
+    ``resolver`` + ``facility_id`` / ``facility_ids`` (Epic 12) drive the
+    optional facility-structure section — silently omitted for org-level-only
+    orgs. ``facility_ids`` set = "All my facilities" aggregate scope."""
     system_prompt = AGENTIC_ANALYST_SYSTEM_PROMPT
 
     if request.module_context:
@@ -786,7 +799,9 @@ def _assemble_system_prompt(
     # no-op for org-level-only orgs (≤1 facility) or when no resolver is
     # wired (legacy refresh callers).
     if resolver is not None:
-        system_prompt += _build_facility_structure_section(resolver, facility_id)
+        system_prompt += _build_facility_structure_section(
+            resolver, facility_id, facility_ids
+        )
 
     # Epic 12 — customized benchmarks. When this org/facility has overridden
     # the global KPI bands, append a trailing section that re-renders the
@@ -927,6 +942,11 @@ async def analyst_chat_stream(
 
     # Initialize tool executor and Claude service
     _facility_id = facility_ctx.facility_id
+    # Epic 12 "All my facilities" (mine) — a multi-facility non-admin viewing an
+    # aggregate across only their facilities. facility_id is None in this mode;
+    # facility_ids carries the user's set. The executor's ad-data chokepoints
+    # union these and never fall back to org-wide.
+    _facility_ids = getattr(facility_ctx, "facility_ids", None)
     executor = AnalystToolExecutor(
         db=db,
         organization_id=_org_id,
@@ -939,8 +959,9 @@ async def analyst_chat_stream(
         # recall_project_thread can resolve the project for semantic
         # search over prior threads.
         conversation_id=request.conversation_id,
-        # Epic 12 Phase 3.3 — facility scoping (None = all-facilities mode).
+        # Epic 12 Phase 3.3 — facility scoping (None = whole-org mode).
         facility_id=_facility_id,
+        facility_ids=_facility_ids,
         resolver=resolver,
     )
     tools = get_analyst_tool_definitions()
@@ -963,7 +984,8 @@ async def analyst_chat_stream(
     # still runs inline below since it depends on the user message and
     # conversation history at request time.
     system_prompt = _assemble_system_prompt(
-        db, request, _user_id, _org_id, resolver=resolver, facility_id=_facility_id
+        db, request, _user_id, _org_id, resolver=resolver,
+        facility_id=_facility_id, facility_ids=_facility_ids,
     )
 
     # Phase 6 Track A — opening this stream with a `context_notification_id`

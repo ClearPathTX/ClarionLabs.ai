@@ -1,5 +1,6 @@
 import { McIcon } from './McIcon'
 import type { Chip, DisconnectedChip, ReadyChip } from '../../services/commandCenterApi'
+import { FacilitySwitcher } from '../navigation/FacilitySwitcher'
 
 /* ============================================================
  * McStateOfBusinessRibbon — top of the Command Center hero.
@@ -18,6 +19,11 @@ import type { Chip, DisconnectedChip, ReadyChip } from '../../services/commandCe
 export interface McStateOfBusinessRibbonProps {
   chips: Chip[]
   loading?: boolean
+  /** True when the active scope ("All my facilities") can't show aggregate
+   *  metrics — render the pick-a-facility prompt instead of chips. */
+  scopeUnsupported?: boolean
+  /** Message to show in the scope-unsupported state. */
+  scopeMessage?: string
   /** Send a question to Clarion (e.g. routes to /analyst?q=…). */
   onAsk: (query: string) => void
   /** Navigate to a path (Connect chips, etc.). */
@@ -103,9 +109,29 @@ function SkeletonChip() {
 export function McStateOfBusinessRibbon({
   chips,
   loading,
+  scopeUnsupported,
+  scopeMessage,
   onAsk,
   onNavigate,
 }: McStateOfBusinessRibbonProps) {
+  // "All my facilities" can't aggregate the business-metric chips (CPL/CPM are
+  // spend-weighted; deltas are per-facility). Prompt the user to pick a single
+  // facility right here rather than showing wrong or blank numbers.
+  if (!loading && scopeUnsupported) {
+    return (
+      <section className="mc-sob" aria-label="State of business" role="region">
+        <div className="mc-sob-eyebrow">State of business · last 7 days</div>
+        <div className="mc-sob-scope-prompt">
+          <span className="mc-sob-scope-prompt-text">
+            {scopeMessage ??
+              'Select a single facility to see business metrics.'}
+          </span>
+          <FacilitySwitcher />
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
       className="mc-sob"

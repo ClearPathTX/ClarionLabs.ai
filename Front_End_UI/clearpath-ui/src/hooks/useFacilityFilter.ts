@@ -28,6 +28,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useCurrentFacility } from '../context/FacilityContext'
 
 const ALL_FACILITIES_VALUE = 'all'
+const MY_FACILITIES_VALUE = 'mine'
 const URL_PARAM = 'facility'
 
 export interface FacilityFilterOption {
@@ -61,25 +62,30 @@ export interface FacilityFilterState {
   setOverride: (id: string | null) => void
   /** Sentinel — convenience export for callers that compare against 'all'. */
   ALL: typeof ALL_FACILITIES_VALUE
+  /** Sentinel — "All my facilities" aggregate (multi-facility non-admins). */
+  MINE: typeof MY_FACILITIES_VALUE
 }
 
 export function useFacilityFilter(): FacilityFilterState {
-  const { availableFacilities, currentFacility, isOrgAdmin } = useCurrentFacility()
+  const { availableFacilities, currentScope, isOrgAdmin } = useCurrentFacility()
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
 
-  // Resolve the global selection. The FacilityProvider stores 'all'
-  // by writing currentFacility=null + global selector chip showing
-  // 'All facilities', so we infer aggregate from currentFacility==null
-  // when the user actually has access to multiple facilities.
-  const global: string | null = currentFacility
-    ? currentFacility.id
-    : availableFacilities.length === 0
+  const isMultiFacilityNonAdmin = !isOrgAdmin && availableFacilities.length > 1
+
+  // Resolve the global selection from the provider's raw scope value, which
+  // already encodes the sentinels ('all' for admins, 'mine' for multi-facility
+  // users) and the per-user default. Fall back defensively when unset.
+  const global: string | null =
+    currentScope ??
+    (availableFacilities.length === 0
       ? null
       : isOrgAdmin
         ? ALL_FACILITIES_VALUE
-        : availableFacilities[0]?.id ?? null
+        : isMultiFacilityNonAdmin
+          ? MY_FACILITIES_VALUE
+          : availableFacilities[0]?.id ?? null)
 
   // The URL param. Trim + lowercase so `?facility=ALL` and stray
   // whitespace both resolve cleanly.
@@ -91,11 +97,17 @@ export function useFacilityFilter(): FacilityFilterState {
   // throw or render a "no data" view.
   const valid = useMemo(() => {
     if (!rawParam) return null
-    if (rawParam.toLowerCase() === ALL_FACILITIES_VALUE) {
+    const lowered = rawParam.toLowerCase()
+    if (lowered === ALL_FACILITIES_VALUE) {
       return isOrgAdmin ? ALL_FACILITIES_VALUE : null
     }
+    if (lowered === MY_FACILITIES_VALUE) {
+      // 'mine' is only meaningful for multi-facility non-admins; an admin or
+      // single-facility user opening a stale ?facility=mine link falls back.
+      return isMultiFacilityNonAdmin ? MY_FACILITIES_VALUE : null
+    }
     return availableFacilities.find((f) => f.id === rawParam)?.id ?? null
-  }, [rawParam, isOrgAdmin, availableFacilities])
+  }, [rawParam, isOrgAdmin, isMultiFacilityNonAdmin, availableFacilities])
 
   const effective: string | null = valid ?? global
   const isOverride = valid !== null && valid !== global
@@ -107,12 +119,15 @@ export function useFacilityFilter(): FacilityFilterState {
     const out: FacilityFilterOption[] = []
     if (isOrgAdmin) {
       out.push({ value: ALL_FACILITIES_VALUE, label: 'All facilities' })
+    } else if (isMultiFacilityNonAdmin) {
+      // Aggregate across exactly the user's assigned facilities.
+      out.push({ value: MY_FACILITIES_VALUE, label: 'All my facilities' })
     }
     for (const f of availableFacilities) {
       out.push({ value: f.id, label: f.name })
     }
     return out
-  }, [availableFacilities, isOrgAdmin])
+  }, [availableFacilities, isOrgAdmin, isMultiFacilityNonAdmin])
 
   // A picker should only render when there's a genuine choice. Users
   // with one facility get nothing — their scope is implicit.
@@ -122,6 +137,7 @@ export function useFacilityFilter(): FacilityFilterState {
     (scope: string | null): string => {
       if (scope === null) return 'No facility'
       if (scope === ALL_FACILITIES_VALUE) return 'All facilities'
+      if (scope === MY_FACILITIES_VALUE) return 'All my facilities'
       return availableFacilities.find((f) => f.id === scope)?.name ?? 'Unknown facility'
     },
     [availableFacilities],
@@ -155,5 +171,6 @@ export function useFacilityFilter(): FacilityFilterState {
     globalLabel,
     setOverride,
     ALL: ALL_FACILITIES_VALUE,
+    MINE: MY_FACILITIES_VALUE,
   }
 }

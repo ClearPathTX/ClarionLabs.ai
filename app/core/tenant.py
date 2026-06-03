@@ -273,6 +273,7 @@ def apply_facility_filter(
     model,
     facility_id: Optional[str],
     *,
+    facility_ids: Optional[list] = None,
     include_campaign_overrides: bool = False,
     resolver=None,
     platform: Optional[str] = None,
@@ -317,6 +318,10 @@ def apply_facility_filter(
         )
     """
     if facility_id is None:
+        # No single facility. If a MY-FACILITIES list was supplied, scope to
+        # it (IN-list); otherwise this is whole-org / all-facilities (no-op).
+        if facility_ids:
+            return query.filter(model.facility_id.in_(list(facility_ids)))
         return query  # all-facilities mode — no filter
 
     if not include_campaign_overrides:
@@ -350,6 +355,30 @@ def apply_facility_filter(
             model.facility_id == facility_id,
             model.campaign_id.in_(override_campaigns),
         )
+    )
+
+
+def apply_facility_scope(query: Query, model, ctx) -> Query:
+    """Scope a query using a FacilityContext, honoring all three modes.
+
+    Convenience wrapper over ``apply_facility_filter`` for the common case
+    where the caller has a resolved ``FacilityContext`` and wants the right
+    behavior for SINGLE / MY-FACILITIES / WHOLE-ORG without branching:
+
+      - ctx.facility_id set        → WHERE facility_id = ctx.facility_id
+      - ctx.facility_ids set       → WHERE facility_id IN ctx.facility_ids
+      - both None (or ctx None)    → no filter (whole org)
+
+    Use this in facility-aware read paths (Pulse, Analyst, dashboards) so the
+    "All my facilities" aggregate works without per-call-site logic.
+    """
+    if ctx is None:
+        return query
+    return apply_facility_filter(
+        query,
+        model,
+        getattr(ctx, "facility_id", None),
+        facility_ids=getattr(ctx, "facility_ids", None),
     )
 
 

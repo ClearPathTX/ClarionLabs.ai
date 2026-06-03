@@ -597,6 +597,13 @@ class AnalystToolExecutor:
         # construction path used by some refresh / batch callers.
         facility_id: Optional[str] = None,
         resolver: Optional[FacilityResolver] = None,
+        # Epic 12 "All my facilities" (mine) scope — a multi-facility NON-admin
+        # user viewing an aggregate across ONLY the facilities they're assigned
+        # to. Set instead of facility_id (which stays None in this mode). When
+        # present, the ad-data chokepoints union these facilities' accounts and
+        # NEVER fall back to the org-wide set. Single-facility and whole-org
+        # (admin) requests leave this None and use facility_id / None as before.
+        facility_ids: Optional[List[str]] = None,
     ):
         self.db = db
         self.organization_id = organization_id
@@ -607,6 +614,7 @@ class AnalystToolExecutor:
         self.org_timezone = org_timezone
         self.conversation_id = conversation_id
         self.facility_id = facility_id
+        self.facility_ids = facility_ids
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
         # for each handler invocation. Data is a reference to the fetched dict;
@@ -648,11 +656,14 @@ class AnalystToolExecutor:
              (default_accounts, override_campaigns) for that facility.
              Returns (None, None) (treated by callers as "unknown facility")
              if the name cannot be matched.
-          2. ``self.facility_id`` from the FacilityContext — the request's
-             facility.
-          3. All-facilities mode (``facility_id is None``) — fall back to
-             the org-wide account list. Override campaigns are ``None``
-             because we already include their parent accounts.
+          2. ``self.facility_ids`` ("All my facilities" / mine) — union the
+             accounts + override campaigns across the user's facilities.
+             NEVER falls back to org-wide (security boundary for the subset).
+          3. ``self.facility_id`` from the FacilityContext — the request's
+             single facility.
+          4. Whole-org mode (``facility_id`` AND ``facility_ids`` both None) —
+             fall back to the org-wide account list. Override campaigns are
+             ``None`` because we already include their parent accounts.
         """
         if facility_name:
             facility = self._resolve_facility_by_name(facility_name)
@@ -663,8 +674,11 @@ class AnalystToolExecutor:
             )
             return (accounts or None), (overrides or None)
 
+        if self.facility_ids:
+            return self._union_facility_scope(self.facility_ids, "google")
+
         if self.facility_id is None:
-            # All-facilities mode — no scoping, fall back to all org accounts.
+            # Whole-org mode — no scoping, fall back to all org accounts.
             return self._get_org_google_customer_ids(), None
 
         accounts, overrides = self.resolver.get_facility_campaign_scope(
@@ -685,6 +699,9 @@ class AnalystToolExecutor:
             )
             return (accounts or None), (overrides or None)
 
+        if self.facility_ids:
+            return self._union_facility_scope(self.facility_ids, "meta")
+
         if self.facility_id is None:
             # Legacy: route layer hands us ``accessible_meta_accounts``
             # for the user's permitted account set; preserve that behavior.
@@ -694,6 +711,38 @@ class AnalystToolExecutor:
             self.facility_id, "meta"
         )
         return (accounts or None), (overrides or None)
+
+    def _union_facility_scope(
+        self, facility_ids: List[str], platform: str
+    ) -> Tuple[Optional[List[str]], Optional[List[str]]]:
+        """Union (accounts, override_campaigns) across a set of facilities.
+
+        The security boundary for "All my facilities" (mine) ad-data scope.
+        Returns the de-duplicated union of every facility's default accounts
+        and override campaigns. Crucially this NEVER returns the org-wide set:
+        when the user's facilities own no accounts, it returns ([], None) — an
+        empty whitelist that the fetcher reads as "no accounts", NOT "all
+        accounts" — so a mis-scoped request shows nothing rather than leaking.
+        """
+        accounts: list[str] = []
+        overrides: list[str] = []
+        seen_acct: set[str] = set()
+        seen_camp: set[str] = set()
+        for fid in facility_ids:
+            f_accounts, f_overrides = self.resolver.get_facility_campaign_scope(
+                fid, platform
+            )
+            for a in (f_accounts or []):
+                if a not in seen_acct:
+                    seen_acct.add(a)
+                    accounts.append(a)
+            for c in (f_overrides or []):
+                if c not in seen_camp:
+                    seen_camp.add(c)
+                    overrides.append(c)
+        # Return a concrete (possibly empty) account list — never None, so the
+        # fetcher can't interpret it as the org-wide default.
+        return accounts, (overrides or None)
 
     def _resolve_facility_by_name(self, name: str) -> Optional[Facility]:
         """Look up a facility by name within the current org.
@@ -895,6 +944,15 @@ class AnalystToolExecutor:
                 f"Use the get_available_ad_accounts tool to see available accounts."
             )
 
+        # "All my facilities" guard: facilities with no Google accounts/campaigns
+        # must see ZERO data, not org-wide (the fetcher treats an empty
+        # customer_ids list as "no filter"). Short-circuit before fetching.
+        if self.facility_ids and not customer_ids and not override_campaign_ids:
+            return (
+                "No Google Ads accounts are connected for your facilities. "
+                "There's no Google data to report for the facilities you can access."
+            )
+
         data = await self.google_fetcher.fetch_comprehensive_data(
             customer_ids=customer_ids,
             override_campaign_ids=override_campaign_ids,
@@ -968,6 +1026,16 @@ class AnalystToolExecutor:
             return (
                 f"No Meta Ads scope found for facility '{facility_name}'. "
                 f"Use the get_available_ad_accounts tool to see available accounts."
+            )
+
+        # "All my facilities" guard: a multi-facility user whose facilities own
+        # NO Meta accounts/campaigns must see ZERO data — not org-wide. The
+        # fetcher treats an empty account list as "no filter" (= all accounts),
+        # so we MUST short-circuit here rather than pass it through.
+        if self.facility_ids and not account_ids and not override_campaign_ids:
+            return (
+                "No Meta Ads accounts are connected for your facilities. "
+                "There's no Meta data to report for the facilities you can access."
             )
 
         # MetaDataFetcher uses datetime, not date
@@ -1176,7 +1244,24 @@ class AnalystToolExecutor:
 
             override_campaigns_google: List[str] = []
             override_campaigns_meta: List[str] = []
-            if self.facility_id is not None:
+            if self.facility_ids:
+                # "All my facilities" — restrict to the union of the user's
+                # facilities' accounts + override campaigns. Never org-wide.
+                google_q = google_q.filter(
+                    OrganizationGoogleAdsAccount.facility_id.in_(self.facility_ids)
+                )
+                meta_q = meta_q.filter(
+                    OrganizationMetaAdsAccount.facility_id.in_(self.facility_ids)
+                )
+                _g_acc, override_campaigns_google = self._union_facility_scope(
+                    self.facility_ids, "google"
+                )
+                _m_acc, override_campaigns_meta = self._union_facility_scope(
+                    self.facility_ids, "meta"
+                )
+                override_campaigns_google = override_campaigns_google or []
+                override_campaigns_meta = override_campaigns_meta or []
+            elif self.facility_id is not None:
                 google_q = google_q.filter(
                     OrganizationGoogleAdsAccount.facility_id == self.facility_id
                 )

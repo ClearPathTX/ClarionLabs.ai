@@ -108,6 +108,24 @@ async def state_of_business(
     if not org_id:
         return _empty_state_of_business(facility_ctx=facility_ctx)
 
+    # "All my facilities" (mine) scope — a multi-facility non-admin viewing an
+    # aggregate across only their own facilities. The state-of-business chips
+    # (spend/CPL/CPM/conversions) are precomputed per single facility and can't
+    # be honestly aggregated for an arbitrary subset (CPL/CPM are spend-weighted
+    # averages with prior-period deltas). Rather than show wrong numbers or leak
+    # the org-wide aggregate, return a labeled empty state telling the user to
+    # pick a single facility. Whole-org admins (facility_ids is None,
+    # facility_id is None) and single-facility users are unaffected.
+    if facility_ctx is not None and facility_ctx.facility_ids:
+        payload = _empty_state_of_business(facility_ctx=facility_ctx)
+        payload["state"] = "scope_unsupported"
+        payload["scope_message"] = (
+            "Select a single facility to see business metrics. "
+            "Combined metrics across multiple facilities aren't available yet."
+        )
+        payload["starters"] = _read_starters(db, org_id)
+        return payload
+
     # Phase D — facility_id from the request scope (None = org-aggregate row).
     facility_id = facility_ctx.facility_id if facility_ctx else None
 
@@ -324,6 +342,21 @@ async def ads_insights(
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
         out = _empty_ads_insights()
+        out["facility_scope"] = _facility_scope(facility_ctx)
+        return out
+
+    # "All my facilities" (mine) scope — the ads-insights summary is a single
+    # AI takeaway per facility; there's no honest way to merge several into one,
+    # so ask the user to pick a single facility (same treatment as the
+    # state-of-business chips). Whole-org admins + single-facility users
+    # resolve normally below.
+    if facility_ctx is not None and facility_ctx.facility_ids:
+        out = _empty_ads_insights()
+        out["state"] = "scope_unsupported"
+        out["scope_message"] = (
+            "Select a single facility to see ads insights. "
+            "Combined insights across multiple facilities aren't available yet."
+        )
         out["facility_scope"] = _facility_scope(facility_ctx)
         return out
 
@@ -553,7 +586,12 @@ async def module_briefs(
         out["facility_scope"] = _facility_scope(facility_ctx)
         return out
 
-    rows = _select_module_briefs(db, org_id, facility_ctx.facility_id)
+    rows = _select_module_briefs(
+        db,
+        org_id,
+        facility_ctx.facility_id,
+        facility_ids=getattr(facility_ctx, "facility_ids", None),
+    )
 
     # If multiple rows for the same module slip through (shouldn't happen
     # given the partial unique index, but defend in depth), the first one
@@ -579,18 +617,24 @@ async def module_briefs(
     return payload
 
 
-def _select_module_briefs(db: Session, org_id: str, facility_id: str | None):
+def _select_module_briefs(
+    db: Session,
+    org_id: str,
+    facility_id: str | None,
+    facility_ids: list | None = None,
+):
     """Read module briefs for org+facility.
 
     Filtering strategy:
-      - When facility_id is None (all-facilities mode): return every row
-        for the org — every facility's brief plus any legacy NULL rows.
-      - When facility_id is set: return rows whose `facility_id` equals
-        it OR is NULL. Legacy NULL rows stay visible during the transition
-        window; once they expire (via expires_at) the OR-NULL branch
-        becomes a no-op naturally.
+      - facility_id None AND facility_ids None (whole-org / all-facilities):
+        return every row for the org — every facility's brief plus legacy NULL.
+      - facility_ids set ("All my facilities"): return rows whose facility_id
+        is in the user's set OR is NULL (legacy). The IN-list aggregates the
+        briefs across only the user's own facilities.
+      - facility_id set (single facility): rows matching it OR NULL. Legacy
+        NULL rows stay visible during the transition window.
     """
-    if facility_id is None:
+    if facility_id is None and not facility_ids:
         return db.execute(text("""
             SELECT module, severity, headline, body, seed_question,
                    related_module_path, headline_metric, generated_at, id
@@ -600,6 +644,17 @@ def _select_module_briefs(db: Session, org_id: str, facility_id: str | None):
               AND expires_at > NOW()
             ORDER BY generated_at DESC
         """), {"org": org_id}).fetchall()
+    if facility_ids:
+        return db.execute(text("""
+            SELECT module, severity, headline, body, seed_question,
+                   related_module_path, headline_metric, generated_at, id
+            FROM clarion_briefs
+            WHERE organization_id = :org
+              AND module IS NOT NULL
+              AND expires_at > NOW()
+              AND (facility_id = ANY(:facs) OR facility_id IS NULL)
+            ORDER BY generated_at DESC
+        """), {"org": org_id, "facs": list(facility_ids)}).fetchall()
     return db.execute(text("""
         SELECT module, severity, headline, body, seed_question,
                related_module_path, headline_metric, generated_at, id
@@ -690,7 +745,13 @@ async def live_anomalies(
     # facilities mode (facility_id is None) keeps the full set.
     facility_sql = ""
     params = {"org": org_id, "hours": _ANOMALY_WINDOW_HOURS}
-    if facility_id is not None:
+    _facility_ids = getattr(facility_ctx, "facility_ids", None) if facility_ctx else None
+    if _facility_ids:
+        # "All my facilities" — match any of the user's facilities OR legacy
+        # unattributed rows (resolver post-filter below still applies).
+        facility_sql = "AND (facility_id = ANY(:facilities) OR facility_id IS NULL)"
+        params["facilities"] = list(_facility_ids)
+    elif facility_id is not None:
         facility_sql = "AND (facility_id = :facility OR facility_id IS NULL)"
         params["facility"] = facility_id
 

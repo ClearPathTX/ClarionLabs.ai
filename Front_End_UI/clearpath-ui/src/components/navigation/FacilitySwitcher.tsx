@@ -28,6 +28,10 @@ import { useCurrentFacility } from '../../context/FacilityContext'
 // want to view aggregate data across every facility. Matches
 // `_ALL_FACILITIES_SENTINEL = "all"` in app/core/facility_context.py.
 const ALL_FACILITIES_VALUE = 'all'
+// Sentinel for a multi-facility NON-admin viewing the aggregate across only
+// their assigned facilities. Mirrors `_MY_FACILITIES_SENTINEL = "mine"` in
+// app/core/facility_context.py.
+const MY_FACILITIES_VALUE = 'mine'
 
 export interface FacilitySwitcherProps {
   /** Optional extra class on the root for layout-tuning by callers. */
@@ -37,6 +41,7 @@ export interface FacilitySwitcherProps {
 export function FacilitySwitcher({ className = '' }: FacilitySwitcherProps) {
   const {
     currentFacility,
+    currentScope,
     availableFacilities,
     isOrgAdmin,
     isLoaded,
@@ -68,8 +73,17 @@ export function FacilitySwitcher({ className = '' }: FacilitySwitcherProps) {
   // matters when there's something to switch between.
   if (availableFacilities.length <= 1) return null
 
-  // The label shown on the closed switcher chip.
-  const label = currentFacility?.name ?? 'All facilities'
+  // Is this a multi-facility non-admin (eligible for the "All my facilities"
+  // aggregate)? Org admins get "All facilities" (whole org) instead.
+  const isMultiFacilityNonAdmin = !isOrgAdmin && availableFacilities.length > 1
+
+  // The label shown on the closed switcher chip. currentFacility is null for
+  // both aggregate scopes, so distinguish via currentScope.
+  const label =
+    currentFacility?.name ??
+    (currentScope === MY_FACILITIES_VALUE
+      ? 'All my facilities'
+      : 'All facilities')
 
   return (
     <div ref={containerRef} className={`facility-switcher ${className}`.trim()}>
@@ -95,14 +109,14 @@ export function FacilitySwitcher({ className = '' }: FacilitySwitcherProps) {
         >
           {/* "All facilities" sentinel — org admins only. Sends
               X-Facility-Id: 'all' which the backend's get_facility_context
-              treats as cross-facility aggregate mode. */}
+              treats as whole-org aggregate mode. */}
           {isOrgAdmin && (
             <button
               type="button"
               role="option"
-              aria-selected={currentFacility === null}
+              aria-selected={currentScope === ALL_FACILITIES_VALUE}
               className={`facility-switcher-item ${
-                currentFacility === null ? 'is-selected' : ''
+                currentScope === ALL_FACILITIES_VALUE ? 'is-selected' : ''
               }`}
               onClick={() => {
                 setCurrentFacility(ALL_FACILITIES_VALUE)
@@ -110,6 +124,27 @@ export function FacilitySwitcher({ className = '' }: FacilitySwitcherProps) {
               }}
             >
               <span className="facility-switcher-item-name">All facilities</span>
+              <span className="facility-switcher-item-meta">aggregate</span>
+            </button>
+          )}
+
+          {/* "All my facilities" — multi-facility NON-admins only. Sends
+              X-Facility-Id: 'mine'; the backend unions exactly the user's
+              assigned facilities (never the whole org). */}
+          {isMultiFacilityNonAdmin && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={currentScope === MY_FACILITIES_VALUE}
+              className={`facility-switcher-item ${
+                currentScope === MY_FACILITIES_VALUE ? 'is-selected' : ''
+              }`}
+              onClick={() => {
+                setCurrentFacility(MY_FACILITIES_VALUE)
+                setOpen(false)
+              }}
+            >
+              <span className="facility-switcher-item-name">All my facilities</span>
               <span className="facility-switcher-item-meta">aggregate</span>
             </button>
           )}

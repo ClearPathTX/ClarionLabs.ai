@@ -109,6 +109,12 @@ export interface StateOfBusinessResponse {
   connections: ConnectionMap
   chips: Chip[]
   starters: ConsoleStarter[]
+  /** Payload state. 'ready'/'warming' as before; 'scope_unsupported' means the
+   *  active scope (e.g. "All my facilities") can't show aggregate metrics —
+   *  render `scope_message` + the facility picker instead of chips. v2.4+. */
+  state?: 'ready' | 'warming' | 'scope_unsupported'
+  /** Human message to show when state === 'scope_unsupported'. */
+  scope_message?: string
   /** Per-module supplemental metrics for launcher cards that don't get
    *  a daily Clarion brief (B.E.N., Sync Monitor, CRM). Keyed by module
    *  slug. v2.3+. Older API responses may omit this field. */

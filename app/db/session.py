@@ -159,28 +159,38 @@ def activate_rls(db, org_id: str) -> bool:
     return False
 
 
-def activate_facility_session(db, facility_id: Optional[str]) -> bool:
-    """Set the session-level app.current_facility_id (Epic 12 Phase 1.5).
+def activate_facility_session(
+    db,
+    facility_id: Optional[str],
+    facility_ids: Optional[list] = None,
+) -> bool:
+    """Set the session-level facility scope vars for RLS (Epic 12).
 
-    Mirrors activate_rls() but for the facility scope. Always safe to
-    call — passing None or an empty string is the "all facilities" mode
-    that Phase 3's RLS policies will treat as a no-op filter (org admins
-    viewing aggregate data).
+    Two session vars drive the facility RLS policy:
+      - ``app.current_facility_id``  — a single facility id (SINGLE mode), or
+        '' for whole-org / aggregate modes.
+      - ``app.current_facility_ids`` — a comma-joined list of facility ids
+        for MY-FACILITIES mode (a multi-facility non-admin user viewing an
+        aggregate across only their own facilities), or '' otherwise.
 
-    Phase 1 only sets the variable; no RLS policy reads it yet. Phase 3
-    extends the policies to consume it. Keeping the setter wired now
-    means the policy rollout in Phase 3 is a pure CREATE POLICY change
-    with no app-layer plumbing.
+    The RLS USING clause passes a row when EITHER var matches (or both are
+    empty = whole-org). Always set BOTH so a stale value from an earlier
+    statement in the same transaction can't leak into this request.
 
-    Returns True if the var was set successfully, False on any DB-level
-    failure (logged, not raised — facility scoping should never block a
-    request because of a session-var hiccup).
+    Mirrors activate_rls(). Safe to call with all-None (whole-org / no-op).
+    Returns True on success, False on any DB-level failure (logged, not
+    raised — facility scoping should never block a request on a var hiccup).
     """
-    value = str(facility_id) if facility_id else ''
+    single_value = str(facility_id) if facility_id else ''
+    list_value = ",".join(str(f) for f in facility_ids) if facility_ids else ''
     try:
         db.execute(
             text("SELECT set_config('app.current_facility_id', :v, true)"),
-            {"v": value},
+            {"v": single_value},
+        )
+        db.execute(
+            text("SELECT set_config('app.current_facility_ids', :v, true)"),
+            {"v": list_value},
         )
         return True
     except Exception as e:

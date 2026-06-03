@@ -44,6 +44,16 @@ interface FacilityListResponse {
 
 export interface FacilityContextValue {
   currentFacility: Facility | null
+  /**
+   * The raw active scope value (what gets sent as X-Facility-Id):
+   *   - a facility id   → single facility (currentFacility is the object)
+   *   - 'all'           → whole-org aggregate (org admins)
+   *   - 'mine'          → "All my facilities" aggregate (multi-facility users)
+   *   - null            → no facility access
+   * Use this to distinguish 'mine' from 'all'/single, since currentFacility
+   * is null for both aggregate modes.
+   */
+  currentScope: string | null
   availableFacilities: Facility[]
   isOrgAdmin: boolean
   isLoaded: boolean
@@ -53,6 +63,7 @@ export interface FacilityContextValue {
 
 const DEFAULT_VALUE: FacilityContextValue = {
   currentFacility: null,
+  currentScope: null,
   availableFacilities: [],
   isOrgAdmin: false,
   isLoaded: false,
@@ -125,13 +136,25 @@ export function FacilityProvider({ children }: { children: ReactNode }) {
         // below still does the right thing for new sessions.
       }
 
+      // Sentinels:
+      //   'all'  — whole-org aggregate (org admins only).
+      //   'mine' — "All my facilities" aggregate (multi-facility NON-admins
+      //            only); the backend unions exactly the user's facilities.
+      const isMultiFacilityNonAdmin =
+        !data.is_org_admin && data.facilities.length > 1
       const validStored =
         stored === 'all' && data.is_org_admin
           ? 'all'
-          : data.facilities.find((f) => f.id === stored)?.id
+          : stored === 'mine' && isMultiFacilityNonAdmin
+            ? 'mine'
+            : data.facilities.find((f) => f.id === stored)?.id
+      // Default scope: admins → whole org; multi-facility users → their
+      // aggregate ('mine'); single-facility users → that facility.
       const fallbackId: string | null = data.is_org_admin
         ? 'all'
-        : data.facilities[0]?.id ?? null
+        : isMultiFacilityNonAdmin
+          ? 'mine'
+          : data.facilities[0]?.id ?? null
       const finalId = validStored ?? fallbackId
       if (finalId !== stored) {
         persistFacilityId(finalId)
@@ -158,6 +181,7 @@ export function FacilityProvider({ children }: { children: ReactNode }) {
 
   const value: FacilityContextValue = {
     currentFacility,
+    currentScope: currentId,
     availableFacilities: facilities,
     isOrgAdmin,
     isLoaded,

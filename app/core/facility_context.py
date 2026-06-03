@@ -49,16 +49,33 @@ from app.models.sqlalchemy_models import (
 # benchmarking is the primary consumer.
 _ALL_FACILITIES_SENTINEL = "all"
 
+# Header value a MULTI-FACILITY NON-ADMIN user sends to view an aggregate
+# across only the facilities they're assigned to (not the whole org). Org
+# admins use "all" for whole-org; everyone with >1 assignment can use "mine".
+_MY_FACILITIES_SENTINEL = "mine"
+
 
 @dataclass
 class FacilityContext:
     """Resolved facility context for the current request.
 
-    `facility` is None in "all facilities" mode (org admins on cross-facility
-    views). In that case `role` is ADMIN — the only role permitted there.
-    `facility_id` is None in all-facilities mode too; downstream queries
-    that need to filter should check `facility_id is None` and skip the
-    filter when it's None.
+    Three scope modes:
+      - SINGLE facility: `facility_id` is set, `facility_ids` is None.
+        Downstream filters by `facility_id`.
+      - WHOLE-ORG ("all"): `facility_id` is None AND `facility_ids` is None.
+        Org admins only. Downstream skips the facility filter entirely.
+      - MY-FACILITIES ("mine"): `facility_id` is None, `facility_ids` is a
+        non-empty list of the facilities the user is assigned to. For
+        multi-facility NON-admin users viewing an aggregate across only
+        their own facilities. Downstream filters by `facility_id IN (...)`.
+
+    `facility` is the resolved Facility object only in SINGLE mode; None in
+    both aggregate modes. In aggregate modes `role` is ADMIN.
+
+    Downstream rule of thumb:
+      - `facility_id is not None`   → WHERE facility_id = facility_id
+      - `facility_ids is not None`  → WHERE facility_id IN facility_ids
+      - both None                   → no facility filter (whole org)
     """
 
     facility: Optional[Facility]
@@ -66,6 +83,7 @@ class FacilityContext:
     user: User
     facility_id: Optional[str]
     tenant: TenantContext
+    facility_ids: Optional[list[str]] = None
 
 
 async def get_facility_context(
@@ -85,6 +103,10 @@ async def get_facility_context(
 
     is_org_admin = tenant.membership.role in ("admin", "owner")
 
+    # Single-facility target. May be set by the single-assignment "mine"
+    # path below, otherwise resolved from the header / profile default.
+    target_facility_id: Optional[str] = None
+
     # --- "All facilities" sentinel ---
     if x_facility_id == _ALL_FACILITIES_SENTINEL:
         if not is_org_admin and not tenant.is_platform_admin:
@@ -102,18 +124,60 @@ async def get_facility_context(
             tenant=tenant,
         )
 
+    # --- "My facilities" sentinel (aggregate across a user's own set) ---
+    if x_facility_id == _MY_FACILITIES_SENTINEL:
+        # Org admins are entitled to the whole org — "mine" is meaningless
+        # for them; collapse to whole-org so the picker's "All" and a stray
+        # "mine" behave identically rather than 403-ing an admin.
+        if is_org_admin or tenant.is_platform_admin:
+            _current_facility_id.set(None)
+            activate_facility_session(db, None)
+            return FacilityContext(
+                facility=None,
+                role=FacilityAccessRole.ADMIN,
+                user=user,
+                facility_id=None,
+                tenant=tenant,
+            )
+        my_ids = [
+            str(a.facility_id)
+            for a in db.query(UserFacilityAssignment)
+            .filter(UserFacilityAssignment.user_id == user.id)
+            .all()
+        ]
+        if not my_ids:
+            raise HTTPException(status_code=403, detail="No facility access")
+        # Single assignment → just scope to it (no need for the IN-list path).
+        if len(my_ids) == 1:
+            target_facility_id = my_ids[0]
+            # fall through to single-facility validation below
+        else:
+            _current_facility_id.set(None)
+            activate_facility_session(db, None, facility_ids=my_ids)
+            return FacilityContext(
+                facility=None,
+                role=FacilityAccessRole.ADMIN,
+                user=user,
+                facility_id=None,
+                facility_ids=my_ids,
+                tenant=tenant,
+            )
+        # (single-assignment "mine" falls through with target_facility_id set)
+
     # --- Resolve which facility to use ---
     # Default-facility concept is dropped (migration 234). A user with
     # neither an explicit X-Facility-Id header nor a profile-level
     # default_facility_id is treated as org-scoped: facility_id=None
     # means "view aggregated data across the whole org, plus any
     # unmapped (NULL-facility) rows."
-    target_facility_id: Optional[str] = None
-
-    if x_facility_id:
-        target_facility_id = x_facility_id
-    elif user.default_facility_id:
-        target_facility_id = str(user.default_facility_id)
+    #
+    # `target_facility_id` may already be set above by the single-assignment
+    # "mine" path; only fall back to header/default when it isn't.
+    if not target_facility_id:
+        if x_facility_id and x_facility_id != _MY_FACILITIES_SENTINEL:
+            target_facility_id = x_facility_id
+        elif user.default_facility_id:
+            target_facility_id = str(user.default_facility_id)
 
     # No facility selected. The handling DIVERGES by privilege, because
     # downstream read paths treat facility_id=None as the literal "no
