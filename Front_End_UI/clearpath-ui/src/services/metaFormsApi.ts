@@ -381,6 +381,13 @@ class MetaFormsApiService {
     return this.request<MetaForm[]>(`/${this.acctQuery(ctmAccountId)}`)
   }
 
+  // Every Meta form for the org, ignoring CTM-account scoping. Used by the
+  // "Add forms to reactor" picker so any form can be assigned to a reactor on
+  // a non-default account (the default listForms() is account-scoped).
+  async listAllForms(): Promise<MetaForm[]> {
+    return this.request<MetaForm[]>(`/?all=true`)
+  }
+
   async updateForm(formId: string, update: MetaFormUpdate): Promise<MetaForm> {
     return this.request<MetaForm>(`/${encodeURIComponent(formId)}`, {
       method: 'PATCH',

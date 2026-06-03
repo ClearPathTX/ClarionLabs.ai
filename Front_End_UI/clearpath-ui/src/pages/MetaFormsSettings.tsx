@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   RefreshCw,
   Check,
@@ -121,7 +122,6 @@ function sortAndGroupFormsByCreated(
 // ============================================================================
 interface AddFormsModalProps {
   reactor: CtmReactor
-  allForms: MetaForm[]
   allReactors: CtmReactor[]
   onClose: () => void
   onConfirm: (formIds: string[]) => Promise<void>
@@ -129,7 +129,6 @@ interface AddFormsModalProps {
 
 const AddFormsModal = ({
   reactor,
-  allForms,
   allReactors,
   onClose,
   onConfirm,
@@ -137,6 +136,31 @@ const AddFormsModal = ({
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
+  // Meta forms are org-wide, not owned by a CTM account. The page's `forms`
+  // state is scoped to the selected account, so for a non-default account it
+  // only contains forms already linked there — which would make this picker
+  // look empty. Fetch the full, account-agnostic pool when the modal opens.
+  const [allForms, setAllForms] = useState<MetaForm[]>([])
+  const [formsLoading, setFormsLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    setFormsLoading(true)
+    metaFormsApi
+      .listAllForms()
+      .then((list) => {
+        if (!cancelled) setAllForms(list)
+      })
+      .catch(() => {
+        if (!cancelled) setAllForms([])
+      })
+      .finally(() => {
+        if (!cancelled) setFormsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const reactorNameById = useMemo(() => {
     const m = new Map<string, string>()
@@ -186,9 +210,9 @@ const AddFormsModal = ({
     }
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-1000 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -219,7 +243,11 @@ const AddFormsModal = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
-          {candidateCount === 0 ? (
+          {formsLoading ? (
+            <p className="text-sm text-(--ink-mute) text-center py-8">
+              Loading Meta forms…
+            </p>
+          ) : candidateCount === 0 ? (
             <p className="text-sm text-(--ink-mute) text-center py-8">
               {query ? 'No forms match your search.' : 'All forms are already linked to this reactor.'}
             </p>
@@ -297,22 +325,27 @@ const AddFormsModal = ({
             {selected.size > 0 && ` of ${candidateCount} visible`}
           </span>
           <div className="flex items-center gap-2">
-            <Button onClick={onClose} variant="secondary" size="sm" disabled={saving}>
+            <button
+              onClick={onClose}
+              disabled={saving}
+              className="px-4 py-2 rounded-xl text-sm font-medium text-(--ink-soft) bg-(--surface-2) border border-(--hairline) hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               Cancel
-            </Button>
-            <Button
+            </button>
+            <button
               onClick={handleConfirm}
               disabled={selected.size === 0 || saving}
-              size="sm"
+              className="px-4 py-2 rounded-xl text-sm font-semibold text-(--accent-ink) bg-(--accent) border border-(--accent) hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:brightness-100"
             >
               {saving
                 ? 'Adding…'
                 : `Add ${selected.size || ''} form${selected.size === 1 ? '' : 's'}`.trim()}
-            </Button>
+            </button>
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -1532,7 +1565,6 @@ export const MetaFormsSettings = ({
       {addFormsReactor && (
         <AddFormsModal
           reactor={addFormsReactor}
-          allForms={forms}
           allReactors={reactors}
           onClose={() => setAddFormsReactor(null)}
           onConfirm={(ids) => bulkAssignForms(addFormsReactor, ids)}

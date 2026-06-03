@@ -372,6 +372,7 @@ def _page_token_for_form(db: Session, form: MetaLeadForm) -> Optional[str]:
 @router.get("/", response_model=List[MetaFormOut])
 async def list_meta_forms(
     ctm_account_id: Optional[str] = Query(default=None),
+    all_accounts: bool = Query(default=False, alias="all"),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
@@ -382,9 +383,15 @@ async def list_meta_forms(
     reactor. The default-account view also includes unlinked forms (forms with
     no reactor yet belong to no account). When ctm_account_id is omitted, the
     default account is used.
+
+    Pass ``all=true`` to return EVERY form for the org regardless of CTM
+    account. Meta forms are org-wide — they aren't owned by a CTM account; the
+    account scoping above is only a per-account *view*. The "Add forms to
+    reactor" picker needs the full pool so any form can be assigned to a reactor
+    on a newly-connected (non-default) account, so it passes all=true.
     """
     org_id = CLEARPATH_ORG_ID
-    account = _resolve_account_filter(db, ctm_account_id)
+    account = None if all_accounts else _resolve_account_filter(db, ctm_account_id)
 
     query = db.query(MetaLeadForm).filter(MetaLeadForm.organization_id == org_id)
     if account is not None:
