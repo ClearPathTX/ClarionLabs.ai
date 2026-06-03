@@ -55,11 +55,19 @@ def get_org_id_for_user(user: Optional[User], db: Session) -> Optional[str]:
 
     NOTE: This queries the main DB (clarion_postgres) because
     organizations and organization_members live there.
+
+    Filters by status='active' — a user who was removed from an org must
+    not have that org's data resolve as their "primary" tenant. Without
+    this filter, .first() is non-deterministic across the user's full
+    membership history (incl. removed/disabled ones), and deep-links from
+    notification emails were 404'ing for cross-tenant users because the
+    helper returned a stale removed-membership org.
     """
     if user is None:
         return None
     member = db.query(OrganizationMember).filter(
-        OrganizationMember.user_id == user.id
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.status == "active",
     ).first()
     if member:
         return member.organization_id
