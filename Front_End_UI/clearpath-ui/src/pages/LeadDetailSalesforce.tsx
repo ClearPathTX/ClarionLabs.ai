@@ -5,7 +5,7 @@ import {
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
   CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
-  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit
+  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit, Loader2
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { GlobalNav } from '../components/navigation/GlobalNav'
@@ -138,6 +138,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [showVobModal, setShowVobModal] = useState(false)
   const [vobRecords, setVobRecords] = useState<VobRecord[]>([])
   const [vobRecordsLoading, setVobRecordsLoading] = useState(false)
+  const [isAddingToQueue, setIsAddingToQueue] = useState(false)
+  const [addQueueError, setAddQueueError] = useState<string | null>(null)
 
   // Team members for assignment dropdowns
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
@@ -420,6 +422,24 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     loadLeadDetails()
     loadBenEligibility()
     loadVobRecords()
+  }
+
+  // Promote the latest eligibility check into a CRMVOBRecord the billers see.
+  // Lives on the panel (next to Re-verify / View in B.E.N.) now that the VOB
+  // modal auto-closes on success — previously this only existed in the modal.
+  const handleAddCheckToQueue = async () => {
+    const checkId = benEligibility?.latest_check_id
+    if (!checkId || !lead || isAddingToQueue) return
+    setIsAddingToQueue(true)
+    setAddQueueError(null)
+    try {
+      await crmApi.addCheckToVobQueue(lead.id, checkId)
+      loadVobRecords()
+    } catch (err) {
+      setAddQueueError(err instanceof Error ? err.message : 'Failed to add VOB to queue')
+    } finally {
+      setIsAddingToQueue(false)
+    }
   }
 
   const loadVobRecords = async () => {
@@ -1065,6 +1085,27 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       Data from B.E.N. (Benefits Eligibility Navigator) via Stedi
                     </p>
                     <div className="flex items-center gap-3">
+                      {benEligibility?.latest_check_id && (
+                        vobRecords.some(v => v.ben_eligibility_check_id === benEligibility.latest_check_id) ? (
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-(--ok)">
+                            <CheckCircle className="w-3 h-3" /> In VOB Queue
+                          </span>
+                        ) : (
+                          <button
+                            onClick={handleAddCheckToQueue}
+                            disabled={isAddingToQueue}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20
+                              border border-(--ok-line) rounded-lg text-(--ok) text-xs font-medium
+                              hover:border-(--ok) hover:shadow-lg hover:shadow-(--shadow-sm) disabled:opacity-50
+                              disabled:cursor-not-allowed transition-all"
+                          >
+                            {isAddingToQueue
+                              ? <Loader2 className="w-3 h-3 animate-spin" />
+                              : <Shield className="w-3 h-3" />}
+                            {isAddingToQueue ? 'Adding…' : 'Add to VOB Queue'}
+                          </button>
+                        )
+                      )}
                       <button
                         onClick={() => setShowVobModal(true)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20
@@ -1075,13 +1116,26 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                         Re-verify
                       </button>
                       <button
-                        onClick={() => navigate('/ben')}
+                        onClick={() => {
+                          // SaaS users access B.E.N. at /saas/ben (the /ben route
+                          // is internal-only and bounces SaaS users to the
+                          // dashboard). Mirror the crmBase pattern above.
+                          const benBase = authApi.isSaaS() ? '/saas/ben' : '/ben'
+                          navigate(
+                            benEligibility?.latest_check_id
+                              ? `${benBase}?check=${benEligibility.latest_check_id}`
+                              : benBase
+                          )
+                        }}
                         className="flex items-center gap-1 text-xs text-(--accent) hover:text-(--accent) transition-colors"
                       >
                         View in B.E.N. <ExternalLink className="w-3 h-3" />
                       </button>
                     </div>
                   </div>
+                  {addQueueError && (
+                    <p className="text-xs text-(--crit) text-right">{addQueueError}</p>
+                  )}
                 </div>
               ) : benEligibility?.latest_check_id ? (
                 /* Latest check exists but returned no usable info (AAA-rejected
