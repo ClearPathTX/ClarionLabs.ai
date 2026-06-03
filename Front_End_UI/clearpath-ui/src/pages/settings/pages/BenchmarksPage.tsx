@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon, type IconName } from '../Icon'
+import { SetupGate } from '../SetupGate'
+import { SetupIntro } from '../SetupIntro'
+import { useConnectionStatus, type ConnectablePlatform } from '../useConnectionStatus'
 import { FacilitySelect } from '../facilities/FacilitySelect'
 import {
   saasApi,
@@ -33,6 +36,25 @@ const PLATFORMS: { id: string; label: string; icon: IconName }[] = [
   { id: 'salesforce', label: 'Salesforce', icon: 'database' },
   { id: 'funnel', label: 'Funnel', icon: 'funnel' },
 ]
+
+/**
+ * Benchmark platform → the connection it depends on. `funnel` is derived from
+ * cross-platform data and has no single connection, so it's always available.
+ * A platform isn't hard-locked — you can still pre-set bands before connecting
+ * — but we hint that no live data backs the benchmark yet.
+ */
+const PLATFORM_CONNECTION: Record<string, ConnectablePlatform | undefined> = {
+  google_ads: 'google_ads',
+  meta_ads: 'meta_ads',
+  ctm: 'ctm',
+  salesforce: 'salesforce',
+  funnel: undefined,
+}
+
+const BENCH_EYEBROW = 'Data Setup · Benchmarks'
+const BENCH_TAG =
+  "Define what 'good' and 'bad' mean for your metrics — the bands the AI Analyst, Pulse, and every " +
+  'dashboard read. Set them org-wide, or override per facility.'
 
 // Economic anchors the owner sets — org-wide business inputs that drive the
 // back-calculated ceilings. Order = display order in the Economics panel.
@@ -163,8 +185,14 @@ function prettyMetric(metric: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-export function BenchmarksPage() {
+interface BenchmarksPageProps {
+  /** Jump to the Connections area — used by the per-platform dependency hint. */
+  onGoToConnections?: () => void
+}
+
+export function BenchmarksPage({ onGoToConnections }: BenchmarksPageProps) {
   const { availableFacilities, isOrgAdmin } = useCurrentFacility()
+  const conn = useConnectionStatus()
 
   const [defaults, setDefaults] = useState<KpiThresholdDefaults | null>(null)
   const [overrides, setOverrides] = useState<KpiThresholdsResponse | null>(null)
@@ -378,9 +406,24 @@ export function BenchmarksPage() {
   return (
     <>
       <PageBar
-        eyebrow="10 · Benchmarks"
+        eyebrow={BENCH_EYEBROW}
         title="Benchmarks"
-        tag="Define what 'good' and 'bad' mean for your metrics. Read by the AI Analyst, Pulse, and every dashboard."
+        tag={BENCH_TAG}
+      />
+
+      <SetupIntro
+        area="benchmarks"
+        title="What are Benchmarks?"
+        what={
+          <>
+            Benchmarks are the targets that tell Clarion what counts as good, okay, or a problem for
+            each of your numbers — like cost per lead or cost per admit. You set what "good" looks
+            like for <em>your</em> business, and Clarion grades performance against it.
+          </>
+        }
+        why="It's how Clarion flags what actually needs your attention. Instead of a generic rulebook, every alert and color is measured against your own goals."
+        ifSkipped="Clarion falls back to sensible industry defaults — so it still works, it's just not tuned to your economics yet."
+        whoNeeds="Anyone who wants performance judged against their own goals. Optional, but it makes every other report sharper."
       />
 
       {msg && (
@@ -519,22 +562,42 @@ export function BenchmarksPage() {
           {PLATFORMS.map((p) => {
             const n = customCounts[p.id] || 0
             const active = p.id === platform
+            const dep = PLATFORM_CONNECTION[p.id]
+            const disconnected = !!dep && conn.ready && !conn.isConnected(dep)
             return (
               <button
                 key={p.id}
                 role="tab"
                 aria-selected={active}
-                className={`bench-tab${active ? ' active' : ''}`}
+                className={`bench-tab${active ? ' active' : ''}${disconnected ? ' disconnected' : ''}`}
                 onClick={() => { setPlatform(p.id); setExpanded(null) }}
+                title={disconnected ? `${p.label} isn't connected yet` : undefined}
               >
                 <Icon name={p.icon} size={15} />
                 <span>{p.label}</span>
                 {n > 0 && <span className="bench-tab-count">{n}</span>}
+                {disconnected && <span className="bench-tab-dot" aria-label="not connected" />}
               </button>
             )
           })}
         </div>
       </div>
+
+      {/* Per-platform dependency hint — informational, not blocking. You can
+          pre-set bands before the platform is connected; we just flag that no
+          live data backs the benchmark yet. */}
+      {(() => {
+        const dep = PLATFORM_CONNECTION[platform]
+        if (!dep || !conn.ready || conn.isConnected(dep)) return null
+        const label = PLATFORMS.find((p) => p.id === platform)?.label || 'This platform'
+        return (
+          <SetupGate
+            service={label}
+            action="see these benchmarks applied to live data"
+            onGoToConnections={onGoToConnections}
+          />
+        )
+      })()}
 
       {/* === Spectrum rows ============================================= */}
       {loading || !defaults ? (

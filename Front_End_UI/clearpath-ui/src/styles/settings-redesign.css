@@ -77,6 +77,120 @@
   margin-left: 2px;
 }
 
+/* === SUB-TAB STRIP — secondary nav for a parent group (Data Setup) ===
+ * Sits directly under the primary strip. Quieter than the primary row
+ * (smaller, surface-2 ground) so the hierarchy reads parent → children. */
+.settings-shell .settings-subtabs {
+  position: sticky; top: 110px; z-index: 19;   /* 64px GlobalNav + ~46px primary strip */
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .settings-subtabs-inner {
+  display: flex; align-items: center;
+  gap: 2px;
+  width: 100%; max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 24px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.settings-shell .settings-subtabs-inner::-webkit-scrollbar { display: none; }
+
+.settings-shell .settings-subtabs-label {
+  font-family: var(--f-mono);
+  font-size: 10px; letter-spacing: 0.13em; text-transform: uppercase;
+  color: var(--ink-mute);
+  white-space: nowrap;
+  padding-right: 4px;
+}
+.settings-shell .settings-subtabs-divider {
+  width: 1px; height: 16px;
+  background: var(--hairline-2);
+  margin: 0 6px;
+  flex: none;
+}
+
+.settings-shell .settings-subtab {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 11px 12px 9px;
+  font-family: var(--f-display);
+  font-size: 12.5px; font-weight: 500;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  position: relative;
+  transition: color var(--dur-fast) var(--ease);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.settings-shell .settings-subtab:hover { color: var(--ink); }
+.settings-shell .settings-subtab.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.settings-shell .settings-subtab-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: currentColor;
+  opacity: 0.7;
+}
+.settings-shell .settings-subtab.on .settings-subtab-icon { opacity: 1; }
+
+/* === SETUP GATE — dependency hint for a Data Setup area ===
+ * Informational, never blocking. Reuses the warn-soft tile language so it
+ * reads as part of the same surface as the connection hero cards. */
+.settings-shell .setup-gate {
+  display: flex; gap: 14px; align-items: flex-start;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-card);
+}
+.settings-shell .setup-gate-icon {
+  color: var(--warn);
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-top: 1px;
+}
+.settings-shell .setup-gate-body { min-width: 0; }
+.settings-shell .setup-gate-title {
+  font-family: var(--f-display);
+  font-size: 15px; font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.settings-shell .setup-gate-copy {
+  font-size: 13px; line-height: 1.5;
+  color: var(--ink-soft);
+  margin: 0 0 12px;
+  max-width: 560px;
+}
+.settings-shell .setup-gate-cta {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 13px;
+  font-family: var(--f-display);
+  font-size: 12.5px; font-weight: 600;
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.settings-shell .setup-gate-cta:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* Benchmark platform tab — "not connected" affordance */
+.settings-shell .bench-tab.disconnected { opacity: 0.6; }
+.settings-shell .bench-tab .bench-tab-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+  margin-left: 1px;
+}
+
 /* === FRAME — centers the main column within the page,
  * matching the rest of the app's max-width convention (1440px).
  * GlobalNav and the TabStrip stay full-bleed above this frame. */
@@ -2483,6 +2597,98 @@
   color: var(--ink-mute);
 }
 .settings-shell .sf-welcome-dismiss:hover { background: var(--surface-2); color: var(--ink); }
+
+/* ============= SETUP INTRO — "about this area" panel =============
+ * Plain-language explanation at the top of each Data Setup tab. Calmer than
+ * the celebratory welcome banner: a structured note on a soft accent tint.
+ * Dismissible (×) and recoverable (the "What is this for?" pill). */
+.settings-shell .setup-intro {
+  display: flex; align-items: flex-start; gap: 14px;
+  margin-bottom: 20px;
+  padding: 16px 18px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-lg);
+}
+.settings-shell .setup-intro-icon {
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+.settings-shell .setup-intro-body { flex: 1; min-width: 0; }
+.settings-shell .setup-intro-title {
+  font-family: var(--f-display);
+  font-size: 15px; font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.settings-shell .setup-intro-what {
+  margin: 5px 0 0;
+  font-size: 13px; line-height: 1.55;
+  color: var(--ink-soft);
+  max-width: 660px;
+}
+.settings-shell .setup-intro-what em { color: var(--ink); font-style: italic; }
+
+.settings-shell .setup-intro-rows {
+  margin-top: 12px;
+  display: flex; flex-direction: column;
+  gap: 7px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.settings-shell .setup-intro-row {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.settings-shell .setup-intro-eye {
+  font-family: var(--f-mono);
+  font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--accent);
+  white-space: nowrap;
+  padding-top: 1px;
+}
+.settings-shell .setup-intro-text {
+  font-size: 12.5px; line-height: 1.5;
+  color: var(--ink-soft);
+  min-width: 0;
+}
+.settings-shell .setup-intro-dismiss {
+  all: unset; cursor: pointer;
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  color: var(--ink-mute);
+  flex-shrink: 0;
+}
+.settings-shell .setup-intro-dismiss:hover { background: var(--surface-2); color: var(--ink); }
+
+/* Recover affordance once dismissed — a quiet ghost pill */
+.settings-shell .setup-intro-reopen {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-bottom: 18px;
+  padding: 6px 11px;
+  font-family: var(--f-display);
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-mute);
+  border: 1px dashed var(--hairline-2);
+  border-radius: 8px;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.settings-shell .setup-intro-reopen:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+@media (max-width: 640px) {
+  .settings-shell .setup-intro-row { grid-template-columns: 1fr; gap: 2px; }
+}
 
 /* ============= RBAC CAPABILITY MATRIX ============= */
 .settings-shell .rbac-matrix {

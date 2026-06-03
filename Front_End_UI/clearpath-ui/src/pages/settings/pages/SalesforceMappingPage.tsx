@@ -3,6 +3,9 @@ import { useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon, type IconName } from '../Icon'
+import { SetupGate } from '../SetupGate'
+import { SetupIntro } from '../SetupIntro'
+import { useConnectionStatus } from '../useConnectionStatus'
 import { useSalesforceMappingData, type SectionStatus, type SfSectionId } from '../sf/useSalesforceMappingData'
 import { FieldMappingBody } from '../sf/FieldMappingBody'
 import { LeadStageBody } from '../sf/LeadStageBody'
@@ -64,8 +67,38 @@ function statusToRail(status: SectionStatus): 'ok' | 'warn' | 'na' {
   return 'warn'
 }
 
-export function SalesforceMappingPage() {
+interface SalesforceMappingPageProps {
+  /** Jump to the Connections area — used by the dependency gate. */
+  onGoToConnections?: () => void
+}
+
+/** Purpose copy shown on every render state — the "why this matters". */
+const SF_EYEBROW = 'Data Setup · Salesforce'
+const SF_TAG =
+  'Translate your Salesforce fields, stages, and lead sources into the concepts Clarion reports on. ' +
+  'Attribution, funnel velocity, and channel ROAS are all computed from these mappings.'
+
+/** Plain-language "about this area" panel — shared across render states. */
+const SfIntro = () => (
+  <SetupIntro
+    area="salesforce"
+    title="What is Salesforce Mapping?"
+    what={
+      <>
+        Every Salesforce setup is a little different — you name your fields and stages your own way.
+        Mapping is simply telling Clarion which of <em>your</em> Salesforce fields means what: which
+        one is the lead's source, which marks them as a real opportunity, which means they were admitted.
+      </>
+    }
+    why="It's how Clarion connects ad spend to actual results — so you can see which channels bring in leads that become admits, not just clicks."
+    ifSkipped="Funnel reports, channel ROAS, and lead attribution can't be calculated and will show up blank or wrong."
+    whoNeeds="Any organization that tracks leads or admissions in Salesforce."
+  />
+)
+
+export function SalesforceMappingPage({ onGoToConnections }: SalesforceMappingPageProps) {
   const data = useSalesforceMappingData()
+  const conn = useConnectionStatus()
   const [activeId, setActiveId] = useState<SfSectionId>('fields')
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -158,11 +191,23 @@ export function SalesforceMappingPage() {
   }
   const activeSave = sectionSaveInfo[active.id]
 
+  // Dependency gate: the entire mapping surface is meaningless until Salesforce
+  // is connected. Show the gate once the connection status has resolved (so we
+  // don't flash it before we know), instead of spinning on SF data that can't load.
+  if (conn.ready && !conn.isConnected('salesforce')) {
+    return (
+      <>
+        <PageBar eyebrow={SF_EYEBROW} title="Salesforce Mapping" tag={SF_TAG} />
+        <SfIntro />
+        <SetupGate service="Salesforce" action="map your CRM fields" onGoToConnections={onGoToConnections} />
+      </>
+    )
+  }
+
   if (data.loading) {
     return (
       <>
-        <PageBar eyebrow="03 · Mapping pipeline" title="Salesforce Mappings"
-          tag="The bridge between your Salesforce org and Clarion. Every signal — attribution, funnel velocity, channel ROAS — passes through these 8 sections." />
+        <PageBar eyebrow={SF_EYEBROW} title="Salesforce Mapping" tag={SF_TAG} />
         <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 64, gap: 12 }}>
           <Loader2 className="animate-spin" style={{ color: 'var(--accent)' }} />
           <span style={{ color: 'var(--ink-soft)' }}>Loading Salesforce data…</span>
@@ -174,8 +219,7 @@ export function SalesforceMappingPage() {
   if (data.error) {
     return (
       <>
-        <PageBar eyebrow="03 · Mapping pipeline" title="Salesforce Mappings"
-          tag="The bridge between your Salesforce org and Clarion." />
+        <PageBar eyebrow={SF_EYEBROW} title="Salesforce Mapping" tag={SF_TAG} />
         <div className="card">
           <div className="msg error">
             <Icon name="alert" size={14} /> {data.error}
@@ -192,8 +236,7 @@ export function SalesforceMappingPage() {
     const timedOut = data.discoveryAttempts >= 24
     return (
       <>
-        <PageBar eyebrow="03 · Mapping pipeline" title="Salesforce Mappings"
-          tag="The bridge between your Salesforce org and Clarion." />
+        <PageBar eyebrow={SF_EYEBROW} title="Salesforce Mapping" tag={SF_TAG} />
         <div className="card" style={{ textAlign: 'center', padding: 56 }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
             {timedOut ? <Icon name="alert" size={20} /> : <Loader2 className="animate-spin" />}
@@ -214,9 +257,9 @@ export function SalesforceMappingPage() {
   return (
     <>
       <PageBar
-        eyebrow="03 · Mapping pipeline"
-        title="Salesforce Mappings"
-        tag="The bridge between your Salesforce org and Clarion. Every signal — attribution, funnel velocity, channel ROAS — passes through these 8 sections."
+        eyebrow={SF_EYEBROW}
+        title="Salesforce Mapping"
+        tag={SF_TAG}
         right={
           <>
             <button className="btn btn-secondary btn-sm" onClick={() => data.refresh()}>
@@ -225,6 +268,8 @@ export function SalesforceMappingPage() {
           </>
         }
       />
+
+      <SfIntro />
 
       {showWelcome && (
         <div className="sf-welcome-banner" role="status">

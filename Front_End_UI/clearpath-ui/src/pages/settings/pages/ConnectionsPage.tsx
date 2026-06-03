@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
+import { SetupIntro } from '../SetupIntro'
 import { Icon } from '../Icon'
 import { Tooltip } from '../sf/Tooltip'
 import { ConnectionsPanel } from '../../saas/SaaSConnections'
@@ -294,9 +295,24 @@ export function ConnectionsPage({ salesforceMappingPct, onGoToMapping }: Props) 
   return (
     <>
       <PageBar
-        eyebrow="02 · Integrations"
+        eyebrow="Data Setup · Connections"
         title="Connections"
-        tag="The data sources flowing into Clarion. Salesforce is the most critical — configure mapping under the dedicated tab."
+        tag="The data sources flowing into Clarion. Everything else in Data Setup builds on what you connect here."
+      />
+
+      <SetupIntro
+        area="connections"
+        title="What are Connections?"
+        what={
+          <>
+            This is where you link the tools your marketing already runs on — Google Ads, Meta,
+            Google Analytics, your call tracking, and Salesforce — so Clarion can pull your spend,
+            leads, and results into one place automatically.
+          </>
+        }
+        why="Nothing in Clarion works until data is flowing. Your dashboards, reports, and the AI Analyst all read from these connections."
+        ifSkipped="Dashboards and reports stay empty, and the other Data Setup areas have nothing to work with."
+        whoNeeds="Everyone. Connect at least the platforms you advertise on."
       />
 
       {err && (

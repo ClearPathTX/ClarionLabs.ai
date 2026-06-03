@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon, type IconName } from '../Icon'
+import { SetupGate } from '../SetupGate'
+import { SetupIntro } from '../SetupIntro'
+import { useConnectionStatus, type ConnectablePlatform } from '../useConnectionStatus'
 import { RequireCapability } from '../../../components/auth/RequireCapability'
 import { useFacilitiesMappingData } from '../facilities/useFacilitiesMappingData'
 import { FacilitiesBody } from '../facilities/FacilitiesBody'
@@ -107,6 +110,45 @@ const SECTIONS: SectionDef[] = [
   // Manage Member modal.
 ]
 
+/**
+ * Platform section → the connection it depends on. Facilities is never fully
+ * gated (a single-platform org still uses it), but each platform section is
+ * only useful once that platform is connected — so we surface a per-section
+ * hint rather than a page-level block. Sections with no entry (Facilities,
+ * Salesforce Sources) are always available.
+ */
+const SECTION_CONNECTION: Partial<Record<FacilitiesSectionId, ConnectablePlatform>> = {
+  google: 'google_ads',
+  meta: 'meta_ads',
+  'meta-pages': 'meta_ads',
+  ga4: 'ga4',
+  ctm: 'ctm',
+}
+
+/** Plain-language "about this area" panel for Facilities. */
+const FacilitiesIntro = () => (
+  <SetupIntro
+    area="facilities"
+    title="What are Facilities?"
+    what={
+      <>
+        If your organization runs more than one location, this is where you tell Clarion which ad
+        accounts, phone numbers, and lead sources belong to which location — so each one gets its
+        own clean view of spend and results instead of everything piling into one bucket.
+      </>
+    }
+    why="It lets you compare locations side by side and see how each one is really performing, rather than one blended number that hides the differences."
+    ifSkipped="Everything is reported together under your default facility. Totals stay correct — you just can't break results out by location."
+    whoNeeds="Only organizations with more than one location. Single-location orgs can skip this entirely."
+  />
+)
+
+const FACILITIES_EYEBROW = 'Data Setup · Facilities'
+const FACILITIES_TAG =
+  'Split your organization across locations and route each account, property, and lead source to the ' +
+  'right one. Single-location orgs can leave everything on the default facility — add facilities only ' +
+  'if you operate more than one.'
+
 type SectionStatus = 'complete' | 'partial' | 'empty'
 
 function statusToRail(status: SectionStatus): 'ok' | 'warn' | 'na' {
@@ -123,8 +165,14 @@ function statusToBadge(
   return { kind: 'mute', label: 'Not configured', icon: 'info' }
 }
 
-export function FacilitiesPage() {
+interface FacilitiesPageProps {
+  /** Jump to the Connections area — used by per-section dependency hints. */
+  onGoToConnections?: () => void
+}
+
+export function FacilitiesPage({ onGoToConnections }: FacilitiesPageProps) {
   const data = useFacilitiesMappingData()
+  const conn = useConnectionStatus()
   const [activeId, setActiveId] = useState<FacilitiesSectionId>('facilities')
 
   // ---------------------------------------------------------------------------
@@ -227,9 +275,9 @@ export function FacilitiesPage() {
     return (
       <RequireCapability capability="settings.org.edit" optimistic={false} fallback={<PermissionFallback />}>
         <PageBar
-          eyebrow="02 · Tenancy + Inventory"
+          eyebrow={FACILITIES_EYEBROW}
           title="Facilities"
-          tag="Map your ad accounts, analytics properties, and lead sources to the right facility."
+          tag={FACILITIES_TAG}
         />
         <div
           className="card"
@@ -252,9 +300,9 @@ export function FacilitiesPage() {
     return (
       <RequireCapability capability="settings.org.edit" optimistic={false} fallback={<PermissionFallback />}>
         <PageBar
-          eyebrow="02 · Tenancy + Inventory"
+          eyebrow={FACILITIES_EYEBROW}
           title="Facilities"
-          tag="Map your ad accounts, analytics properties, and lead sources to the right facility."
+          tag={FACILITIES_TAG}
         />
         <div className="card">
           <div className="msg error">
@@ -275,15 +323,17 @@ export function FacilitiesPage() {
   return (
     <RequireCapability capability="settings.org.edit" optimistic={false} fallback={<PermissionFallback />}>
       <PageBar
-        eyebrow="02 · Tenancy + Inventory"
+        eyebrow={FACILITIES_EYEBROW}
         title="Facilities"
-        tag="Map your ad accounts, analytics properties, and lead sources to the right facility — one workbench, seven sections."
+        tag={FACILITIES_TAG}
         right={
           <button className="btn btn-secondary btn-sm" onClick={() => void data.refresh()}>
             <Icon name="refresh" size={14} /> Refresh
           </button>
         }
       />
+
+      <FacilitiesIntro />
 
       {/* STATUS STRIP */}
       <div className="sfx-strip">
@@ -439,6 +489,17 @@ export function FacilitiesPage() {
           </div>
 
           <div className="sfx-pane-body">
+            {(() => {
+              const dep = SECTION_CONNECTION[active.id]
+              if (!dep || !conn.ready || conn.isConnected(dep)) return null
+              return (
+                <SetupGate
+                  service={active.name}
+                  action={`map ${active.name} to your facilities`}
+                  onGoToConnections={onGoToConnections}
+                />
+              )
+            })()}
             {active.id === 'facilities' && <FacilitiesBody data={data} />}
             {active.id === 'google' && <AdPlatformBody data={data} platform="google" />}
             {active.id === 'meta' && <AdPlatformBody data={data} platform="meta" />}
@@ -476,7 +537,7 @@ function PermissionFallback() {
   return (
     <>
       <PageBar
-        eyebrow="02 · Tenancy + Inventory"
+        eyebrow={FACILITIES_EYEBROW}
         title="Facilities"
         tag="Multi-facility organizations need an admin to manage routing."
       />

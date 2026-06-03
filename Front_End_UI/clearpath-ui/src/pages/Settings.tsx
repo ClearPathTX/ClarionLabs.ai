@@ -44,6 +44,11 @@ const LEGACY_TAB_ALIASES: Record<string, SettingsTabId> = {
   // preview notification UI lives now.
   notifications: 'account',
   facility: 'account',
+  // The Data Setup parent isn't a page itself — landing on it opens its
+  // root child (Connections). Children keep their own canonical ids so
+  // deep links like ?tab=benchmarks still resolve directly.
+  'data-setup': 'connections',
+  setup: 'connections',
 }
 
 function resolveTab(raw: string | null): SettingsTabId {
@@ -105,15 +110,21 @@ export const Settings = () => {
           onGoToMapping={() => setActiveTab('salesforce')}
         />
       )}
-      {activeTab === 'salesforce' && <SalesforceMappingPage />}
+      {activeTab === 'salesforce' && (
+        <SalesforceMappingPage onGoToConnections={() => setActiveTab('connections')} />
+      )}
       {activeTab === 'usage' && <UsagePage />}
       {activeTab === 'team' && <TeamPage />}
       {activeTab === 'groups' && <UserGroupsPage />}
       {activeTab === 'billing' && <BillingPage />}
       {activeTab === 'baa' && <BAAPage />}
       {activeTab === 'org' && <OrganizationPage />}
-      {activeTab === 'facilities' && <FacilitiesPage />}
-      {activeTab === 'benchmarks' && <BenchmarksPage />}
+      {activeTab === 'facilities' && (
+        <FacilitiesPage onGoToConnections={() => setActiveTab('connections')} />
+      )}
+      {activeTab === 'benchmarks' && (
+        <BenchmarksPage onGoToConnections={() => setActiveTab('connections')} />
+      )}
       {activeTab === 'lead-transfer' && <LeadTransferPage />}
     </SettingsShell>
   )
