@@ -1857,106 +1857,290 @@
 .settings-shell .team-invite-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .settings-shell .team-invite-revoke:hover:not(:disabled) { color: var(--crit); }
 
-/* ============= MEMBER PERMISSIONS (per-user overrides) ============= */
-.settings-shell .team-perms {
-  border-top: 1px solid var(--hairline);
-  padding-top: 16px;
+/* ============= MANAGE MEMBER — tabbed cockpit modal ============= */
+.settings-shell .mm-overlay,
+.mm-overlay {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: rgba(4, 10, 20, 0.66);
+  backdrop-filter: blur(3px);
+  animation: mm-fade 0.16s var(--ease, ease) both;
 }
-.settings-shell .team-perms-head-row {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; width: 100%;
+@keyframes mm-fade { from { opacity: 0 } to { opacity: 1 } }
+
+.mm-modal {
+  width: 100%; max-width: 600px;
+  max-height: min(88vh, 760px);
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline-2);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  animation: mm-rise 0.2s var(--ease-spring, cubic-bezier(0.34,1.56,0.64,1)) both;
 }
-.settings-shell .team-perms-toggle {
-  all: unset; cursor: pointer;
-}
-.settings-shell .team-perms-eye {
-  display: inline-flex; align-items: center; gap: 8px;
-  font-family: var(--f-mono);
-  font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
-  color: var(--ink-mute);
-}
-.settings-shell .team-perms-badge {
-  font-family: var(--f-display);
-  font-size: 10px; letter-spacing: 0; text-transform: none;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-.settings-shell .team-perms-sub {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 12px; color: var(--ink-soft);
-}
-.settings-shell .team-perms-owner-note,
-.settings-shell .team-perms-help {
-  margin: 8px 0 0;
-  font-size: 12.5px; line-height: 1.5;
-  color: var(--ink-soft);
-}
-.settings-shell .team-perms-help b { color: var(--ink); font-weight: 600; }
-.settings-shell .team-perms-loading {
-  display: flex; align-items: center; gap: 8px;
-  padding: 14px 0; font-size: 13px; color: var(--ink-soft);
-}
-.settings-shell .team-perms-groups {
-  margin-top: 12px;
-  display: flex; flex-direction: column; gap: 14px;
-  max-height: 320px; overflow-y: auto;
-  padding-right: 4px;
-}
-.settings-shell .team-perms-cat {
-  font-family: var(--f-mono);
-  font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 6px;
-}
-.settings-shell .team-perms-cap {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
+@keyframes mm-rise { from { opacity: 0; transform: translateY(10px) scale(0.985) } to { opacity: 1; transform: none } }
+
+/* Identity header */
+.mm-head {
+  display: flex; align-items: center; gap: 14px;
+  padding: 18px 20px 16px;
   border-bottom: 1px solid var(--hairline);
 }
-.settings-shell .team-perms-cap:last-child { border-bottom: none; }
-.settings-shell .team-perms-cap-info { min-width: 0; }
-.settings-shell .team-perms-cap-label {
-  display: block; font-size: 13px; font-weight: 500; color: var(--ink);
-}
-.settings-shell .team-perms-cap-desc {
-  display: block; font-size: 11.5px; color: var(--ink-mute);
-  margin-top: 1px;
-}
-
-/* Tri-state segmented control: Default / Grant / Deny */
-.settings-shell .team-tristate {
-  display: inline-flex; flex: none;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.settings-shell .team-tristate.is-busy { opacity: 0.55; }
-.settings-shell .team-tristate-btn {
-  all: unset; cursor: pointer;
-  padding: 5px 11px;
+.mm-avatar {
+  width: 42px; height: 42px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 12px;
+  color: #fff; font-weight: 700; font-size: 15px;
   font-family: var(--f-display);
-  font-size: 12px; font-weight: 500;
+  letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12);
+}
+.mm-head-id { min-width: 0; flex: 1; }
+.mm-head-name {
+  font-family: var(--f-display);
+  font-size: 17px; font-weight: 700; letter-spacing: -0.01em;
+  color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mm-head-meta {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 12.5px; color: var(--ink-mute);
+}
+.mm-head-scope { color: var(--ink-soft); }
+.mm-close {
+  all: unset; cursor: pointer; flex: none;
+  display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 8px;
   color: var(--ink-mute);
-  border-right: 1px solid var(--hairline);
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.settings-shell .team-tristate-btn:last-child { border-right: none; }
-.settings-shell .team-tristate-btn:hover:not(:disabled) { color: var(--ink); }
-.settings-shell .team-tristate-btn.on {
-  color: var(--ink); font-weight: 600;
-  background: var(--surface-3);
+.mm-close:hover { background: var(--surface-2); color: var(--ink); }
+
+/* Tabs */
+.mm-tabs {
+  display: flex; gap: 2px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hairline);
 }
-.settings-shell .team-tristate-btn.grant.on {
-  color: var(--ok); background: var(--ok-soft);
+.mm-tab {
+  all: unset; cursor: pointer;
+  padding: 12px 14px 11px;
+  font-family: var(--f-display);
+  font-size: 13px; font-weight: 500;
+  color: var(--ink-soft);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color var(--dur-fast) var(--ease);
 }
-.settings-shell .team-tristate-btn.deny.on {
-  color: var(--crit); background: var(--crit-soft);
+.mm-tab:hover { color: var(--ink); }
+.mm-tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* Body — fixed-height scroll region so the modal stops growing */
+.mm-body {
+  flex: 1; min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
 }
+.mm-tab-loading {
+  display: flex; align-items: center; gap: 10px;
+  padding: 40px 0; justify-content: center;
+  color: var(--ink-soft); font-size: 13.5px;
+}
+
+/* Selectable cards (Role + Access). Real radio is visually hidden; the
+   .mm-card-radio dot is the affordance. */
+.mm-cards { display: flex; flex-direction: column; gap: 8px; }
+.mm-card {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.mm-card:hover { border-color: var(--accent-line); }
+.mm-card input { position: absolute; opacity: 0; width: 0; height: 0; }
+.mm-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.mm-card-radio {
+  flex: none; margin-top: 2px;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--hairline-2);
+  position: relative;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.mm-card.on .mm-card-radio { border-color: var(--accent); }
+.mm-card.on .mm-card-radio::after {
+  content: ''; position: absolute; inset: 2px;
+  border-radius: 50%; background: var(--accent);
+}
+.mm-card-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mm-card-title { font-size: 14px; font-weight: 600; color: var(--ink); }
+.mm-card-sub { font-size: 12.5px; color: var(--ink-mute); line-height: 1.4; }
+
+/* Facility checklist (Access tab, specific scope) */
+.mm-fac-grid {
+  margin-top: 2px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px;
+}
+.mm-fac-empty { font-size: 12.5px; color: var(--ink-mute); font-style: italic; }
+.mm-fac {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-size: 12.5px; color: var(--ink-soft);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.mm-fac:hover { border-color: var(--accent-line); }
+.mm-fac.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.mm-fac span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Owner notice (Role tab / Permissions tab when target is owner) */
+.mm-perms-owner {
+  display: flex; align-items: flex-start; gap: 14px;
+  padding: 20px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+  border-radius: 12px;
+  color: var(--warn);
+}
+.mm-perms-owner > div { color: var(--ink-soft); }
+.mm-perms-owner-title { font-family: var(--f-display); font-weight: 700; font-size: 14.5px; color: var(--ink); }
+.mm-perms-owner p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; }
+
+/* ---- Permissions tab ---- */
+.mm-perms { display: flex; flex-direction: column; min-height: 0; }
+.mm-perms-bar {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: 14px;
+}
+.mm-perms-search {
+  flex: 1;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  color: var(--ink-mute);
+}
+.mm-perms-search input {
+  flex: 1; border: none; background: transparent; outline: none;
+  font-size: 13px; color: var(--ink);
+}
+.mm-perms-search input::placeholder { color: var(--ink-mute); }
+.mm-perms-summary { display: flex; align-items: center; gap: 10px; flex: none; }
+.mm-perms-count {
+  font-family: var(--f-display); font-size: 12px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  border-radius: 999px; padding: 3px 10px;
+}
+.mm-perms-alldefault { font-size: 12px; color: var(--ink-mute); }
+.mm-perms-reset {
+  all: unset; cursor: pointer;
+  font-family: var(--f-display); font-size: 12px; font-weight: 500;
+  color: var(--ink-soft);
+}
+.mm-perms-reset:hover { color: var(--crit); }
+
+.mm-perms-scroll { display: flex; flex-direction: column; gap: 16px; }
+.mm-perms-empty { padding: 24px 0; text-align: center; font-size: 13px; color: var(--ink-mute); }
+.mm-perms-group { display: flex; flex-direction: column; }
+.mm-perms-cat {
+  font-family: var(--f-mono);
+  font-size: 9.5px; letter-spacing: 0.13em; text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+/* Permission row — quiet by default, accent rail when overridden */
+.mm-cap-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 9px 10px 9px 12px;
+  border-radius: 8px;
+  position: relative;
+  transition: background var(--dur-fast) var(--ease);
+}
+.mm-cap-row:hover { background: var(--surface-2); }
+.mm-cap-row.is-override::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px;
+  width: 3px; border-radius: 2px; background: var(--accent);
+}
+.mm-cap-info { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mm-cap-label { font-size: 13px; font-weight: 500; color: var(--ink); }
+.mm-cap-desc { font-size: 11.5px; color: var(--ink-mute); line-height: 1.35; }
+
+/* CapToggle — chip + popover */
+.cap-toggle { position: relative; flex: none; }
+.cap-chip {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-family: var(--f-display); font-size: 11.5px; font-weight: 600;
+  border: 1px solid var(--hairline);
+  color: var(--ink-mute);
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.cap-chip:hover:not(:disabled) { border-color: var(--accent-line); color: var(--ink); }
+.cap-chip.is-busy { opacity: 0.6; }
+.cap-chip-dash { width: 8px; height: 2px; border-radius: 1px; background: var(--ink-mute); }
+.cap-chip.is-default { background: transparent; }
+.cap-chip.is-grant {
+  color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft);
+}
+.cap-chip.is-deny {
+  color: var(--crit); border-color: var(--crit-line); background: var(--crit-soft);
+}
+
+.cap-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 5;
+  width: 244px;
+  display: flex; flex-direction: column;
+  padding: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 11px;
+  box-shadow: 0 16px 40px -14px rgba(0,0,0,0.6);
+  animation: mm-fade 0.12s var(--ease) both;
+}
+.cap-menu-item {
+  all: unset; cursor: pointer;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px;
+  transition: background var(--dur-fast) var(--ease);
+}
+.cap-menu-item:hover { background: var(--surface-3); }
+.cap-menu-item.on { background: var(--surface-3); }
+.cap-menu-item > svg:last-child { color: var(--accent); margin-left: auto; }
+.cap-menu-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.cap-menu-dot.default { background: var(--ink-mute); }
+.cap-menu-dot.grant { background: var(--ok); }
+.cap-menu-dot.deny { background: var(--crit); }
+.cap-menu-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cap-menu-text b { font-family: var(--f-display); font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.cap-menu-text em { font-style: normal; font-size: 11px; color: var(--ink-mute); }
+
+/* Footer */
+.mm-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.mm-foot-status { display: flex; align-items: center; gap: 14px; min-width: 0; font-size: 12.5px; }
+.mm-foot-hint { color: var(--ink-mute); }
+.mm-foot-dirty { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-soft); }
+.mm-foot-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.mm-foot-err { display: inline-flex; align-items: center; gap: 5px; color: var(--crit); }
+.mm-foot-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
 /* ============= USER GROUPS ============= */
 .settings-shell .grp-list { display: flex; flex-direction: column; gap: 8px; }

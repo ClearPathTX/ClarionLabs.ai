@@ -771,7 +771,8 @@ function ScopeChip({
 }
 
 // ---------------------------------------------------------------------------
-// ManageMemberModal — change role + facility scope in one flow
+// Manage Member — tabbed modal (Role · Access · Permissions). See
+// ManageMemberModal below; shared role metadata first.
 // ---------------------------------------------------------------------------
 
 const ROLE_OPTIONS: { value: 'rep' | 'manager' | 'admin' | 'biller'; label: string; sub: string }[] = [
@@ -1104,18 +1105,120 @@ function InviteCard({
   )
 }
 
-// MemberPermissionsEditor — per-user capability overrides on top of the role
-// default. Each capability is tri-state: Default (no override, inherits role),
-// Grant (explicit allow), or Deny (explicit block). Changes auto-save per row
-// (independent of the modal's role/scope Save button).
-function MemberPermissionsEditor({ member }: { member: MemberRow }) {
+// CapToggle — quiet-default permission control. A row that follows the role
+// default shows a muted dash; an explicit Grant/Deny lights up as a colored
+// chip. Clicking opens a small Default/Grant/Deny popover. This keeps a screen
+// of ~30 capabilities calm — only the overrides draw the eye.
+function CapToggle({
+  baseline,
+  override,
+  busy,
+  onChange,
+}: {
+  baseline: boolean
+  override: boolean | null
+  busy: boolean
+  onChange: (val: boolean | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const state: 'default' | 'grant' | 'deny' =
+    override === null ? 'default' : override ? 'grant' : 'deny'
+
+  // Close on outside click.
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    // defer so the opening click doesn't immediately close it
+    const id = window.setTimeout(() => document.addEventListener('click', close), 0)
+    return () => { window.clearTimeout(id); document.removeEventListener('click', close) }
+  }, [open])
+
+  const pick = (val: boolean | null) => {
+    setOpen(false)
+    onChange(val)
+  }
+
+  return (
+    <div className="cap-toggle">
+      <button
+        type="button"
+        className={`cap-chip is-${state}${busy ? ' is-busy' : ''}`}
+        disabled={busy}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v) }}
+        title={
+          state === 'default'
+            ? `Follows role · currently ${baseline ? 'allowed' : 'blocked'}`
+            : state === 'grant' ? 'Granted for this person' : 'Denied for this person'
+        }
+      >
+        {busy ? (
+          <Loader2 size={11} className="animate-spin" />
+        ) : state === 'grant' ? (
+          <><Icon name="check" size={11} /> Granted</>
+        ) : state === 'deny' ? (
+          <><Icon name="x" size={11} /> Denied</>
+        ) : (
+          <><span className="cap-chip-dash" /> {baseline ? 'Allowed' : 'Blocked'}</>
+        )}
+        <Icon name="chevron_d" size={11} />
+      </button>
+
+      {open && (
+        <div className="cap-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={`cap-menu-item${state === 'default' ? ' on' : ''}`}
+            onClick={() => pick(null)}
+          >
+            <span className="cap-menu-dot default" />
+            <span className="cap-menu-text">
+              <b>Follow role</b>
+              <em>{baseline ? 'Allowed by their role' : 'Blocked by their role'}</em>
+            </span>
+            {state === 'default' && <Icon name="check" size={13} />}
+          </button>
+          <button
+            type="button"
+            className={`cap-menu-item${state === 'grant' ? ' on' : ''}`}
+            onClick={() => pick(true)}
+          >
+            <span className="cap-menu-dot grant" />
+            <span className="cap-menu-text">
+              <b>Grant</b>
+              <em>Always allow, regardless of role</em>
+            </span>
+            {state === 'grant' && <Icon name="check" size={13} />}
+          </button>
+          <button
+            type="button"
+            className={`cap-menu-item${state === 'deny' ? ' on' : ''}`}
+            onClick={() => pick(false)}
+          >
+            <span className="cap-menu-dot deny" />
+            <span className="cap-menu-text">
+              <b>Deny</b>
+              <em>Always block, regardless of role</em>
+            </span>
+            {state === 'deny' && <Icon name="check" size={13} />}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// MemberPermissionsBody — the Permissions tab. Per-user capability overrides on
+// top of the role default; quiet rows for "follows role", loud chips for an
+// explicit Grant/Deny. Filter box + reset-all for the long catalog. Each row
+// auto-saves independently of the modal's Save (role/scope) button.
+function MemberPermissionsBody({ member }: { member: MemberRow }) {
   const [data, setData] = useState<MemberCapabilitiesResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  // capability_key currently saving
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  // collapsed-by-default; this is advanced, so don't overwhelm the modal
-  const [expanded, setExpanded] = useState(false)
+  const [filter, setFilter] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -1131,37 +1234,44 @@ function MemberPermissionsEditor({ member }: { member: MemberRow }) {
   const setOverride = async (key: string, allowed: boolean | null) => {
     setBusyKey(key)
     setErr(null)
-    // optimistic update
-    setData((prev) => {
-      if (!prev) return prev
-      return {
-        ...prev,
-        capabilities: prev.capabilities.map((c) =>
-          c.key === key
-            ? { ...c, override: allowed, effective: allowed === null ? c.baseline : allowed }
-            : c,
-        ),
-      }
+    setData((prev) => prev && {
+      ...prev,
+      capabilities: prev.capabilities.map((c) =>
+        c.key === key
+          ? { ...c, override: allowed, effective: allowed === null ? c.baseline : allowed }
+          : c,
+      ),
     })
     try {
       await saasApi.setMemberCapability(member.user_id, key, allowed)
     } catch (e: any) {
       setErr(e?.message || 'Failed to update permission')
-      // reload to resync on failure
       try {
         const fresh = await saasApi.getMemberCapabilities(member.user_id)
         setData(fresh)
-      } catch { /* keep optimistic state if reload also fails */ }
+      } catch { /* keep optimistic state */ }
     } finally {
       setBusyKey(null)
     }
   }
 
-  // Group capabilities by category, preserving first-seen order.
+  const resetAll = async () => {
+    const overridden = data?.capabilities.filter((c) => c.override !== null) ?? []
+    if (!overridden.length) return
+    if (!confirm(`Reset ${overridden.length} custom permission${overridden.length === 1 ? '' : 's'} back to role default?`)) return
+    for (const c of overridden) {
+      // sequential — keeps the optimistic UI honest and avoids hammering
+      // eslint-disable-next-line no-await-in-loop
+      await setOverride(c.key, null)
+    }
+  }
+
+  const q = filter.trim().toLowerCase()
   const grouped = useMemo(() => {
     const out: { category: string; items: MemberCapabilityItem[] }[] = []
     const idx = new Map<string, number>()
     for (const c of data?.capabilities ?? []) {
+      if (q && !(`${c.label} ${c.description ?? ''} ${c.category}`.toLowerCase().includes(q))) continue
       if (!idx.has(c.category)) {
         idx.set(c.category, out.length)
         out.push({ category: c.category, items: [] })
@@ -1169,128 +1279,91 @@ function MemberPermissionsEditor({ member }: { member: MemberRow }) {
       out[idx.get(c.category)!].items.push(c)
     }
     return out
-  }, [data])
+  }, [data, q])
 
   const overrideCount = data?.capabilities.filter((c) => c.override !== null).length ?? 0
 
   if (data?.is_owner) {
     return (
-      <div className="team-perms">
-        <div className="team-perms-head-row">
-          <span className="team-perms-eye">Permissions</span>
+      <div className="mm-perms-owner">
+        <Icon name="crown" size={22} />
+        <div>
+          <div className="mm-perms-owner-title">Owners have every permission</div>
+          <p>To limit what this person can access, change their role first.</p>
         </div>
-        <p className="team-perms-owner-note">
-          Owners have every permission. To limit access, change this person's role first.
-        </p>
       </div>
     )
   }
 
-  return (
-    <div className="team-perms">
-      <button
-        type="button"
-        className="team-perms-head-row team-perms-toggle"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-      >
-        <span className="team-perms-eye">
-          Permissions
-          {overrideCount > 0 && <span className="team-perms-badge">{overrideCount} custom</span>}
-        </span>
-        <span className="team-perms-sub">
-          {expanded ? 'Hide' : 'Customize what this person can access'}
-          <Icon name={expanded ? 'chevron_d' : 'chevron_r'} size={14} />
-        </span>
-      </button>
+  if (loading) {
+    return <div className="mm-tab-loading"><Loader2 size={18} className="animate-spin" /> Loading permissions…</div>
+  }
+  if (err && !data) {
+    return <div className="msg error"><Icon name="alert" size={13} /> {err}</div>
+  }
 
-      {expanded && (
-        <>
-          <p className="team-perms-help">
-            Each feature follows this person's role by default. Switch one to <b>Grant</b> or{' '}
-            <b>Deny</b> to override just for them — for example, give a rep access to SynthReport
-            without changing their role.
-          </p>
-          {loading ? (
-            <div className="team-perms-loading"><Loader2 size={16} className="animate-spin" /> Loading…</div>
-          ) : err && !data ? (
-            <div className="msg error"><Icon name="alert" size={13} /> {err}</div>
+  return (
+    <div className="mm-perms">
+      <div className="mm-perms-bar">
+        <div className="mm-perms-search">
+          <Icon name="search" size={14} />
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter permissions…"
+            aria-label="Filter permissions"
+          />
+        </div>
+        <div className="mm-perms-summary">
+          {overrideCount > 0 ? (
+            <>
+              <span className="mm-perms-count">{overrideCount} custom</span>
+              <button type="button" className="mm-perms-reset" onClick={() => void resetAll()}>
+                Reset all
+              </button>
+            </>
           ) : (
-            <div className="team-perms-groups">
-              {err && <div className="msg error"><Icon name="alert" size={13} /> {err}</div>}
-              {grouped.map((g) => (
-                <div key={g.category} className="team-perms-group">
-                  <div className="team-perms-cat">{g.category}</div>
-                  {g.items.map((c) => (
-                    <div key={c.key} className="team-perms-cap">
-                      <div className="team-perms-cap-info">
-                        <span className="team-perms-cap-label">{c.label}</span>
-                        {c.description && (
-                          <span className="team-perms-cap-desc">{c.description}</span>
-                        )}
-                      </div>
-                      <TriState
-                        baseline={c.baseline}
-                        override={c.override}
-                        busy={busyKey === c.key}
-                        onChange={(val) => void setOverride(c.key, val)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
+            <span className="mm-perms-alldefault">All following role</span>
           )}
-        </>
-      )}
+        </div>
+      </div>
+
+      {err && <div className="msg error" style={{ marginBottom: 10 }}><Icon name="alert" size={13} /> {err}</div>}
+
+      <div className="mm-perms-scroll">
+        {grouped.length === 0 ? (
+          <div className="mm-perms-empty">No permissions match “{filter}”.</div>
+        ) : (
+          grouped.map((g) => (
+            <div key={g.category} className="mm-perms-group">
+              <div className="mm-perms-cat">{g.category}</div>
+              {g.items.map((c) => {
+                const overridden = c.override !== null
+                return (
+                  <div key={c.key} className={`mm-cap-row${overridden ? ' is-override' : ''}`}>
+                    <div className="mm-cap-info">
+                      <span className="mm-cap-label">{c.label}</span>
+                      {c.description && <span className="mm-cap-desc">{c.description}</span>}
+                    </div>
+                    <CapToggle
+                      baseline={c.baseline}
+                      override={c.override}
+                      busy={busyKey === c.key}
+                      onChange={(val) => void setOverride(c.key, val)}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          ))
+        )}
+      </div>
     </div>
   )
 }
 
-// TriState — Default / Grant / Deny segmented control for one capability.
-function TriState({
-  baseline,
-  override,
-  busy,
-  onChange,
-}: {
-  baseline: boolean
-  override: boolean | null
-  busy: boolean
-  onChange: (val: boolean | null) => void
-}) {
-  const current: 'default' | 'grant' | 'deny' =
-    override === null ? 'default' : override ? 'grant' : 'deny'
-  return (
-    <div className={`team-tristate${busy ? ' is-busy' : ''}`} role="group">
-      <button
-        type="button"
-        className={`team-tristate-btn${current === 'default' ? ' on' : ''}`}
-        disabled={busy}
-        onClick={() => onChange(null)}
-        title={`Follow role default (${baseline ? 'allowed' : 'blocked'})`}
-      >
-        Default
-      </button>
-      <button
-        type="button"
-        className={`team-tristate-btn grant${current === 'grant' ? ' on' : ''}`}
-        disabled={busy}
-        onClick={() => onChange(true)}
-      >
-        Grant
-      </button>
-      <button
-        type="button"
-        className={`team-tristate-btn deny${current === 'deny' ? ' on' : ''}`}
-        disabled={busy}
-        onClick={() => onChange(false)}
-      >
-        Deny
-      </button>
-    </div>
-  )
-}
+type ManageTab = 'role' | 'access' | 'permissions'
 
 function ManageMemberModal({
   member,
@@ -1303,20 +1376,34 @@ function ManageMemberModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const [tab, setTab] = useState<ManageTab>('role')
   const [role, setRole] = useState<'rep' | 'manager' | 'admin' | 'biller'>(
     (member.role === 'manager' || member.role === 'admin' || member.role === 'biller'
       ? member.role
       : 'rep') as 'rep' | 'manager' | 'admin' | 'biller',
   )
-  // 'all' = empty facility_ids (org-wide); 'specific' = the chip set below
   const [scope, setScope] = useState<'all' | 'specific'>(
     member.scope ?? (member.facility_ids?.length ? 'specific' : 'all'),
   )
-  const [picked, setPicked] = useState<Set<string>>(
-    new Set(member.facility_ids ?? []),
-  )
+  const [picked, setPicked] = useState<Set<string>>(new Set(member.facility_ids ?? []))
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+
+  const isOwner = member.role === 'owner'
+
+  // Dirty tracking for role/scope (permissions auto-save independently).
+  const initialScope = member.scope ?? (member.facility_ids?.length ? 'specific' : 'all')
+  const initialPicked = new Set(member.facility_ids ?? [])
+  const roleDirty = !isOwner && role !== (
+    member.role === 'manager' || member.role === 'admin' || member.role === 'biller' ? member.role : 'rep'
+  )
+  const scopeDirty =
+    scope !== initialScope ||
+    (scope === 'specific' && (
+      picked.size !== initialPicked.size ||
+      Array.from(picked).some((id) => !initialPicked.has(id))
+    ))
+  const dirty = roleDirty || scopeDirty
 
   const togglePicked = (id: string) => {
     setPicked((prev) => {
@@ -1341,268 +1428,168 @@ function ManageMemberModal({
     }
   }
 
+  const scopeSummary = scope === 'all'
+    ? 'All facilities'
+    : `${picked.size} facilit${picked.size === 1 ? 'y' : 'ies'}`
+
+  const TABS: { id: ManageTab; label: string; badge?: number }[] = [
+    { id: 'role', label: 'Role' },
+    { id: 'access', label: 'Access' },
+    { id: 'permissions', label: 'Permissions' },
+  ]
+
   return (
     <div
+      className="mm-overlay"
       role="dialog"
       aria-modal="true"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.6)',
-        zIndex: 9999,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div
-        style={{
-          maxWidth: 580,
-          width: '100%',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          padding: 24,
-          background: 'var(--surface-1, #ffffff)',
-          color: 'var(--ink, #111827)',
-          border: '1px solid var(--hairline, #e5e7eb)',
-          borderRadius: 12,
-          boxShadow: '0 20px 50px rgba(0,0,0,0.30)',
-          display: 'grid',
-          gap: 18,
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)' }}>
-            Manage {member.name || member.email}
+      <div className="mm-modal">
+        {/* Identity header */}
+        <div className="mm-head">
+          <span className="mm-avatar" style={{ background: avatarColor(member) }}>
+            {initialsOf(member)}
+          </span>
+          <div className="mm-head-id">
+            <div className="mm-head-name">{member.name || member.email}</div>
+            <div className="mm-head-meta">
+              <span>{member.email}</span>
+              <span className={`team-role-pill ${role}`}>{ROLE_LABELS[role] || role}</span>
+              <span className="mm-head-scope">{scopeSummary}</span>
+            </div>
           </div>
-          <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--ink-soft)' }}>
-            Set this member's role and which facilities they can access. Org-level scope means they see everything; specific scope limits them to the facilities you pick.
-          </p>
+          <button type="button" className="mm-close" onClick={onClose} aria-label="Close">
+            <Icon name="x" size={16} />
+          </button>
         </div>
 
-        {/* Role picker */}
-        <div>
-          <div
-            style={{
-              fontFamily: 'var(--f-mono)',
-              fontSize: 10,
-              letterSpacing: '0.14em',
-              textTransform: 'uppercase',
-              color: 'var(--ink-mute)',
-              marginBottom: 8,
-            }}
-          >
-            Role
-          </div>
-          <div style={{ display: 'grid', gap: 6 }}>
-            {ROLE_OPTIONS.map((opt) => (
-              <label
-                key={opt.value}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  border: `1px solid ${role === opt.value ? 'var(--accent, #14b8a6)' : 'var(--hairline)'}`,
-                  background:
-                    role === opt.value
-                      ? 'rgba(20, 184, 166, 0.08)'
-                      : 'var(--surface-2)',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                }}
-              >
+        {/* Tabs */}
+        <div className="mm-tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`mm-tab${tab === t.id ? ' on' : ''}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Body */}
+        <div className="mm-body">
+          {tab === 'role' && (
+            isOwner ? (
+              <div className="mm-perms-owner">
+                <Icon name="crown" size={22} />
+                <div>
+                  <div className="mm-perms-owner-title">This person is an Owner</div>
+                  <p>Owners have full control. Transfer ownership from the Organization settings to change this.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="mm-cards">
+                {ROLE_OPTIONS.map((opt) => (
+                  <label key={opt.value} className={`mm-card${role === opt.value ? ' on' : ''}`}>
+                    <input
+                      type="radio"
+                      name="manage-role"
+                      checked={role === opt.value}
+                      onChange={() => setRole(opt.value)}
+                    />
+                    <span className="mm-card-radio" aria-hidden />
+                    <span className="mm-card-text">
+                      <span className="mm-card-title">{opt.label}</span>
+                      <span className="mm-card-sub">{opt.sub}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )
+          )}
+
+          {tab === 'access' && (
+            <div className="mm-cards">
+              <label className={`mm-card${scope === 'all' ? ' on' : ''}`}>
                 <input
                   type="radio"
-                  name="manage-role"
-                  checked={role === opt.value}
-                  onChange={() => setRole(opt.value)}
-                  style={{ marginTop: 2 }}
+                  name="manage-scope"
+                  checked={scope === 'all'}
+                  onChange={() => setScope('all')}
                 />
-                <div>
-                  <div style={{ fontWeight: 600, color: 'var(--ink)' }}>{opt.label}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>{opt.sub}</div>
-                </div>
+                <span className="mm-card-radio" aria-hidden />
+                <span className="mm-card-text">
+                  <span className="mm-card-title">All facilities (org-wide)</span>
+                  <span className="mm-card-sub">Sees every facility in the org, including ones added later.</span>
+                </span>
               </label>
-            ))}
-          </div>
+
+              <label className={`mm-card${scope === 'specific' ? ' on' : ''}`}>
+                <input
+                  type="radio"
+                  name="manage-scope"
+                  checked={scope === 'specific'}
+                  onChange={() => setScope('specific')}
+                />
+                <span className="mm-card-radio" aria-hidden />
+                <span className="mm-card-text">
+                  <span className="mm-card-title">Specific facilities</span>
+                  <span className="mm-card-sub">Only sees the facilities checked below.</span>
+                </span>
+              </label>
+
+              {scope === 'specific' && (
+                <div className="mm-fac-grid">
+                  {facilities.length === 0 ? (
+                    <span className="mm-fac-empty">No facilities exist yet.</span>
+                  ) : (
+                    facilities.map((f) => {
+                      const checked = picked.has(f.id)
+                      return (
+                        <label key={f.id} className={`mm-fac${checked ? ' on' : ''}`}>
+                          <input type="checkbox" checked={checked} onChange={() => togglePicked(f.id)} />
+                          <span title={f.name}>{f.name}</span>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'permissions' && <MemberPermissionsBody member={member} />}
         </div>
 
-        {/* Scope picker */}
-        <div>
-          <div
-            style={{
-              fontFamily: 'var(--f-mono)',
-              fontSize: 10,
-              letterSpacing: '0.14em',
-              textTransform: 'uppercase',
-              color: 'var(--ink-mute)',
-              marginBottom: 8,
-            }}
-          >
-            Facility scope
+        {/* Footer */}
+        <div className="mm-foot">
+          <div className="mm-foot-status">
+            {tab === 'permissions' ? (
+              <span className="mm-foot-hint">Permissions save automatically</span>
+            ) : dirty ? (
+              <span className="mm-foot-dirty"><span className="mm-foot-dot" /> Unsaved changes</span>
+            ) : null}
+            {err && <span className="mm-foot-err"><Icon name="alert" size={12} /> {err}</span>}
           </div>
-          <div style={{ display: 'grid', gap: 6 }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 10,
-                padding: '10px 12px',
-                border: `1px solid ${scope === 'all' ? 'var(--accent)' : 'var(--hairline)'}`,
-                background: scope === 'all' ? 'rgba(20,184,166,0.08)' : 'var(--surface-2)',
-                borderRadius: 8,
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="radio"
-                name="manage-scope"
-                checked={scope === 'all'}
-                onChange={() => setScope('all')}
-                style={{ marginTop: 2 }}
-              />
-              <div>
-                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>All facilities (org-wide)</div>
-                <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
-                  This member sees every facility in the org, including ones added later.
-                </div>
-              </div>
-            </label>
-
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 10,
-                padding: '10px 12px',
-                border: `1px solid ${scope === 'specific' ? 'var(--accent)' : 'var(--hairline)'}`,
-                background: scope === 'specific' ? 'rgba(20,184,166,0.08)' : 'var(--surface-2)',
-                borderRadius: 8,
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="radio"
-                name="manage-scope"
-                checked={scope === 'specific'}
-                onChange={() => setScope('specific')}
-                style={{ marginTop: 2 }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>Specific facilities</div>
-                <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
-                  Member only sees the facilities checked below.
-                </div>
-                {scope === 'specific' && (
-                  <div
-                    style={{
-                      marginTop: 10,
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-                      gap: 6,
-                      maxHeight: 240,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    {facilities.length === 0 ? (
-                      <span style={{ fontSize: 12, color: 'var(--ink-mute)', fontStyle: 'italic' }}>
-                        No facilities exist yet.
-                      </span>
-                    ) : (
-                      facilities.map((f) => {
-                        const checked = picked.has(f.id)
-                        return (
-                          <label
-                            key={f.id}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '6px 8px',
-                              border: `1px solid ${checked ? 'var(--accent)' : 'var(--hairline)'}`,
-                              background: checked ? 'rgba(20,184,166,0.08)' : 'transparent',
-                              borderRadius: 6,
-                              fontSize: 12,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePicked(f.id)}
-                            />
-                            <span
-                              style={{
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                              title={f.name}
-                            >
-                              {f.name}
-                            </span>
-                          </label>
-                        )
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            </label>
+          <div className="mm-foot-actions">
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
+              {tab === 'permissions' && !dirty ? 'Done' : 'Cancel'}
+            </button>
+            {tab !== 'permissions' && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleSave()}
+                disabled={saving || !dirty || (scope === 'specific' && picked.size === 0)}
+              >
+                {saving ? 'Saving…' : 'Save changes'}
+              </button>
+            )}
           </div>
-        </div>
-
-        {/* Per-user permission overrides — independent auto-save section. */}
-        <MemberPermissionsEditor member={member} />
-
-        {err && (
-          <div
-            style={{
-              padding: 10,
-              background: 'rgba(220,38,38,0.1)',
-              border: '1px solid var(--danger, #c44)',
-              color: 'var(--danger, #c44)',
-              borderRadius: 8,
-              fontSize: 13,
-            }}
-          >
-            {err}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void handleSave()}
-            disabled={saving || (scope === 'specific' && picked.size === 0)}
-            style={{
-              background: 'var(--accent, #14b8a6)',
-              color: 'white',
-              border: 'none',
-              padding: '6px 14px',
-              borderRadius: 8,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: saving ? 'not-allowed' : 'pointer',
-              opacity: saving ? 0.6 : 1,
-            }}
-          >
-            {saving ? 'Saving…' : 'Save changes'}
-          </button>
         </div>
       </div>
     </div>
