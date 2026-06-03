@@ -159,6 +159,25 @@ def dispatch_vob_status_change_notifications(
     vob_id = vob.id
     extra = {"lead_id": lead_id, "vob_id": vob_id, "vob_status": new_status}
 
+    # Resolve manager ids once so we can dedup the assigned-rep ping
+    # against admin/owner members (they'll already be hit by notify_managers).
+    manager_ids: set = set()
+    try:
+        manager_ids = {
+            row.user_id
+            for row in db.query(OrganizationMember.user_id)
+            .filter(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.status == "active",
+                OrganizationMember.role.in_(["admin", "owner"]),
+            )
+            .all()
+        }
+    except Exception as mgr_lookup_err:
+        logger.warning(f"VOB notif: manager lookup failed for org {org_id}: {mgr_lookup_err}")
+
+    assigned_user = getattr(lead, "assigned_to_user_id", None) if lead else None
+
     try:
         if new_status == VOB_STATUS_SENT:
             # Notify all org billers (falls back to managers if none exist).
@@ -170,6 +189,7 @@ def dispatch_vob_status_change_notifications(
                 title=f"VOB Request Assigned: {lead_name}",
                 message=f"New VOB request for {lead_name}{facility_suffix}",
                 extra_data=extra,
+                force_email=True,
             )
 
         elif new_status == VOB_STATUS_IN_PROGRESS:
@@ -178,54 +198,137 @@ def dispatch_vob_status_change_notifications(
                 title=f"VOB In Progress: {lead_name}",
                 message=f"Biller has started working on VOB for {lead_name}{facility_suffix}",
                 extra_data=extra,
+                force_email=True,
             )
 
         elif new_status == VOB_STATUS_PENDING_APPROVAL:
+            title = f"VOB Ready for Approval: {lead_name}"
+            message = f"VOB for {lead_name}{facility_suffix} is ready for manager review"
             notify_managers(
                 db, org_id, "vob_pending_approval",
-                title=f"VOB Ready for Approval: {lead_name}",
-                message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
-                extra_data=extra,
+                title=title, message=message, extra_data=extra,
+                force_email=True,
             )
-            assigned_user = getattr(lead, "assigned_to_user_id", None) if lead else None
-            if assigned_user:
-                manager_ids = {
-                    m.user_id
-                    for m in db.query(OrganizationMember.user_id)
-                    .filter(
-                        OrganizationMember.organization_id == org_id,
-                        OrganizationMember.status == "active",
-                        OrganizationMember.role.in_(["admin", "owner"]),
-                    )
-                    .all()
-                }
-                if assigned_user not in manager_ids:
-                    notify_crm_event(
-                        db, org_id, "vob_pending_approval", assigned_user,
-                        title=f"VOB Ready for Approval: {lead_name}",
-                        message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
-                        extra_data=extra,
-                    )
+            if assigned_user and assigned_user not in manager_ids:
+                notify_crm_event(
+                    db, org_id, "vob_pending_approval", assigned_user,
+                    title=title, message=message, extra_data=extra,
+                )
 
         elif new_status in (VOB_STATUS_APPROVED, VOB_STATUS_APPROVED_WITH_FUNDS):
-            target = getattr(lead, "assigned_to_user_id", None) if lead else None
-            if target:
-                label = "Approved with Funds" if new_status == VOB_STATUS_APPROVED_WITH_FUNDS else "Approved"
+            label = "Approved with Funds" if new_status == VOB_STATUS_APPROVED_WITH_FUNDS else "Approved"
+            title = f"VOB {label}: {lead_name}"
+            message = f"VOB for {lead_name}{facility_suffix} has been {label.lower()}"
+            notify_managers(
+                db, org_id, "vob_approved",
+                title=title, message=message, extra_data=extra,
+                force_email=True,
+            )
+            if assigned_user and assigned_user not in manager_ids:
                 notify_crm_event(
-                    db, org_id, "vob_approved", target,
-                    title=f"VOB {label}: {lead_name}",
-                    message=f"VOB for {lead_name}{facility_suffix} has been {label.lower()}",
-                    extra_data=extra,
+                    db, org_id, "vob_approved", assigned_user,
+                    title=title, message=message, extra_data=extra,
                 )
 
         elif new_status == VOB_STATUS_DENIED:
-            target = getattr(lead, "assigned_to_user_id", None) if lead else None
-            if target:
+            title = f"VOB Denied: {lead_name}"
+            message = f"VOB for {lead_name}{facility_suffix} has been denied"
+            notify_managers(
+                db, org_id, "vob_denied",
+                title=title, message=message, extra_data=extra,
+                force_email=True,
+            )
+            if assigned_user and assigned_user not in manager_ids:
                 notify_crm_event(
-                    db, org_id, "vob_denied", target,
-                    title=f"VOB Denied: {lead_name}",
-                    message=f"VOB for {lead_name}{facility_suffix} has been denied",
-                    extra_data=extra,
+                    db, org_id, "vob_denied", assigned_user,
+                    title=title, message=message, extra_data=extra,
                 )
+
+        elif new_status == VOB_STATUS_EXPIRED:
+            # Managers-only per product spec — the rep doesn't need a ping for
+            # an expired/aged-out VOB, the manager decides whether to re-run.
+            notify_managers(
+                db, org_id, "vob_expired",
+                title=f"VOB Expired: {lead_name}",
+                message=f"VOB for {lead_name}{facility_suffix} has expired",
+                extra_data=extra,
+                force_email=True,
+            )
     except Exception as e:
         logger.warning(f"VOB notification dispatch failed: {e}")
+
+    # Facility inbox — fires for EVERY VOB status transition.
+    _send_facility_vob_email(db, lead, vob, old_status, new_status, org_id)
+
+
+_VOB_STATUS_LABELS = {
+    VOB_STATUS_SENT: "Sent",
+    VOB_STATUS_IN_PROGRESS: "In Progress",
+    VOB_STATUS_PENDING_APPROVAL: "Pending Approval",
+    VOB_STATUS_APPROVED: "Approved",
+    VOB_STATUS_APPROVED_WITH_FUNDS: "Approved with Funds",
+    VOB_STATUS_DENIED: "Denied",
+    VOB_STATUS_EXPIRED: "Expired",
+}
+
+
+def _send_facility_vob_email(db, lead, vob, old_status: Optional[str], new_status: str, org_id: str) -> None:
+    """Send a VOB status update to the facility's contact inbox.
+
+    Routes to the per-facility entry in org.settings.crm.facility_contact_emails
+    when configured, otherwise falls back to crm.facility_contact_email. Skips
+    silently if neither is set. Non-blocking — never raises.
+    """
+    try:
+        from app.models.sqlalchemy_models import Organization
+        from app.services.crm_email_template_service import _resolve_facility_contact_email
+        from app.services.email_service import email_service
+        from app.core.config import settings
+
+        if not org_id:
+            return
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if not org:
+            return
+        org_settings = (org.settings or {}) if org else {}
+        facility_name = getattr(lead, "facility_name", None) if lead is not None else None
+        recipient = _resolve_facility_contact_email(org_settings, facility_name)
+        if not recipient:
+            logger.debug(
+                f"VOB facility email: no facility_contact_email configured for org {org_id} "
+                f"(facility={facility_name}) — skipping {new_status} notification"
+            )
+            return
+
+        lead_id = getattr(lead, "id", None) if lead is not None else None
+        lead_name = (getattr(lead, "contact_name", None) if lead is not None else None) or f"Prospect #{lead_id}"
+        facility_suffix = f" — {facility_name}" if facility_name else ""
+        status_label = _VOB_STATUS_LABELS.get(new_status, new_status.replace("_", " ").title())
+
+        base = (settings.FRONTEND_URL or "https://www.clarionlabs.ai").rstrip("/")
+        link = f"{base}/saas/crm/vob-dashboard?vob={vob.id}" if getattr(vob, "id", None) else f"{base}/saas/crm/vob-dashboard"
+
+        subject = f"VOB {status_label}: {lead_name}{facility_suffix}"
+        body_html = (
+            f"<p>The VOB for <strong>{lead_name}</strong>"
+            f"{(' at <strong>' + facility_name + '</strong>') if facility_name else ''}"
+            f" has changed status to <strong>{status_label}</strong>.</p>"
+            f"<p><a href=\"{link}\">View VOB in the CRM</a></p>"
+            f"<hr/><p style=\"font-size:11px;color:#999\">Sent via ClarionLabs CRM</p>"
+        )
+        body_text = (
+            f"VOB for {lead_name}{facility_suffix} is now {status_label}.\n"
+            f"View: {link}"
+        )
+
+        email_service.send_email(
+            to_email=recipient,
+            subject=subject,
+            body_html=body_html,
+            body_text=body_text,
+            template_name=f"vob_status_{new_status}",
+            organization_id=org_id,
+        )
+        logger.info(f"Facility VOB email sent to {recipient} for vob {getattr(vob, 'id', '?')}: {new_status}")
+    except Exception as e:
+        logger.warning(f"Facility VOB email failed for vob {getattr(vob, 'id', '?')}: {e}")

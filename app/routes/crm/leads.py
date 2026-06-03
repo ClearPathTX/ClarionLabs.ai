@@ -1567,12 +1567,27 @@ async def update_lead_status(
             lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
 
             # Status change notification
-            if update_data.status is not None and lead.assigned_to_user_id:
-                notify_crm_event(
-                    db, org_id, "status_changed", lead.assigned_to_user_id,
-                    title=f"Prospect Status Changed",
-                    message=f"{lead_name} status changed to {update_data.status}",
-                    extra_data={"lead_id": lead.id, "new_status": update_data.status},
+            if update_data.status is not None:
+                _status_title = "Prospect Status Changed"
+                _status_message = f"{lead_name} status changed to {update_data.status}"
+                _status_extra = {"lead_id": lead.id, "new_status": update_data.status}
+                # Assigned rep — respects their pref (default: in-app only).
+                if lead.assigned_to_user_id:
+                    notify_crm_event(
+                        db, org_id, "status_changed", lead.assigned_to_user_id,
+                        title=_status_title,
+                        message=_status_message,
+                        extra_data=_status_extra,
+                    )
+                # Managers — always emailed, regardless of their per-user pref,
+                # because they're recipients by virtue of role.
+                from app.services.crm_notification_service import notify_managers
+                notify_managers(
+                    db, org_id, "status_changed",
+                    title=_status_title,
+                    message=_status_message,
+                    extra_data=_status_extra,
+                    force_email=True,
                 )
 
             # Admit trigger — send welcome letter + admin alert emails
