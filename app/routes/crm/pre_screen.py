@@ -694,19 +694,44 @@ async def clear_pre_screen(
     )
     db.add(note)
 
-    # Notify the closer / assigned user
-    target_user = lead.assigned_to_user_id or lead.closer_user_id
-    if target_user:
-        try:
-            from app.services.crm_notification_service import notify_crm_event
-            notify_crm_event(
-                db, org_id, "clinical_cleared", target_user,
-                title="Pre-Screen Cleared",
-                message=f"Clinical cleared pre-screen for {lead.contact_name or f'Lead #{lead.id}'}",
-                extra_data={"lead_id": lead_id, "prescreen_id": ps.id},
-            )
-        except Exception as e:
-            logger.warning(f"Clinical cleared notification failed: {e}")
+    # Notify admins (force_email so they always see the approval) and the
+    # closer / assigned user (so the rep working the lead can act on it).
+    # Dedup so an admin who's also the assigned rep doesn't get two copies.
+    try:
+        from app.services.crm_notification_service import notify_crm_event, notify_managers
+        from app.models.sqlalchemy_models import OrganizationMember as _OM
+        lead_name_clr = lead.contact_name or f"Lead #{lead.id}"
+        clr_title = "Pre-Screen Cleared"
+        clr_message = f"Clinical cleared pre-screen for {lead_name_clr}"
+        clr_extra = {"lead_id": lead_id, "prescreen_id": ps.id}
+
+        notify_managers(
+            db, org_id, "clinical_cleared",
+            title=clr_title,
+            message=clr_message,
+            extra_data=clr_extra,
+            force_email=True,
+        )
+
+        target_user = lead.assigned_to_user_id or lead.closer_user_id
+        if target_user:
+            manager_ids = {
+                row.user_id
+                for row in db.query(_OM.user_id).filter(
+                    _OM.organization_id == org_id,
+                    _OM.status == "active",
+                    _OM.role.in_(["admin", "owner"]),
+                ).all()
+            }
+            if target_user not in manager_ids:
+                notify_crm_event(
+                    db, org_id, "clinical_cleared", target_user,
+                    title=clr_title,
+                    message=clr_message,
+                    extra_data=clr_extra,
+                )
+    except Exception as e:
+        logger.warning(f"Clinical cleared notification failed: {e}")
 
     log_audit(db, org_id, user.id if user else None,
               ACTION_UPDATE, "pre_screen", resource_id=ps.id,
