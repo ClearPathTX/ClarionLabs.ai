@@ -1946,8 +1946,30 @@ async def refer_out_lead(
     except Exception as e:
         logger.warning(f"Refer-out notification failed: {e}")
 
-    # Send referral email with patient summary PDF if recipient provided
-    if data.recipient_email:
+    # Send referral email — always notify Business Development if the org
+    # has a BD address configured (Settings → CRM → Business Development
+    # Email), plus the optional user-entered recipient (the receiving
+    # facility's contact). BD gets the same patient-summary PDF for
+    # tracking; receiving facility gets it for the handoff.
+    bd_email = None
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if org and org.settings:
+            crm_settings = (org.settings or {}).get("crm", {}) or {}
+            bd_email = (crm_settings.get("business_development_email") or "").strip() or None
+    except Exception as e:
+        logger.warning(f"Refer-out: failed to look up org BD email: {e}")
+
+    email_recipients: list[str] = []
+    if bd_email:
+        email_recipients.append(bd_email)
+    if data.recipient_email and data.recipient_email.strip():
+        rcpt = data.recipient_email.strip()
+        # Avoid duplicate when user typed the BD address into the modal.
+        if rcpt.lower() != (bd_email or "").lower():
+            email_recipients.append(rcpt)
+
+    if email_recipients:
         try:
             import asyncio
             from app.services.vob_pdf_service import vob_pdf_service
@@ -1958,14 +1980,21 @@ async def refer_out_lead(
             referral_org = data.referral_org
             reason = data.reason
             note_text = data.note
-            recipient = data.recipient_email
 
-            def _send_refer_out_email():
+            def _send_refer_out_email(recipient: str, is_bd: bool):
                 pdf_bytes = vob_pdf_service.generate_patient_summary_pdf(lead)
+                subject_prefix = "[BD Notification] " if is_bd else ""
+                bd_intro = (
+                    "<p><em>Business Development copy — for tracking. The receiving "
+                    "facility has been notified separately if a recipient was "
+                    "provided.</em></p>"
+                    if is_bd else ""
+                )
                 email_service.send_email_with_attachment(
                     to_email=recipient,
-                    subject=f"Patient Referral: {patient_name} — from {user_name}",
+                    subject=f"{subject_prefix}Patient Referral: {patient_name} — from {user_name}",
                     body_html=(
+                        f"{bd_intro}"
                         f"<p>{user_name} has referred <strong>{patient_name}</strong> "
                         f"to <strong>{referral_org}</strong>.</p>"
                         f"{'<p><strong>Reason:</strong> ' + reason + '</p>' if reason else ''}"
@@ -1978,10 +2007,18 @@ async def refer_out_lead(
                 )
 
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, _send_refer_out_email)
-            logger.info(f"Refer-out email sent to {recipient} for lead {lead_id}")
+            for rcpt in email_recipients:
+                is_bd = (rcpt == bd_email)
+                # Each send goes to the same executor — they serialize, which
+                # is fine for a 2-recipient list. Catch per-recipient so one
+                # bounced address doesn't block the other.
+                try:
+                    await loop.run_in_executor(None, _send_refer_out_email, rcpt, is_bd)
+                    logger.info(f"Refer-out email sent to {rcpt}{' (BD)' if is_bd else ''} for lead {lead_id}")
+                except Exception as send_err:
+                    logger.warning(f"Refer-out email to {rcpt} failed: {send_err}")
         except Exception as e:
-            logger.warning(f"Refer-out email failed: {e}")
+            logger.warning(f"Refer-out email setup failed: {e}")
 
     db.commit()
 

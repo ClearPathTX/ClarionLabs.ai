@@ -349,6 +349,10 @@ async def get_crm_config(
         "skip_prospect_stage": crm_settings.get("skip_prospect_stage", False),
         "disable_lead_delete": crm_settings.get("disable_lead_delete", False),
         "facility_contact_email": crm_settings.get("facility_contact_email", ""),
+        # Business Development inbox — emailed automatically on every
+        # Refer Out so BD can track outgoing referrals without depending
+        # on the rep to remember to cc them.
+        "business_development_email": crm_settings.get("business_development_email", ""),
         "quarterly_admit_target": crm_settings.get("quarterly_admit_target", 18),
         "user_role": role,
     }
