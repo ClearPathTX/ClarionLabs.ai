@@ -115,20 +115,53 @@ async def get_facility_context(
     elif user.default_facility_id:
         target_facility_id = str(user.default_facility_id)
 
-    # No facility selected → return org-level context. Downstream code
-    # already handles facility_id=None (post-Epic 12 read paths use it
-    # as the "all of org" sentinel). Org admins/owners get implicit
-    # ADMIN role; everyone else gets VIEWER.
+    # No facility selected. The handling DIVERGES by privilege, because
+    # downstream read paths treat facility_id=None as the literal "no
+    # WHERE filter = all of org" sentinel — which is only safe for users
+    # entitled to the whole org.
+    #
+    #   - Org admins / platform admins → org-level context (facility_id=
+    #     None). They legitimately see every facility's data aggregated.
+    #
+    #   - Facility-scoped (non-admin) users → facility_id=None would leak
+    #     cross-facility data they have no access to. Instead resolve from
+    #     their assignments:
+    #       * exactly one assignment → auto-select it (the single-facility
+    #         convenience; no picker is ever shown to these users);
+    #       * more than one → 400, forcing an explicit X-Facility-Id. We
+    #         can't return None (= whole org) and there's no "aggregate of
+    #         my facilities" semantic in the read paths yet;
+    #       * zero → 403, no facility access at all.
     if not target_facility_id:
-        _current_facility_id.set(None)
-        activate_facility_session(db, None)
-        return FacilityContext(
-            facility=None,
-            role=FacilityAccessRole.ADMIN if is_org_admin else FacilityAccessRole.REP,
-            user=user,
-            facility_id=None,
-            tenant=tenant,
+        if is_org_admin or tenant.is_platform_admin:
+            _current_facility_id.set(None)
+            activate_facility_session(db, None)
+            return FacilityContext(
+                facility=None,
+                role=FacilityAccessRole.ADMIN,
+                user=user,
+                facility_id=None,
+                tenant=tenant,
+            )
+
+        assignments = (
+            db.query(UserFacilityAssignment)
+            .filter(UserFacilityAssignment.user_id == user.id)
+            .all()
         )
+        if not assignments:
+            raise HTTPException(
+                status_code=403,
+                detail="No facility access",
+            )
+        if len(assignments) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Select a facility (X-Facility-Id header required)",
+            )
+        # Exactly one assignment — fall through to validate + resolve it
+        # below as if it had been sent in the header.
+        target_facility_id = str(assignments[0].facility_id)
 
     # --- Validate facility exists + belongs to user's org ---
     facility = (

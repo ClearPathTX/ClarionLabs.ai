@@ -48,11 +48,13 @@ def _mock_facility(facility_id: str = "fac-1", organization_id: str = "org-1", n
     return f
 
 
-def _mock_db_returning(facility=None, assignment=None, default_facility=None):
+def _mock_db_returning(facility=None, assignment=None, default_facility=None, assignments=None):
     """Build a MagicMock db.query(...).filter(...).first() chain.
 
     `facility` is returned for facility lookups by id.
-    `assignment` is returned for user_facility_assignments lookups.
+    `assignment` is returned for user_facility_assignments .first() lookups.
+    `assignments` (list) is returned for user_facility_assignments .all()
+    lookups — the no-header non-admin resolution path. Defaults to [].
     `default_facility` is returned when the code queries for is_default=true.
     """
     db = MagicMock()
@@ -75,6 +77,7 @@ def _mock_db_returning(facility=None, assignment=None, default_facility=None):
                 inner.filter.return_value = inner  # chain
             elif model_cls is UserFacilityAssignment:
                 inner.first.return_value = assignment
+                inner.all.return_value = assignments or []
                 inner.filter.return_value = inner
             else:
                 inner.first.return_value = None
@@ -136,6 +139,71 @@ class TestAllFacilitiesSentinel:
         assert "All-facilities" in str(exc.value.detail)
 
 
+class TestNoHeaderResolution:
+    """No X-Facility-Id header — privilege-divergent resolution.
+
+    Regression coverage for the cross-facility leak: a no-header request
+    must NOT return facility_id=None (= whole org) for non-admin users.
+    """
+
+    def test_org_admin_no_header_gets_org_level(self):
+        tenant = _mock_tenant(role="admin")
+        db = _mock_db_returning()
+        ctx = asyncio.run(get_facility_context(
+            request=MagicMock(), tenant=tenant, db=db, x_facility_id=None,
+        ))
+        assert ctx.facility is None
+        assert ctx.facility_id is None
+        assert ctx.role == FacilityAccessRole.ADMIN
+
+    def test_platform_admin_no_header_gets_org_level(self):
+        tenant = _mock_tenant(role="rep", is_platform_admin=True)
+        db = _mock_db_returning()
+        ctx = asyncio.run(get_facility_context(
+            request=MagicMock(), tenant=tenant, db=db, x_facility_id=None,
+        ))
+        assert ctx.facility_id is None
+        assert ctx.role == FacilityAccessRole.ADMIN
+
+    def test_non_admin_no_header_no_assignments_denied(self):
+        tenant = _mock_tenant(role="rep")
+        db = _mock_db_returning(assignments=[])
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(get_facility_context(
+                request=MagicMock(), tenant=tenant, db=db, x_facility_id=None,
+            ))
+        assert exc.value.status_code == 403
+        assert "No facility access" in str(exc.value.detail)
+
+    def test_non_admin_no_header_multi_assignment_requires_selection(self):
+        tenant = _mock_tenant(role="rep")
+        db = _mock_db_returning(
+            assignments=[MagicMock(facility_id="fac-1"), MagicMock(facility_id="fac-2")],
+        )
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(get_facility_context(
+                request=MagicMock(), tenant=tenant, db=db, x_facility_id=None,
+            ))
+        assert exc.value.status_code == 400
+        assert "Select a facility" in str(exc.value.detail)
+
+    def test_non_admin_no_header_single_assignment_auto_selects(self):
+        tenant = _mock_tenant(role="rep")
+        facility = _mock_facility(facility_id="fac-1")
+        # The single assignment falls through to the by-id facility lookup +
+        # role resolution. `assignment` is the .first() row for the role check.
+        db = _mock_db_returning(
+            facility=facility,
+            assignment=MagicMock(role="rep", id="a1"),
+            assignments=[MagicMock(facility_id="fac-1")],
+        )
+        ctx = asyncio.run(get_facility_context(
+            request=MagicMock(), tenant=tenant, db=db, x_facility_id=None,
+        ))
+        assert ctx.facility_id == "fac-1"
+        assert ctx.facility is facility
+
+
 class TestRequireFacilityRole:
     """The role-floor enforcement factory."""
 
@@ -144,7 +212,7 @@ class TestRequireFacilityRole:
         # actual sync invocation just calls it with ctx as the dep value.
         return asyncio.run(guard(ctx=ctx))
 
-    def test_admin_satisfies_editor_requirement(self):
+    def test_admin_satisfies_manager_requirement(self):
         ctx = FacilityContext(
             facility=_mock_facility(),
             role=FacilityAccessRole.ADMIN,
@@ -152,32 +220,32 @@ class TestRequireFacilityRole:
             facility_id="fac-1",
             tenant=_mock_tenant(),
         )
-        guard = require_facility_role(FacilityAccessRole.EDITOR)
+        guard = require_facility_role(FacilityAccessRole.MANAGER)
         result = self._call_guard(guard, ctx)
         assert result is ctx
 
-    def test_viewer_denied_editor_requirement(self):
+    def test_rep_denied_manager_requirement(self):
         ctx = FacilityContext(
             facility=_mock_facility(),
-            role=FacilityAccessRole.VIEWER,
+            role=FacilityAccessRole.REP,
             user=MagicMock(),
             facility_id="fac-1",
             tenant=_mock_tenant(),
         )
-        guard = require_facility_role(FacilityAccessRole.EDITOR)
+        guard = require_facility_role(FacilityAccessRole.MANAGER)
         with pytest.raises(HTTPException) as exc:
             self._call_guard(guard, ctx)
         assert exc.value.status_code == 403
-        assert "editor" in str(exc.value.detail).lower()
+        assert "manager" in str(exc.value.detail).lower()
 
-    def test_editor_satisfies_viewer_requirement(self):
+    def test_manager_satisfies_rep_requirement(self):
         ctx = FacilityContext(
             facility=_mock_facility(),
-            role=FacilityAccessRole.EDITOR,
+            role=FacilityAccessRole.MANAGER,
             user=MagicMock(),
             facility_id="fac-1",
             tenant=_mock_tenant(),
         )
-        guard = require_facility_role(FacilityAccessRole.VIEWER)
+        guard = require_facility_role(FacilityAccessRole.REP)
         result = self._call_guard(guard, ctx)
         assert result is ctx
