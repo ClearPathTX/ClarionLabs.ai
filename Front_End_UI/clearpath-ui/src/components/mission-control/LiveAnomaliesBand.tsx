@@ -1,6 +1,7 @@
 import { AlertOctagon, AlertTriangle, Info } from 'lucide-react'
 
 import type { AnomalySeverity, LiveAnomaly } from '../../services/commandCenterApi'
+import { FacilityPill } from './FacilityPill'
 
 const SEV_LABEL: Record<AnomalySeverity, string> = {
   critical: 'Critical',
@@ -61,6 +62,7 @@ export function LiveAnomaliesBand({ anomalies, onSelect }: LiveAnomaliesBandProp
               </span>
               <span className="pulse-anomalies-title-text">{a.title}</span>
               <span className="pulse-anomalies-meta">
+                <FacilityPill facility={a.facility} />
                 <span className="pulse-anomalies-ago">{formatAgo(a.created_at)}</span>
                 <span className="pulse-anomalies-arrow" aria-hidden>→</span>
               </span>

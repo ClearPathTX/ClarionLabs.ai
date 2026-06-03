@@ -139,6 +139,8 @@ export interface AdsInsight {
   title: string
   body: string
   severity: BriefSeverity      // shares the brief palette: info | watch | urgent
+  /** Facility this insight is for (Today's Signal preview), or null. */
+  facility?: FacilityScope | null
 }
 
 /** Mirrors the synth_report_takeaways.recommended_actions JSONB shape.
@@ -150,6 +152,8 @@ export interface AdsRecommendedAction {
   action: string               // verb-led action sentence
   impact: string               // expected impact
   timeline: string             // e.g. "This week", "Today"
+  /** Facility this action is for (Today's Signal preview), or null. */
+  facility?: FacilityScope | null
 }
 
 /** Hero report-type label. `merged` is used when we couldn't find a
@@ -159,6 +163,7 @@ export type AdsInsightsReportType =
   | 'merged'
   | 'google_ads'
   | 'meta_ads'
+  | 'signal'    // top-N per-facility Pulse preview (items carry `facility`)
 
 export interface AdsInsightsResponse {
   state: 'ready' | 'empty'
@@ -181,6 +186,9 @@ export interface AdsInsightsResponse {
    *  org-aggregate even when a facility is selected. The frontend uses
    *  it to render a "viewing facility: X" affordance, not to filter. */
   facility_scope?: FacilityScope | null
+  /** The org's active facilities [{id,name}] for the facility filter
+   *  (empty = org-level-only org → no pills). */
+  facilities?: FacilityScope[]
 }
 
 // ---------------------------------------------------------------------------
@@ -205,6 +213,12 @@ export interface ModuleBrief {
   related_module_path: string | null
   headline_metric: HeadlineMetric | null
   generated_at: string | null
+  /** Module slug this brief is for (present on items in the `briefs[]`
+   *  array; the per-module map keys already encode it). */
+  module?: ModuleBriefSlug
+  /** Facility this brief belongs to, or null for org-level/unattributed.
+   *  Drives the per-item facility pill in the Pulse breakdown. */
+  facility?: FacilityScope | null
 }
 
 /** Map keyed by module slug. Every key is always present; null = no brief.
@@ -221,6 +235,13 @@ export type ModuleBriefsResponse = Record<ModuleBriefSlug, ModuleBrief | null>
  *  `Record<ModuleBriefSlug, ModuleBrief | null>` consumers. */
 export type ModuleBriefsPayload = ModuleBriefsResponse & {
   facility_scope?: FacilityScope | null
+  /** Flat list of EVERY fresh brief, each tagged with its `facility`. The
+   *  per-module map keys above keep the freshest-per-module brief for the
+   *  launcher cards; this array drives the per-facility Pulse breakdown. */
+  briefs?: ModuleBrief[]
+  /** The org's active facilities [{id,name}] — populates the facility filter
+   *  and signals whether the org is faceted (empty = org-level-only). */
+  facilities?: FacilityScope[]
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +272,8 @@ export interface LiveAnomaly {
   confidence: number | null
   suggested_investigation: string | null
   seed_prompt: string | null
+  /** Facility this anomaly fired for, or null for org-level/unattributed. */
+  facility?: FacilityScope | null
 }
 
 export interface LiveAnomaliesResponse {
@@ -259,6 +282,9 @@ export interface LiveAnomaliesResponse {
    *  the anomalies list has been narrowed to entities (campaigns /
    *  accounts) inside the facility's scope. */
   facility_scope?: FacilityScope | null
+  /** The org's active facilities [{id,name}] for the facility filter
+   *  (empty = org-level-only org → no pills/filter). */
+  facilities?: FacilityScope[]
 }
 
 // ---------------------------------------------------------------------------

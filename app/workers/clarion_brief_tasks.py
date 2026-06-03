@@ -25,9 +25,12 @@ clarion_briefs).
 The per-facility snapshot uses `FacilityResolver.warm_for_org` once per
 org to derive the campaign-id / account-id scope for each (facility,
 platform), then narrows the Meta / Google rollups to those campaigns
-or accounts. CTM has no facility filter today (call_level_data already
-carries a facility_id column but the daily rollup is org-wide for now —
-TODO once the CTM ingest writes facility_id consistently).
+or accounts. CTM IS facility-scoped: `_ctm_snapshot` narrows call_level_data
+by `tracking_number = ANY(resolver.get_facility_tracking_numbers(facility))`,
+so each facility's CTM brief reflects only its routed tracking numbers (a
+facility with no tracking numbers yields no CTM brief). The source of truth
+is the (formatted phone) → facility mapping in FacilityResolver, not a
+facility_id column on call_level_data.
 
 Single-facility orgs are unaffected: one facility ⇒ one brief per module
 per org per day, identical content to the pre-3.5 behavior.

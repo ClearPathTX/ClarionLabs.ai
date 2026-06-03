@@ -1,5 +1,6 @@
 import { McIcon } from './McIcon'
 import { ClarionMark } from '../brand/ClarionMark'
+import { FacilityPill } from './FacilityPill'
 import type {
   AdsInsight,
   AdsInsightsResponse,
@@ -293,6 +294,7 @@ export function McAdsInsights({
                 <span className="mc-signal-feature-eyebrow">
                   Top insight · {SEVERITY_LABEL[(featuredInsight.severity || 'info') as BriefSeverity]}
                 </span>
+                <FacilityPill facility={featuredInsight.facility} />
                 <McIcon name="arrow-right" size={11} />
               </div>
               <h4 className="mc-signal-feature-title">{featuredInsight.title}</h4>
@@ -337,6 +339,7 @@ export function McAdsInsights({
                   Top action · {priorityPill(featuredAction.priority)}
                   {featuredAction.timeline ? ` · ${featuredAction.timeline}` : ''}
                 </span>
+                <FacilityPill facility={featuredAction.facility} />
                 <McIcon name="arrow-right" size={11} />
               </div>
               <div className="mc-signal-feature-title">{featuredAction.action}</div>

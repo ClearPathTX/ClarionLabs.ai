@@ -282,6 +282,47 @@ def _facility_scope(facility_ctx: FacilityContext | None) -> dict | None:
     }
 
 
+def _facility_name_map(db: Session, org_id: str) -> dict[str, str]:
+    """Return {facility_id: name} for the org's active facilities.
+
+    Used to attach a per-item facility pill ({id, name}) to briefs /
+    anomalies / Today's-Signal items when the org is faceted. One small
+    query per request; ids absent from the map (archived/legacy) resolve to
+    None so the caller can omit the pill.
+    """
+    try:
+        rows = db.execute(text("""
+            SELECT id, name FROM facilities
+            WHERE organization_id = :org AND is_active = true
+        """), {"org": org_id}).fetchall()
+        return {str(r[0]): r[1] for r in rows}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"facility name map failed for org {org_id}: {e}")
+        return {}
+
+
+def _facility_pill(facility_id, name_map: dict[str, str]) -> dict | None:
+    """Build a {id, name} pill from a row's facility_id + the name map, or
+    None for NULL-facility (org-level / unattributed) rows."""
+    if not facility_id:
+        return None
+    fid = str(facility_id)
+    name = name_map.get(fid)
+    if not name:
+        return None
+    return {"id": fid, "name": name}
+
+
+def _facility_roster(name_map: dict[str, str]) -> list[dict]:
+    """The org's active facilities as [{id, name}], sorted by name. Empty for
+    org-level-only orgs. The frontend uses this to populate the Pulse facility
+    filter and to decide whether to show per-item facility pills at all."""
+    return [
+        {"id": fid, "name": name}
+        for fid, name in sorted(name_map.items(), key=lambda kv: kv[1] or "")
+    ]
+
+
 def _empty_state_of_business(*, facility_ctx: FacilityContext | None = None) -> dict:
     """Empty-shell payload for orgs with no context resolved yet.
 
@@ -345,42 +386,121 @@ async def ads_insights(
         out["facility_scope"] = _facility_scope(facility_ctx)
         return out
 
-    # "All my facilities" (mine) scope — the ads-insights summary is a single
-    # AI takeaway per facility; there's no honest way to merge several into one,
-    # so ask the user to pick a single facility (same treatment as the
-    # state-of-business chips). Whole-org admins + single-facility users
-    # resolve normally below.
-    if facility_ctx is not None and facility_ctx.facility_ids:
-        out = _empty_ads_insights()
-        out["state"] = "scope_unsupported"
-        out["scope_message"] = (
-            "Select a single facility to see ads insights. "
-            "Combined insights across multiple facilities aren't available yet."
-        )
-        out["facility_scope"] = _facility_scope(facility_ctx)
-        return out
-
-    facility_id = facility_ctx.facility_id if facility_ctx else None
-
-    # Step 1: prefer combined.
-    combined = _latest_takeaway(db, org_id, "combined", facility_id)
-    if combined:
-        out = _shape_takeaway(combined, "combined")
-        out["facility_scope"] = _facility_scope(facility_ctx)
-        return out
-
-    # Step 2: merge google_ads + meta_ads if either exists.
-    google = _latest_takeaway(db, org_id, "google_ads", facility_id)
-    meta = _latest_takeaway(db, org_id, "meta_ads", facility_id)
-    if google or meta:
-        out = _merge_takeaways(google, meta)
-        out["facility_scope"] = _facility_scope(facility_ctx)
-        return out
-
-    # Step 3: nothing fresh.
-    out = _empty_ads_insights()
+    # "Today's Signal" is a TOP-N PREVIEW of Pulse: the highest-priority
+    # insights + actions across every facility the user can access, each tagged
+    # with its facility pill. This is NOT an org-aggregate narrative — it
+    # surfaces the real per-facility Pulse items so a multi-facility manager
+    # (or an admin on "all") sees the most urgent things and which facility
+    # each belongs to. The full breakdown lives in Pulse.
+    #
+    # Facility scope resolution:
+    #   - single facility   → that facility's takeaway (+ legacy NULL aggregate)
+    #   - "mine" (a list)    → each of the user's facilities' takeaways
+    #   - "all" (admin)      → every facility's takeaway (+ aggregate)
+    #   - org-level-only org → the single NULL-facility aggregate row (legacy)
+    name_map = _facility_name_map(db, org_id)
+    out = _build_signal_preview(db, org_id, facility_ctx, name_map)
     out["facility_scope"] = _facility_scope(facility_ctx)
+    out["facilities"] = _facility_roster(name_map)
     return out
+
+
+# Top-N caps for the Today's Signal preview. The full set lives in Pulse.
+_SIGNAL_MAX_INSIGHTS = 6
+_SIGNAL_MAX_ACTIONS = 6
+# Insight severity / action priority → rank (lower = more urgent). Tolerates the
+# raw worker vocabulary ("CRITICAL"/"HIGH") and the frontend palette
+# ("urgent"/"watch"/"info").
+_INSIGHT_SEV_RANK = {
+    "critical": 0, "urgent": 0, "high": 0,
+    "warning": 1, "watch": 1, "medium": 1, "moderate": 1,
+    "info": 2, "low": 2, "good": 2,
+}
+
+
+def _signal_rank(value) -> int:
+    """Map a severity/priority value (str or int) to a sort rank."""
+    if isinstance(value, (int, float)):
+        return int(value)  # action priority 1 = highest
+    if not value:
+        return 9
+    return _INSIGHT_SEV_RANK.get(str(value).strip().lower(), 5)
+
+
+def _build_signal_preview(
+    db: Session,
+    org_id: str,
+    facility_ctx: FacilityContext | None,
+    name_map: dict[str, str],
+) -> dict:
+    """Gather the freshest takeaway per accessible facility, tag each
+    insight/action with its facility pill, sort by severity/priority, and
+    return the top-N as the Today's Signal preview."""
+    # Resolve which facility ids to pull. None in the list = the org-aggregate
+    # row (org-level-only orgs, or legacy). For faceted scopes we pull each
+    # facility's own row.
+    if facility_ctx is None:
+        scope_facility_ids: list[str | None] = [None]
+    elif facility_ctx.facility_ids:
+        scope_facility_ids = list(facility_ctx.facility_ids)
+    elif facility_ctx.facility_id:
+        scope_facility_ids = [facility_ctx.facility_id]
+    else:
+        # Whole-org admin ("all") OR org-level-only. If the org is faceted,
+        # pull every facility's row; otherwise the NULL-aggregate row.
+        faceted_ids = [fid for fid in name_map.keys()]
+        scope_facility_ids = faceted_ids if faceted_ids else [None]
+
+    all_insights: list[dict] = []
+    all_actions: list[dict] = []
+    newest_generated_at = None
+    takeaway_id: int | None = None
+
+    for fid in scope_facility_ids:
+        # Prefer combined, else google+meta merged — same precedence as before,
+        # but per facility.
+        row = _latest_takeaway(db, org_id, "combined", fid)
+        report_type = "combined"
+        if row:
+            shaped = _shape_takeaway(row, "combined")
+        else:
+            g = _latest_takeaway(db, org_id, "google_ads", fid)
+            m = _latest_takeaway(db, org_id, "meta_ads", fid)
+            if not g and not m:
+                continue
+            shaped = _merge_takeaways(g, m)
+            report_type = "merged"
+        pill = _facility_pill(fid, name_map)
+        for ins in shaped.get("insights", []):
+            ins = {**ins, "facility": pill}
+            all_insights.append(ins)
+        for act in shaped.get("recommended_actions", []):
+            act = {**act, "facility": pill}
+            all_actions.append(act)
+        if takeaway_id is None and shaped.get("takeaway_id"):
+            takeaway_id = shaped["takeaway_id"]
+        ga = shaped.get("generated_at")
+        if ga and (newest_generated_at is None or ga > newest_generated_at):
+            newest_generated_at = ga
+
+    if not all_insights and not all_actions:
+        return _empty_ads_insights()
+
+    all_insights.sort(key=lambda it: _signal_rank(it.get("severity") or it.get("category")))
+    all_actions.sort(key=lambda it: _signal_rank(it.get("priority")))
+
+    return {
+        "state": "ready",
+        "report_type": "signal",
+        "generated_at": newest_generated_at,
+        "period_start": None,
+        "period_end": None,
+        "model_used": None,
+        "insights": all_insights[:_SIGNAL_MAX_INSIGHTS],
+        "recommended_actions": all_actions[:_SIGNAL_MAX_ACTIONS],
+        "takeaway_id": takeaway_id,
+        "takeaway_ids": {"google": None, "meta": None},
+    }
 
 
 def _latest_takeaway(db: Session, org_id: str, report_type: str, facility_id: str | None = None):
@@ -592,19 +712,23 @@ async def module_briefs(
         facility_ctx.facility_id,
         facility_ids=getattr(facility_ctx, "facility_ids", None),
     )
+    name_map = _facility_name_map(db, org_id)
 
-    # If multiple rows for the same module slip through (shouldn't happen
-    # given the partial unique index, but defend in depth), the first one
-    # wins because rows are sorted DESC.
+    # Per-module map (backward-compatible): the freshest brief per module,
+    # used by the launcher cards which only show one status per module. Rows
+    # are sorted generated_at DESC, so the first row per module wins.
     payload: dict[str, Any] = _empty_module_briefs()
+    # Flat list (Phase: per-facility breakdown): EVERY fresh brief, each tagged
+    # with its facility pill, so the Pulse view can render the full faceted
+    # breakdown instead of one arbitrary facility's brief per module.
+    briefs: list[dict[str, Any]] = []
     for row in rows:
         module = row[0]
         if module not in _BRIEF_MODULES:
             continue
-        if payload[module] is not None:
-            continue  # already populated with the freshest row
-        payload[module] = {
-            "id": row[8],  # exposed so the frontend can pass context_brief_id to the analyst
+        item = {
+            "id": row[8],  # context_brief_id for the analyst
+            "module": module,
             "severity": row[1],
             "headline": row[2],
             "body": row[3],
@@ -612,8 +736,14 @@ async def module_briefs(
             "related_module_path": row[5],
             "headline_metric": _coerce_headline_metric(row[6]),
             "generated_at": row[7].isoformat() if row[7] else None,
+            "facility": _facility_pill(row[9], name_map),
         }
+        briefs.append(item)
+        if payload[module] is None:
+            payload[module] = item  # freshest-per-module for the launcher cards
+    payload["briefs"] = briefs
     payload["facility_scope"] = _facility_scope(facility_ctx)
+    payload["facilities"] = _facility_roster(name_map)
     return payload
 
 
@@ -637,7 +767,8 @@ def _select_module_briefs(
     if facility_id is None and not facility_ids:
         return db.execute(text("""
             SELECT module, severity, headline, body, seed_question,
-                   related_module_path, headline_metric, generated_at, id
+                   related_module_path, headline_metric, generated_at, id,
+                   facility_id
             FROM clarion_briefs
             WHERE organization_id = :org
               AND module IS NOT NULL
@@ -647,7 +778,8 @@ def _select_module_briefs(
     if facility_ids:
         return db.execute(text("""
             SELECT module, severity, headline, body, seed_question,
-                   related_module_path, headline_metric, generated_at, id
+                   related_module_path, headline_metric, generated_at, id,
+                   facility_id
             FROM clarion_briefs
             WHERE organization_id = :org
               AND module IS NOT NULL
@@ -657,7 +789,8 @@ def _select_module_briefs(
         """), {"org": org_id, "facs": list(facility_ids)}).fetchall()
     return db.execute(text("""
         SELECT module, severity, headline, body, seed_question,
-               related_module_path, headline_metric, generated_at, id
+               related_module_path, headline_metric, generated_at, id,
+               facility_id
         FROM clarion_briefs
         WHERE organization_id = :org
           AND module IS NOT NULL
@@ -769,6 +902,7 @@ async def live_anomalies(
 
     severity_rank = {"critical": 0, "warning": 1, "info": 2}
     items: list[dict] = []
+    name_map = _facility_name_map(db, org_id)
 
     # Precompute the per-platform campaign whitelist when a facility is
     # active. None means "no filter" (all-facilities mode).
@@ -805,6 +939,7 @@ async def live_anomalies(
             "confidence": extra.get("confidence"),
             "suggested_investigation": extra.get("suggested_investigation"),
             "seed_prompt": extra.get("seed_prompt"),
+            "facility": _facility_pill(row_facility_id, name_map),
         })
 
     items.sort(key=lambda it: (
@@ -815,6 +950,7 @@ async def live_anomalies(
     return {
         "anomalies": items[:_ANOMALY_MAX_ROWS],
         "facility_scope": _facility_scope(facility_ctx),
+        "facilities": _facility_roster(name_map),
     }
 
 
