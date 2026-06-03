@@ -2004,17 +2004,38 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </button>
             </div>
 
-            {/* Create / Edit form */}
-            {(showNewPreScreen || editingPreScreen) && (
-              <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-5 space-y-3">
-                <p className="text-sm font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
-                <PreScreenForm form={preScreenForm} onChange={setPreScreenForm} />
-                <div className="flex gap-2 pt-2">
-                  <button onClick={editingPreScreen ? handleUpdatePS : handleCreatePS} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
-                  <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPSForm() }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+            {/* Create / Edit / View form */}
+            {(showNewPreScreen || editingPreScreen) && (() => {
+              const isReadOnly = editingPreScreen
+                ? (editingPreScreen.status === 'cleared' || editingPreScreen.status === 'rejected')
+                : false
+              const formTitle = !editingPreScreen
+                ? 'New Pre-Screen'
+                : isReadOnly
+                  ? `Pre-Screen Details (${editingPreScreen.status.replace('_', ' ')})`
+                  : 'Edit Pre-Screen'
+              return (
+                <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-5 space-y-3">
+                  <p className="text-sm font-semibold text-(--ink)">{formTitle}</p>
+                  {isReadOnly && (
+                    <p className="text-xs text-(--ink-soft) bg-(--surface-2) px-3 py-2 rounded-md border border-(--hairline)">
+                      This pre-screen is finalized. Showing the captured answers in read-only view.
+                    </p>
+                  )}
+                  <PreScreenForm form={preScreenForm} onChange={setPreScreenForm} />
+                  <div className="flex gap-2 pt-2">
+                    {!isReadOnly && (
+                      <button onClick={editingPreScreen ? handleUpdatePS : handleCreatePS} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">
+                        {editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}
+                      </button>
+                    )}
+                    <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPSForm() }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">
+                      {isReadOnly ? 'Close' : 'Cancel'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )
+            })()}
 
             {/* Submit for Clinical Review — admins are the reviewers, no picker needed. */}
             {sendToClinicalId && (
@@ -2048,10 +2069,17 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     <span className="text-[10px] text-(--ink-mute)">{new Date(ps.created_at).toLocaleDateString()}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    {ps.status !== 'cleared' && ps.status !== 'rejected' && (<>
-                      <button onClick={() => openEditPS(ps)} className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)" title="Edit"><Edit className="w-4 h-4" /></button>
+                    {/* Edit / View — always shown so cleared & rejected pre-screens
+                        remain inspectable. The form's Save button is hidden when
+                        the pre-screen is finalized, so this is read-only there. */}
+                    <button
+                      onClick={() => openEditPS(ps)}
+                      className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)"
+                      title={ps.status === 'cleared' || ps.status === 'rejected' ? 'View Details' : 'Edit'}
+                    ><Edit className="w-4 h-4" /></button>
+                    {ps.status !== 'cleared' && ps.status !== 'rejected' && (
                       <button onClick={() => setSendToClinicalId(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--warn) transition-colors rounded-md hover:bg-(--surface-3)" title="Send to Clinical"><UserPlus className="w-4 h-4" /></button>
-                    </>)}
+                    )}
                     {(ps.status === 'in_review' || ps.status === 'submitted') && isOrgAdmin && (
                       <button onClick={() => handleClearPS(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--ok) transition-colors rounded-md hover:bg-(--surface-3)" title="Mark Cleared"><CheckCircle2 className="w-4 h-4" /></button>
                     )}
