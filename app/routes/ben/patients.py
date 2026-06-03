@@ -15,6 +15,7 @@ from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from app.models.sqlalchemy_models import BenPatient, BenInsurancePolicy
+from app.services.ben_eligibility_routing import _ensure_ben_payer
 from app.core.pii_encryption import compute_pii_hash
 from app.core.pii_masking import mask_name
 from app.models.ben_schemas import (
@@ -244,6 +245,13 @@ async def create_policy(
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {policy.patient_id} not found")
 
+    # Guard the payer FK: ben_payers mirrors the Stedi directory (synced
+    # separately) — complete in prod, but a partial subset in fresh/local DBs. A
+    # payer_id not present there would FK-violate this insert and 500 the request
+    # (surfacing as "failed to fetch" in the UI). Idempotent stub insert; no-op
+    # when the row already exists. Same guard the eligibility/CRM-VOB paths use.
+    _ensure_ben_payer(db, policy.payer_id, policy.payer_name)
+
     db_policy = BenInsurancePolicy(
         id=str(uuid.uuid4()),
         organization_id=ctx.org_id,
@@ -326,6 +334,10 @@ async def update_policy(
     # Recompute member_id hash if changed
     if "member_id" in update_data:
         policy.member_id_hash = compute_pii_hash(update_data["member_id"], "default")
+
+    # Guard the payer FK when the payer is being changed (see create_policy).
+    if "payer_id" in update_data:
+        _ensure_ben_payer(db, policy.payer_id, policy.payer_name)
 
     policy.updated_at = datetime.utcnow()
     log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "BenInsurancePolicy",
