@@ -200,6 +200,12 @@ docker exec clearpath-backend python scripts/import_bcbs_prefix_reference.py \
 > more plan names now resolve to a specific Stedi id, so more reference rows import
 > with a direct-routing id rather than name-only. Run it **after** this branch's
 > code is deployed.
+>
+> The CSV is **baked into the image** (the Dockerfile `COPY`s it explicitly and
+> `.dockerignore` has a `!docs/ben/BCBS_ALPHA_PREFIX_MAPPING.csv` exception, since
+> `docs/` is otherwise excluded), so `/app/docs/ben/BCBS_ALPHA_PREFIX_MAPPING.csv`
+> exists inside the ECS one-off task. This is data-only — it does NOT auto-import;
+> you still run Step 3 explicitly.
 
 ### Step 4 — Verify
 ```bash
