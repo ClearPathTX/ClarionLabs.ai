@@ -2016,15 +2016,15 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             )}
 
-            {/* Send to Clinical — admins are the reviewers, no picker needed. */}
+            {/* Submit for Clinical Review — admins are the reviewers, no picker needed. */}
             {sendToClinicalId && (
-              <div className="rounded-xl border border-(--warn-line) bg-(--surface) p-4 space-y-3">
-                <p className="text-sm font-semibold text-(--warn)">Send for Clinical Review</p>
+              <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-4 space-y-3">
+                <p className="text-sm font-semibold text-(--ink)">Submit for Clinical Review</p>
                 <p className="text-xs text-(--ink-soft)">
-                  All admins will receive an email and in-app notification. Any admin can approve this pre-screen.
+                  All admins will be notified by email and in-app. Any admin can review and approve this pre-screen.
                 </p>
                 <div className="flex gap-2">
-                  <button onClick={handleSendToClinical} className="px-4 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-sm font-medium hover:bg-(--warn)/30 transition-colors">Send to Admins for Review</button>
+                  <button onClick={handleSendToClinical} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">Submit for Clinical Review</button>
                   <button onClick={() => setSendToClinicalId(null)} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
                 </div>
               </div>
