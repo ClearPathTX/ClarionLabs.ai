@@ -439,7 +439,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [editingPreScreen, setEditingPreScreen] = useState<PreScreenRecord | null>(null)
   const [preScreenForm, setPreScreenForm] = useState<Record<string, any>>({})
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
-  const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
 
 
   useEffect(() => {
@@ -1955,6 +1954,14 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         {activeTab === 'pre-screen' && (() => {
           const RISK_COLORS: Record<string, string> = { none: 'bg-gray-500/20 text-(--ink-soft)', low: 'bg-(--ok-soft) text-(--ok)', moderate: 'bg-(--warn-soft) text-(--warn)', high: 'bg-(--accent-2-soft) text-(--accent-2)' }
           const PS_STATUS_COLORS: Record<string, string> = { draft: 'bg-gray-500/20 text-(--ink-soft)', submitted: 'bg-(--accent-soft) text-(--accent)', in_review: 'bg-(--warn-soft) text-(--warn)', cleared: 'bg-(--ok-soft) text-(--ok)', rejected: 'bg-(--accent-2-soft) text-(--accent-2)' }
+          // Use the canonical org-membership role for the clinical-approver gate.
+          // authApi.isAdmin() uses the legacy User.role column which is unreliable
+          // for SaaS tenants (defaults to 'client'); membership.role is the
+          // capability axis. Backend enforces the same check via is_admin_user
+          // in clear_pre_screen — frontend just hides the button to avoid a
+          // silent 403 on click.
+          const _u = authApi.getUser() as { membership?: { role?: string } } | null
+          const isOrgAdmin = _u?.membership?.role === 'admin' || _u?.membership?.role === 'owner'
           const resetPSForm = () => setPreScreenForm({})
           const handleCreatePS = async () => {
             if (!leadId) return
@@ -1965,8 +1972,16 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             try { const ps = await crmApi.updateLeadPreScreen(Number(leadId), editingPreScreen.id, preScreenForm); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setEditingPreScreen(null); resetPSForm() } catch (e) { console.error('Pre-screen update failed:', e) }
           }
           const handleSendToClinical = async () => {
-            if (!leadId || !sendToClinicalId || !selectedClinicalUserId) return
-            try { const ps = await crmApi.sendPreScreenToClinical(Number(leadId), sendToClinicalId, selectedClinicalUserId); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setSendToClinicalId(null); setSelectedClinicalUserId(null) } catch (e) { console.error('Send-to-clinical failed:', e) }
+            // No reviewer picker — backend notifies all admins/owners. Any admin
+            // can then approve via "Mark Cleared".
+            if (!leadId || !sendToClinicalId) return
+            try {
+              const ps = await crmApi.sendPreScreenToClinical(Number(leadId), sendToClinicalId)
+              setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p))
+              setSendToClinicalId(null)
+            } catch (e) {
+              console.error('Send-to-clinical failed:', e)
+            }
           }
           const handleClearPS = async (id: string) => {
             if (!leadId) return
@@ -2001,18 +2016,16 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             )}
 
-            {/* Send to Clinical */}
+            {/* Send to Clinical — admins are the reviewers, no picker needed. */}
             {sendToClinicalId && (
               <div className="rounded-xl border border-(--warn-line) bg-(--surface) p-4 space-y-3">
-                <p className="text-sm font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
-                <select value={selectedClinicalUserId || ''} onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
-                  className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--warn-line)">
-                  <option value="">— Select team member —</option>
-                  {teamMembers.map(m => { const nm = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email; return <option key={m.user_id} value={String(m.user_id)}>{nm}</option> })}
-                </select>
+                <p className="text-sm font-semibold text-(--warn)">Send for Clinical Review</p>
+                <p className="text-xs text-(--ink-soft)">
+                  All admins will receive an email and in-app notification. Any admin can approve this pre-screen.
+                </p>
                 <div className="flex gap-2">
-                  <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-4 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-sm font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40">Send to Clinical</button>
-                  <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+                  <button onClick={handleSendToClinical} className="px-4 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-sm font-medium hover:bg-(--warn)/30 transition-colors">Send to Admins for Review</button>
+                  <button onClick={() => setSendToClinicalId(null)} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
                 </div>
               </div>
             )}
@@ -2039,7 +2052,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       <button onClick={() => openEditPS(ps)} className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)" title="Edit"><Edit className="w-4 h-4" /></button>
                       <button onClick={() => setSendToClinicalId(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--warn) transition-colors rounded-md hover:bg-(--surface-3)" title="Send to Clinical"><UserPlus className="w-4 h-4" /></button>
                     </>)}
-                    {(ps.status === 'in_review' || ps.status === 'submitted') && (
+                    {(ps.status === 'in_review' || ps.status === 'submitted') && isOrgAdmin && (
                       <button onClick={() => handleClearPS(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--ok) transition-colors rounded-md hover:bg-(--surface-3)" title="Mark Cleared"><CheckCircle2 className="w-4 h-4" /></button>
                     )}
                   </div>

@@ -2653,11 +2653,18 @@ class CRMApiService {
     return response.json()
   }
 
-  async sendPreScreenToClinical(leadId: number, prescreenId: string, assignedClinicalUserId: number): Promise<PreScreenRecord> {
+  async sendPreScreenToClinical(leadId: number, prescreenId: string, assignedClinicalUserId?: number | null): Promise<PreScreenRecord> {
+    // assignedClinicalUserId is optional — when omitted the backend routes the
+    // notification to all org admins/owners and skips task creation. Legacy
+    // callers that still want to pin a specific reviewer can pass an id.
+    const body: { assigned_clinical_user_id?: number } = {}
+    if (assignedClinicalUserId != null) {
+      body.assigned_clinical_user_id = assignedClinicalUserId
+    }
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}/send-to-clinical`, {
       method: 'POST',
       headers: this.getHeaders(),
-      body: JSON.stringify({ assigned_clinical_user_id: assignedClinicalUserId }),
+      body: JSON.stringify(body),
     })
     if (!response.ok) {
       const error = await response.json().catch(() => ({}))

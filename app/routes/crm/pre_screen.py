@@ -197,7 +197,11 @@ class PreScreenUpdate(PreScreenCreate):
 
 
 class SendToClinicalRequest(BaseModel):
-    assigned_clinical_user_id: int
+    # Optional now: admins ARE the clinical reviewers, so the UI sends an empty
+    # body. The field is preserved (a) for callers that still want to designate
+    # a primary reviewer for task assignment, and (b) so legacy clients keep
+    # working.
+    assigned_clinical_user_id: Optional[int] = None
 
 
 class PreScreenResponse(BaseModel):
@@ -548,27 +552,33 @@ async def send_to_clinical(
     if ps.status in ('cleared', 'rejected'):
         raise HTTPException(status_code=400, detail="Cannot send a finalized pre-screen to clinical")
 
-    ps.assigned_clinical_user_id = data.assigned_clinical_user_id
+    # Only record the picked reviewer if one was provided (legacy callers).
+    # New UX: admins are notified via notify_managers; no individual assignment.
+    if data.assigned_clinical_user_id:
+        ps.assigned_clinical_user_id = data.assigned_clinical_user_id
     ps.status = 'in_review'
     ps.updated_at = datetime.utcnow()
 
-    # Create high-priority task for the clinical reviewer
-    try:
-        from app.models.sqlalchemy_models import Task
-        lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
-        task = Task(
-            organization_id=lead.organization_id,
-            lead_id=lead_id,
-            user_id=user.id if user else None,
-            task_text=f"Clinical review pre-screen for {lead_name}",
-            status='active',
-            priority='high',
-            assignee_id=data.assigned_clinical_user_id,
-            source='automation',
-        )
-        db.add(task)
-    except Exception as e:
-        logger.warning(f"Failed to create clinical task: {e}")
+    # Create high-priority task for the clinical reviewer — only if a specific
+    # reviewer was assigned. When admins are the reviewers, the email + in-app
+    # notification is the handoff (no task queue noise for every admin).
+    if data.assigned_clinical_user_id:
+        try:
+            from app.models.sqlalchemy_models import Task
+            lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
+            task = Task(
+                organization_id=lead.organization_id,
+                lead_id=lead_id,
+                user_id=user.id if user else None,
+                task_text=f"Clinical review pre-screen for {lead_name}",
+                status='active',
+                priority='high',
+                assignee_id=data.assigned_clinical_user_id,
+                source='automation',
+            )
+            db.add(task)
+        except Exception as e:
+            logger.warning(f"Failed to create clinical task: {e}")
 
     # System note
     note = CRMNote(
