@@ -135,7 +135,7 @@ class CrossAttributionFetcherMixin:
     ) -> List[Dict]:
         """Full gclid chain: Google Ads click -> CTM call -> CRM lead -> SF lead.
 
-        JOIN call_level_data.gclid = crm_leads.gclid
+        JOIN call_level_data.gclid = crm_enhancement.gclid
              = organization_salesforce_leads.gclid
 
         Returns per-gclid group and aggregated totals.
@@ -172,7 +172,7 @@ class CrossAttributionFetcherMixin:
                     MAX(sf.status) AS sf_status,
                     MAX(CASE WHEN crm.admitted = true THEN 1 ELSE 0 END) AS crm_admitted
                 FROM call_level_data cld
-                LEFT JOIN crm_leads crm
+                LEFT JOIN crm_enhancement crm
                     ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL {org_filter_crm}
                 LEFT JOIN organization_salesforce_leads sf
                     ON cld.gclid = sf.gclid AND sf.gclid IS NOT NULL AND sf.is_deleted = false {org_filter_sf}
@@ -261,11 +261,11 @@ class CrossAttributionFetcherMixin:
     ) -> Dict:
         """End-to-end funnel by campaign.
 
-        For each campaign: google_ads_spend, clicks, calls, crm_leads,
+        For each campaign: google_ads_spend, clicks, calls, crm_enhancement,
         sf_leads, sf_opps, sf_won, sf_revenue.
 
         Uses campaign_performance for spend/clicks, call_level_data for calls,
-        crm_leads for leads, organization_salesforce_* for SF metrics.
+        crm_enhancement for leads, organization_salesforce_* for SF metrics.
         """
         try:
             from sqlalchemy import text as sa_text
@@ -308,9 +308,9 @@ class CrossAttributionFetcherMixin:
                 campaign_crm AS (
                     SELECT
                         crm.campaign_id,
-                        COUNT(DISTINCT crm.id) AS crm_leads,
+                        COUNT(DISTINCT crm.id) AS crm_enhancement,
                         COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS crm_admitted
-                    FROM crm_leads crm
+                    FROM crm_enhancement crm
                     WHERE crm.lead_created_at >= :start_date
                       AND crm.lead_created_at < :end_date_exclusive
                       {"AND crm.organization_id = :org_id" if getattr(self, "organization_id", None) else ""}
@@ -334,7 +334,7 @@ class CrossAttributionFetcherMixin:
                     cs.total_spend,
                     cs.total_clicks,
                     COALESCE(cc.total_calls, 0) AS total_calls,
-                    COALESCE(ccr.crm_leads, 0) AS crm_leads,
+                    COALESCE(ccr.crm_enhancement, 0) AS crm_enhancement,
                     COALESCE(ccr.crm_admitted, 0) AS crm_admitted,
                     COALESCE(csf.sf_leads, 0) AS sf_leads,
                     COALESCE(csf.sf_opps, 0) AS sf_opps,
@@ -358,7 +358,7 @@ class CrossAttributionFetcherMixin:
                     spend,
                     clicks,
                     calls,
-                    crm_leads,
+                    crm_enhancement,
                     crm_admitted,
                     sf_leads,
                     sf_opps,
@@ -372,7 +372,7 @@ class CrossAttributionFetcherMixin:
                         "google_ads_spend": round(float(spend), 2),
                         "clicks": int(clicks),
                         "calls": int(calls),
-                        "crm_leads": int(crm_leads),
+                        "crm_enhancement": int(crm_enhancement),
                         "crm_admitted": int(crm_admitted),
                         "sf_leads": int(sf_leads),
                         "sf_opps": int(sf_opps),
@@ -381,8 +381,8 @@ class CrossAttributionFetcherMixin:
                         "cost_per_call": round(float(spend) / int(calls), 2)
                         if int(calls) > 0
                         else 0,
-                        "cost_per_crm_lead": round(float(spend) / int(crm_leads), 2)
-                        if int(crm_leads) > 0
+                        "cost_per_crm_lead": round(float(spend) / int(crm_enhancement), 2)
+                        if int(crm_enhancement) > 0
                         else 0,
                         "roas": round(float(sf_revenue) / float(spend), 2)
                         if float(spend) > 0
@@ -394,7 +394,7 @@ class CrossAttributionFetcherMixin:
             total_spend = sum(c["google_ads_spend"] for c in campaigns)
             total_clicks = sum(c["clicks"] for c in campaigns)
             total_calls = sum(c["calls"] for c in campaigns)
-            total_crm = sum(c["crm_leads"] for c in campaigns)
+            total_crm = sum(c["crm_enhancement"] for c in campaigns)
             total_sf_leads = sum(c["sf_leads"] for c in campaigns)
             total_sf_won = sum(c["sf_won"] for c in campaigns)
             total_revenue = sum(c["sf_revenue"] for c in campaigns)
@@ -457,7 +457,7 @@ class CrossAttributionFetcherMixin:
                         crm.id,
                         crm.gclid,
                         crm.lead_id
-                    FROM crm_leads crm
+                    FROM crm_enhancement crm
                     WHERE crm.lead_created_at >= :start_date
                       AND crm.lead_created_at < :end_date_exclusive
                       {org_filter_crm}

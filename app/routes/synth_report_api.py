@@ -36,7 +36,7 @@ from app.services.timezone_service import (
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
     ConversionAction,
-    CrmLead,
+    CRMEnhancement,
     GoogleAdsCampaign,
     KeywordPerformance,
     MetaAdsAd,
@@ -1248,7 +1248,7 @@ async def get_campaigns(
         if data["salesforce"]:
             q_g_lead = (
                 db.query(
-                    CrmLead.campaign_id,
+                    CRMEnhancement.campaign_id,
                     func.count(OrganizationSalesforceLead.id).label("leads"),
                     func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
                     func.sum(_g_viable_vob_case(lead_status_expr, viable_values)).label("viable_vobs"),
@@ -1257,10 +1257,10 @@ async def get_campaigns(
                 )
                 .select_from(OrganizationSalesforceLead)
                 .outerjoin(
-                    CrmLead,
+                    CRMEnhancement,
                     and_(
-                        OrganizationSalesforceLead.salesforce_id == CrmLead.lead_id,
-                        OrganizationSalesforceLead.organization_id == CrmLead.organization_id,
+                        OrganizationSalesforceLead.salesforce_id == CRMEnhancement.lead_id,
+                        OrganizationSalesforceLead.organization_id == CRMEnhancement.organization_id,
                     ),
                 )
                 .filter(
@@ -1272,7 +1272,7 @@ async def get_campaigns(
                 )
             )
             q_g_lead = derive_sf_lead_facility(q_g_lead, scope_facility_id, resolver)
-            g_lead_rows = q_g_lead.group_by(CrmLead.campaign_id).all()
+            g_lead_rows = q_g_lead.group_by(CRMEnhancement.campaign_id).all()
             g_lead_map = {
                 r.campaign_id: (int(r.leads or 0), int(r.vobs or 0), int(r.viable_vobs or 0), int(r.pitched or 0), int(r.admits or 0))
                 for r in g_lead_rows
@@ -1500,10 +1500,10 @@ async def get_leads(
             db.query(OrganizationSalesforceLead)
             .select_from(OrganizationSalesforceLead)
             .outerjoin(
-                CrmLead,
+                CRMEnhancement,
                 and_(
-                    OrganizationSalesforceLead.salesforce_id == CrmLead.lead_id,
-                    OrganizationSalesforceLead.organization_id == CrmLead.organization_id,
+                    OrganizationSalesforceLead.salesforce_id == CRMEnhancement.lead_id,
+                    OrganizationSalesforceLead.organization_id == CRMEnhancement.organization_id,
                 ),
             )
             .filter(
@@ -1517,7 +1517,7 @@ async def get_leads(
         q = derive_sf_lead_facility(q, scope_facility_id, resolver)
         if campaign_id:
             try:
-                q = q.filter(CrmLead.campaign_id == int(campaign_id))
+                q = q.filter(CRMEnhancement.campaign_id == int(campaign_id))
             except ValueError:
                 pass
         if stage == "vob":
@@ -1526,7 +1526,7 @@ async def get_leads(
             q = q.filter(lead_status_expr.in_(admit_values))
 
         for sf_lead, crm in (
-            q.add_columns(CrmLead)
+            q.add_columns(CRMEnhancement)
             .order_by(OrganizationSalesforceLead.created_date.desc())
             .all()
         ):

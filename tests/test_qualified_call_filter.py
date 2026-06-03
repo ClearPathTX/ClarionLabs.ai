@@ -60,7 +60,7 @@ from app.models.sqlalchemy_models import (
     CallLevelData,
     Organization,
     CampaignPerformance,
-    CrmLead,
+    CRMEnhancement,
 )
 from app.llm.fetchers.call_fetcher import CallFetcherMixin
 from app.llm.fetchers.funnel_fetcher import FunnelFetcherMixin
@@ -100,7 +100,7 @@ def db_session():
         Organization.__table__,
         CallLevelData.__table__,
         CampaignPerformance.__table__,
-        CrmLead.__table__,
+        CRMEnhancement.__table__,
     ]:
         table.create(bind=engine, checkfirst=True)
 
@@ -344,7 +344,7 @@ class TestFunnelQualifiedCalls:
         """
         fetch_full_funnel() call stage should return 4 (qualified inbound >30s)
         not 12 (all events) or 7 (all inbound).
-        CampaignPerformance and CrmLead tables are empty — funnel
+        CampaignPerformance and CRMEnhancement tables are empty — funnel
         returns zeros for spend/leads, but the call count must still be correct.
         """
         fetcher = _FunnelFetcher(db_session)

@@ -50,7 +50,10 @@ import { usePicklists } from '../hooks/usePicklists'
 // Stage pipeline helpers
 // ---------------------------------------------------------------------------
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
+// Mirrors CANONICAL_PIPELINE_STAGES in app/routes/crm/opportunities.py.
+// Only used as a fallback before the pipeline_stage picklist loads; the live
+// list comes from getOptions('pipeline_stage'). "New" leads the order (2026-06-01).
+const FALLBACK_STAGES = ['New', 'Needs F/U', 'Needs Assessment', 'Pending VOB', 'Approved for Admission', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) return { STAGES: FALLBACK_STAGES }
@@ -1108,12 +1111,27 @@ import { CRMProvider } from '../contexts/CRMContext'
 
 const OpportunityDetailInner = () => {
   const navigate = useNavigate()
-  const { id } = useParams<{ id: string }>()
+  // Route param is `id` on /crm/prospects/:id and /crm/opportunities/:id, but
+  // `leadId` on /crm/leads/:leadId (the Leads list links here). Accept either
+  // so the detail page loads instead of spinning forever on a missing `id`.
+  const { id, leadId } = useParams<{ id: string; leadId: string }>()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
   const { orgCrmConfig } = useCRM()
 
   const { STAGES } = useMemo(() => buildStageMaps(getOptions('pipeline_stage')), [getOptions])
+
+  const leadStatusOptions = useMemo(
+    () => getOptions('lead_status').map(o => ({ value: o.value, label: o.label })),
+    [getOptions],
+  )
+  const dispositionOptions = useMemo(
+    () => [
+      { value: '', label: '--None--' },
+      ...getOptions('disposition').map(o => ({ value: o.value, label: o.label })),
+    ],
+    [getOptions],
+  )
 
   const [opp, setOpp] = useState<OpportunityItem | null>(null)
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -1151,7 +1169,7 @@ const OpportunityDetailInner = () => {
   const [contactSearchResults, setContactSearchResults] = useState<{ id: string; full_name: string; phone: string | null; email: string | null }[]>([])
   const [contactSearchQuery, setContactSearchQuery] = useState('')
 
-  const oppId = id || ''
+  const oppId = id || leadId || ''
 
   useEffect(() => {
     if (!oppId) return
@@ -1357,7 +1375,7 @@ const OpportunityDetailInner = () => {
     setDeleting(true)
     try {
       await crmApi.deleteOpportunity(oppId)
-      navigate(`${crmBase}/prospects`)
+      navigate(`${crmBase}/leads`)
     } catch (e) {
       console.error(e)
       setDeleting(false)
@@ -1537,7 +1555,7 @@ const OpportunityDetailInner = () => {
       <CRMLayout loading loadingMessage="Loading prospect..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
-          { label: 'Prospects', path: `${crmBase}/prospects` },
+          { label: 'Leads', path: `${crmBase}/leads` },
           { label: `Prospect` },
         ]}
       >
@@ -1552,7 +1570,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/leads` },
         { label: is403 ? 'Access Denied' : 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
@@ -1566,7 +1584,7 @@ const OpportunityDetailInner = () => {
           {loadError && (
             <p className="text-xs text-(--ink-mute) max-w-md text-center">{loadError}</p>
           )}
-          <button onClick={() => navigate(`${crmBase}/prospects`)}
+          <button onClick={() => navigate(`${crmBase}/leads`)}
             className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
             Back to Prospects
           </button>
@@ -1585,7 +1603,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/leads` },
         { label: opportunityName },
       ]}>
         <div className="max-w-[1400px] mx-auto px-6 pt-8">
@@ -1800,7 +1818,7 @@ const OpportunityDetailInner = () => {
   return (
     <CRMLayout breadcrumbs={[
       { label: 'Sales Hub', path: crmBase },
-      { label: 'Prospects', path: `${crmBase}/prospects` },
+      { label: 'Prospects', path: `${crmBase}/leads` },
       { label: opportunityName },
     ]}>
       <div className="p-6 max-w-[1400px] mx-auto">
@@ -1817,7 +1835,7 @@ const OpportunityDetailInner = () => {
                   <Trophy className="w-6 h-6 text-(--warn)" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Lead</p>
                   <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{opportunityName}</h1>
                 </div>
               </div>
@@ -2147,24 +2165,13 @@ const OpportunityDetailInner = () => {
               <>
                 {/* Lead Info */}
                 <Section icon={ClipboardList} title="Prospect Information" accent="emerald">
-                  <Field label="Prospect Status" value={leadData.status}
+                  <Field label="Prospect Status" value={leadStatusOptions.find(o => o.value === leadData.status)?.label ?? leadData.status}
                     editable fieldKey={'status' as any} fieldType="select"
-                    options={[
-                      { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
-                      { value: 'contacted', label: 'Contacted' }, { value: 'qualified', label: 'Qualified' },
-                      { value: 'vob', label: 'VOB' }, { value: 'admitted', label: 'Admitted' },
-                      { value: 'lost', label: 'Lost' },
-                    ]}
+                    options={leadStatusOptions}
                     onSave={(_, v) => handleLeadFieldSave('status', v)} />
-                  <Field label="Disposition" value={leadData.disposition}
+                  <Field label="Disposition" value={dispositionOptions.find(o => o.value === leadData.disposition)?.label ?? leadData.disposition}
                     editable fieldKey={'disposition' as any} fieldType="select"
-                    options={[
-                      { value: '', label: '--None--' },
-                      { value: 'no_answer', label: 'No Answer' }, { value: 'left_voicemail', label: 'Left Voicemail' },
-                      { value: 'callback_scheduled', label: 'Callback Scheduled' }, { value: 'not_interested', label: 'Not Interested' },
-                      { value: 'wrong_number', label: 'Wrong Number' }, { value: 'qualified', label: 'Qualified' },
-                      { value: 'appointment_set', label: 'Appointment Set' }, { value: 'admitted', label: 'Admitted' },
-                    ]}
+                    options={dispositionOptions}
                     onSave={(_, v) => handleLeadFieldSave('disposition', v)} />
                   <Field label="Facility" value={leadData.facility_name}
                     editable fieldKey={'facility_name' as any}

@@ -13,7 +13,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.models.sqlalchemy_models import (
-    CRMWorkflowRule, CrmLead as CRMLead, CRMLeadNote as CRMNote,
+    CRMWorkflowRule, CRMEnhancement as CRMLead, CRMLeadNote as CRMNote,
     OrganizationMember,
 )
 

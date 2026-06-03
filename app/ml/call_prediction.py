@@ -603,7 +603,7 @@ class CallOptimizationEngine:
                     COUNT(DISTINCT CASE WHEN ce.vob_verified THEN ce.lead_id END) as vob_count,
                     COUNT(DISTINCT CASE WHEN ce.admitted THEN ce.lead_id END) as admit_count
                 FROM call_level_data cld
-                LEFT JOIN crm_leads ce ON cld.gclid = ce.gclid
+                LEFT JOIN crm_enhancement ce ON cld.gclid = ce.gclid
                 WHERE cld.campaign_id = :campaign_id
                     AND cld.call_datetime >= :start_date
                     AND cld.call_datetime <= :end_date

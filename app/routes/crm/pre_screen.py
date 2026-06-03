@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CRMPreScreenRecord, CrmLead as CRMLead, CRMLeadNote as CRMNote, User
+from app.models.sqlalchemy_models import CRMPreScreenRecord, CRMEnhancement as CRMLead, CRMLeadNote as CRMNote, User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
 
 

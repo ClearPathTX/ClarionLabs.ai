@@ -13,7 +13,7 @@ User distribution is controlled by the weight class attribute.
 from tests.load.scenarios.dashboard import DashboardUser
 from tests.load.scenarios.ai_analyst import AIAnalystUser
 from tests.load.scenarios.webhooks import MetaWebhookUser
-from tests.load.scenarios.crm_leads import CRMLeadUser
+from tests.load.scenarios.crm_enhancement import CRMLeadUser
 from tests.load.scenarios.messenger import MessengerUser
 from tests.load.scenarios.infra_metrics import InfraMetricsCollector  # noqa: F401 — fixed_count=1
 

@@ -32,7 +32,7 @@ from app.models.sqlalchemy_models import (
     BenBenefit,
     BenCheckHistory,
     User,
-    CrmLead,
+    CRMEnhancement,
 )
 from app.models.ben_schemas import (
     EligibilityCheckRequest,
@@ -1066,8 +1066,8 @@ async def check_eligibility(
         # ====================================================================
         if patient.lead_id:
             try:
-                crm_lead = db.query(CrmLead).filter(
-                    CrmLead.lead_id == patient.lead_id
+                crm_lead = db.query(CRMEnhancement).filter(
+                    CRMEnhancement.lead_id == patient.lead_id
                 ).first()
 
                 if crm_lead:

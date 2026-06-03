@@ -26,6 +26,7 @@ from .helpers import (
     get_contact_or_403,
     get_optional_facility_context,
     check_lead_facility_id_access,
+    require_org_for_writer,
 )
 from app.core.facility_context import FacilityContext
 from app.db.session import get_db
@@ -185,6 +186,7 @@ async def create_lead_note(
 ):
     """Add a note to a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
     check_lead_facility_id_access(lead, facility_ctx)
 
@@ -311,6 +313,7 @@ async def update_lead_note(
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     note = db.query(CRMNote).filter(
         CRMNote.id == note_id,
@@ -368,8 +371,21 @@ async def delete_lead_note(
     user: Optional[User] = Depends(get_user_or_api_key),
     facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
-    """Delete a note. Users can only delete their own notes (unless admin)."""
+    """Delete a note. Users can only delete their own notes (unless admin).
+
+    Soft-delete semantics for parents with replies (Bundle 7.11):
+      - If the note has children (replies hanging off parent_note_id), we
+        convert it to a tombstone (note_type='deleted', content cleared,
+        metadata_json wiped) rather than hard-deleting. Replies stay
+        intact and read as "Reply to [deleted comment]" on the frontend,
+        matching the Slack convention QA preferred over CASCADE.
+      - Standalone notes and replies themselves are hard-deleted.
+    The decision is made server-side so any client (web, future mobile,
+    API consumers) gets the same behaviour without needing to coordinate.
+    """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
+
     # Facility scope check via the parent lead (Epic 12 Phase 3.7).
     if facility_ctx is not None and facility_ctx.facility_id is not None:
         lead = get_lead_or_403(lead_id, org_id, db)
@@ -387,12 +403,30 @@ async def delete_lead_note(
     if user and note.user_id != user.id and getattr(user, 'role', '') != 'admin':
         raise HTTPException(status_code=403, detail="Can only delete your own notes")
 
+    # Check for live replies before deciding hard vs soft delete.
+    has_replies = (
+        db.query(CRMNote)
+        .filter(CRMNote.parent_note_id == note.id)
+        .first()
+        is not None
+    )
+
     log_audit(db, org_id, user.id if user else None,
               ACTION_DELETE, "lead_note", resource_id=note.id,
-              ip_address=get_client_ip(request))
+              ip_address=get_client_ip(request),
+              changes={"soft_delete": has_replies})
 
-    db.delete(note)
-    db.commit()
+    if has_replies:
+        # Tombstone — preserve the row so reply threads remain coherent.
+        note.note_type = "deleted"
+        note.content = "[deleted]"
+        note.metadata_json = None
+        note.is_pinned = False
+        note.updated_at = datetime.utcnow()
+        db.commit()
+    else:
+        db.delete(note)
+        db.commit()
 
 
 # =============================================================================
@@ -488,6 +522,7 @@ async def create_contact_note(
 ):
     """Add a note to a nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     # Validate parent note if replying

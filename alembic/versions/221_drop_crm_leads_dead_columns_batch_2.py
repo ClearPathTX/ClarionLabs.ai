@@ -1,6 +1,6 @@
-"""Drop dead columns from crm_leads — batch 2 (Epic 13 Phase 2.9c).
+"""Drop dead columns from crm_enhancement — batch 2 (Epic 13 Phase 2.9c).
 
-Drops 17 per-facility `admit_alert_*` boolean columns from `crm_leads`.
+Drops 17 per-facility `admit_alert_*` boolean columns from `crm_enhancement`.
 These are the deferred-from-batch-1 columns called out in migration 220's
 docstring.
 
@@ -11,16 +11,16 @@ Each column dropped meets the same three criteria as batch 1:
   the JSONB retirement migration.
 - The legacy `admit_alert_<facility>` per-facility booleans were retired
   by migration 096_facility_flags_jsonb in favour of the
-  `facility_admit_alerts` JSONB column on `crm_leads`. The model comment
+  `facility_admit_alerts` JSONB column on `crm_enhancement`. The model comment
   at sqlalchemy_models.py:449 confirms: "Admit alert flags — stored in
   facility_admit_alerts JSONB (boolean columns retired, still in DB)".
-- 0 INSERT/UPDATE/SELECT references against `crm_leads.admit_alert_<...>`
+- 0 INSERT/UPDATE/SELECT references against `crm_enhancement.admit_alert_<...>`
   in `app/` or `Front_End_UI/clearpath-ui/src/`. Existing references hit
   the same-named columns on `power_dialer_leads` (via
   `powerDialerLeadsApi.ts` + `power_dialer_schemas.py`) or use the
   JSONB column (`leads.py:1578-1583` writes `facility_admit_alerts`).
   Those references are unaffected — the column is dropped from
-  `crm_leads` only; `power_dialer_leads.admit_alert_*` remains intact.
+  `crm_enhancement` only; `power_dialer_leads.admit_alert_*` remains intact.
 
 The `admit_alert_facility` VARCHAR is NOT dropped — it is still actively
 read/written by CRM (`leads.py`, `LeadDetailSalesforce.tsx:1212`,
@@ -90,23 +90,23 @@ _COLUMNS_TO_DROP = (
 def upgrade() -> None:
     conn = op.get_bind()
     inspector = inspect(conn)
-    if "crm_leads" not in set(inspector.get_table_names()):
+    if "crm_enhancement" not in set(inspector.get_table_names()):
         return
-    existing_columns = {c["name"] for c in inspector.get_columns("crm_leads")}
+    existing_columns = {c["name"] for c in inspector.get_columns("crm_enhancement")}
     for col_name, _type, _nullable in _COLUMNS_TO_DROP:
         if col_name in existing_columns:
-            op.drop_column("crm_leads", col_name)
+            op.drop_column("crm_enhancement", col_name)
 
 
 def downgrade() -> None:
     conn = op.get_bind()
     inspector = inspect(conn)
-    if "crm_leads" not in set(inspector.get_table_names()):
+    if "crm_enhancement" not in set(inspector.get_table_names()):
         return
-    existing_columns = {c["name"] for c in inspector.get_columns("crm_leads")}
+    existing_columns = {c["name"] for c in inspector.get_columns("crm_enhancement")}
     for col_name, col_type, nullable in reversed(_COLUMNS_TO_DROP):
         if col_name not in existing_columns:
             op.add_column(
-                "crm_leads",
+                "crm_enhancement",
                 sa.Column(col_name, col_type, nullable=nullable),
             )

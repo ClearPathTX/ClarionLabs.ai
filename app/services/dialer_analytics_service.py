@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.constants.dialer_outcomes import (
     ANSWERED_OUTCOMES,
     MIN_TALK_SECONDS,
-    TRANSFERRED_OUTCOMES,
+    is_transfer_case,
 )
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -88,7 +88,7 @@ def get_summary(
     row = db.query(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('calls_answered'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('calls_transferred'),
+        func.sum(is_transfer_case(DCA)).label('calls_transferred'),
         func.sum(case((DCA.outcome == 'completed', 1), else_=0)).label('calls_completed'),
         func.sum(_is_connected_case()).label('truly_connected'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
@@ -186,7 +186,7 @@ def get_daily_trends(
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
         func.avg(case((DCA.talk_time > 0, DCA.talk_time), else_=None)).label('avg_talk'),
         func.count(func.distinct(DCA.rep_id)).label('active_reps'),
     ).filter(*filters).group_by(day_col).order_by(day_col).all()
@@ -227,7 +227,7 @@ def get_rep_leaderboard(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('answered'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
@@ -312,50 +312,88 @@ def get_rep_leaderboard(
 def get_facility_breakdown(
     db: Session, org_id: str, d_start: date, d_end: date
 ) -> List[Dict[str, Any]]:
-    filters = _base_filter(org_id, d_start, d_end)
+    """
+    Per-facility call + lead breakdown for the date range.
 
+    Every column is date-scoped to [d_start, d_end]:
+      - total_calls: count of dialer_call_attempts where started_at falls
+        in the range.
+      - connected_calls / connection_rate: subset of total_calls where
+        the call was answered and talk_time >= MIN_TALK_SECONDS.
+      - transfers / transfer_rate: subset of total_calls where the rep
+        initiated a blind or warm transfer (outcome='external_transfer').
+      - total_leads: COUNT(DISTINCT dca.lead_id) for the range — i.e. the
+        number of UNIQUE leads dialed at this facility today. A lead
+        called five times counts once. This is the denominator that
+        makes claim_rate read as "what fraction of leads we actually
+        worked today did we claim today."
+      - claimed_leads: leads CLAIMED in the range (claimed_at in range),
+        independent of when the lead was created. A lead created last
+        month and claimed today counts toward today's claim total.
+
+    `dialer_call_attempts.facility_name` was previously NULL on rows
+    written by the live dialer (fixed 2026-05-29 + migration 226
+    backfilled history). We resolve the facility via LEFT JOIN to
+    `power_dialer_leads.facility_name` and COALESCE so newer rows that
+    write the denormalized column correctly keep working too.
+    """
+    filters = _base_filter(org_id, d_start, d_end)
+    start_dt, end_dt = _dt_range(d_start, d_end)
+
+    facility_expr = func.coalesce(DCA.facility_name, PowerDialerLead.facility_name).label('facility_name')
     call_rows = db.query(
-        DCA.facility_name,
+        facility_expr,
         func.count(DCA.id).label('total_calls'),
-        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
+        func.count(func.distinct(DCA.lead_id)).label('unique_leads'),
+        func.sum(is_transfer_case(DCA)).label('transfers'),
+        func.sum(_is_connected_case()).label('connected'),
+    ).outerjoin(
+        PowerDialerLead, PowerDialerLead.id == DCA.lead_id,
     ).filter(
         *filters,
-        DCA.facility_name != None,
-    ).group_by(DCA.facility_name).all()
+    ).group_by(facility_expr).having(facility_expr != None).all()
 
-    facility_calls = {r.facility_name: (r.total_calls, r.transfers or 0) for r in call_rows}
+    facility_calls = {
+        r.facility_name: (
+            r.total_calls,
+            r.transfers or 0,
+            r.connected or 0,
+            r.unique_leads or 0,
+        )
+        for r in call_rows
+    }
 
-    lead_rows = db.query(
+    # Leads CLAIMED in the date range, grouped by facility. Independent
+    # from when the lead was created — a lead claimed today but created
+    # last month still counts as a claim today.
+    claimed_rows = db.query(
         PowerDialerLead.facility_name,
-        func.count(PowerDialerLead.id).label('total'),
-        func.sum(case((PowerDialerLead.claimed_at != None, 1), else_=0)).label('claimed'),
-        func.sum(case((PowerDialerLead.dialer_status == 'new', 1), else_=0)).label('new_leads'),
+        func.count(PowerDialerLead.id).label('claimed'),
     ).filter(
         PowerDialerLead.organization_id == org_id,
         PowerDialerLead.facility_name != None,
+        PowerDialerLead.claimed_at >= start_dt,
+        PowerDialerLead.claimed_at < end_dt,
     ).group_by(PowerDialerLead.facility_name).all()
+    claimed_map = {r.facility_name: r.claimed for r in claimed_rows}
 
-    lead_map = {r.facility_name: r for r in lead_rows}
-
-    all_facilities = set(facility_calls.keys()) | set(lead_map.keys())
+    all_facilities = set(facility_calls.keys()) | set(claimed_map.keys())
 
     result = []
     for fac in all_facilities:
-        calls, transfers = facility_calls.get(fac, (0, 0))
-        lead_info = lead_map.get(fac)
-        total_leads = lead_info.total if lead_info else 0
-        claimed_leads = lead_info.claimed if lead_info else 0
-        new_leads = lead_info.new_leads if lead_info else 0
+        calls, transfers, connected, unique_leads = facility_calls.get(fac, (0, 0, 0, 0))
+        claimed_leads = claimed_map.get(fac, 0)
 
         result.append({
             "facility_name": fac,
             "total_calls": calls,
+            "connected_calls": connected,
+            "connection_rate": _safe_rate(connected, calls),
             "transfers": transfers,
             "transfer_rate": _safe_rate(transfers, calls),
-            "total_leads": total_leads,
+            "total_leads": unique_leads,
             "claimed_leads": claimed_leads,
-            "claim_rate": _safe_rate(claimed_leads, total_leads),
-            "new_leads": new_leads or 0,
+            "claim_rate": _safe_rate(claimed_leads, unique_leads),
         })
 
     result.sort(key=lambda x: x["total_calls"], reverse=True)

@@ -77,7 +77,7 @@ def find_lead_duplicates(
                 text("""
                     SELECT id, lead_id, contact_name, status, created_at,
                            similarity(contact_name, :name) AS sim
-                    FROM crm_leads
+                    FROM crm_enhancement
                     WHERE organization_id = :org_id
                       AND id != :lead_id
                       AND (is_deleted = false OR is_deleted IS NULL)

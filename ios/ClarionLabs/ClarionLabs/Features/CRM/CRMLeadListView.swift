@@ -24,8 +24,10 @@ struct CRMLeadListView: View {
                     if let vm = viewModel {
                         mainContent(vm)
                     } else {
-                        ProgressView()
-                            .tint(Color.clCyan)
+                        // Shape-matched skeleton beats a generic spinner: user
+                        // sees the layout settle in instead of a blank screen.
+                        LeadListSkeleton()
+                            .transition(.opacity)
                     }
                 case .kanban:
                     CRMKanbanView()
@@ -150,6 +152,12 @@ struct CRMLeadListView: View {
             }
             .onChange(of: appState.deepLinkPending) { _, _ in
                 consumePendingDeepLink()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
+                // User tapped the CRM tab while already on it — pop any
+                // pushed lead detail off the stack so they land back on the list.
+                guard (note.object as? AppTab) == .crm else { return }
+                deepLinkedLeadId = nil
             }
         }
     }
@@ -465,15 +473,21 @@ struct CRMLeadListView: View {
                         Button {
                             Task { await vm.bulkMarkVobVerified(); Haptics.success() }
                         } label: {
-                            Label("Mark VOB", systemImage: "checkmark.shield.fill")
-                                .font(.caption)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.clGreen)
-                                .clipShape(Capsule())
+                            HStack(spacing: 6) {
+                                if vm.isBulkUpdating {
+                                    ProgressView().tint(.white).controlSize(.mini)
+                                }
+                                Label("Mark VOB", systemImage: "checkmark.shield.fill")
+                                    .font(.caption)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.clGreen)
+                            .clipShape(Capsule())
                         }
+                        .disabled(vm.isBulkUpdating)
 
                         ForEach(leadStatuses, id: \.self) { status in
                             Button {
@@ -491,6 +505,7 @@ struct CRMLeadListView: View {
                                     .background(statusTint(status))
                                     .clipShape(Capsule())
                             }
+                            .disabled(vm.isBulkUpdating)
                         }
 
                         Button {
@@ -505,6 +520,7 @@ struct CRMLeadListView: View {
                                 .background(Color.clCyan)
                                 .clipShape(Capsule())
                         }
+                        .disabled(vm.isBulkUpdating)
 
                         Button(role: .destructive) {
                             showBulkDeleteConfirm = true
@@ -518,8 +534,11 @@ struct CRMLeadListView: View {
                                 .background(Color.clError)
                                 .clipShape(Capsule())
                         }
+                        .disabled(vm.isBulkUpdating)
                     }
                 }
+                .opacity(vm.isBulkUpdating ? 0.6 : 1.0)
+                .animation(.easeInOut(duration: 0.15), value: vm.isBulkUpdating)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

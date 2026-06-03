@@ -60,6 +60,58 @@ export interface CtmReactorUpdate {
   receiver_url?: string | null
 }
 
+// =============================================================================
+// CTM account connections (multi-account support)
+// =============================================================================
+
+export interface OrgCtmAccount {
+  id: string
+  ctm_account_id: string
+  name: string | null
+  is_default: boolean
+  is_active: boolean
+  has_custom_credentials: boolean
+  selected_ctm_reactor_ids: string[] | null
+  last_validated_at: string | null
+  last_sync_at: string | null
+  reactor_count: number
+}
+
+export interface CtmAccountReactor {
+  ctm_reactor_id: string
+  name: string | null
+  tracking_source: string | null
+  receiver_url: string | null
+}
+
+export interface DiscoveredCtmAccount {
+  ctm_account_id: string
+  name: string | null
+}
+
+export interface CtmAccountValidateResponse {
+  valid: boolean
+  // Derived from the keys via CTM. Single-account keys set ctm_account_id +
+  // reactors; multi-account keys return accounts[] for the user to choose.
+  ctm_account_id?: string | null
+  accounts: DiscoveredCtmAccount[]
+  reactors: CtmAccountReactor[]
+}
+
+export interface CtmAccountCreateRequest {
+  name?: string | null
+  access_key: string
+  secret_key: string
+  // Only needed to disambiguate when the keys access more than one account.
+  ctm_account_id?: string | null
+  selected_ctm_reactor_ids: string[]
+}
+
+export interface CtmAccountDeleteResponse {
+  deleted: boolean
+  affected_forms: number
+}
+
 export interface CtmTrackingSource {
   sid: string
   filter_id: string
@@ -321,8 +373,19 @@ class MetaFormsApiService {
     return response.json() as Promise<T>
   }
 
-  async listForms(): Promise<MetaForm[]> {
-    return this.request<MetaForm[]>('/')
+  private acctQuery(ctmAccountId?: string): string {
+    return ctmAccountId ? `?ctm_account_id=${encodeURIComponent(ctmAccountId)}` : ''
+  }
+
+  async listForms(ctmAccountId?: string): Promise<MetaForm[]> {
+    return this.request<MetaForm[]>(`/${this.acctQuery(ctmAccountId)}`)
+  }
+
+  // Every Meta form for the org, ignoring CTM-account scoping. Used by the
+  // "Add forms to reactor" picker so any form can be assigned to a reactor on
+  // a non-default account (the default listForms() is account-scoped).
+  async listAllForms(): Promise<MetaForm[]> {
+    return this.request<MetaForm[]>(`/?all=true`)
   }
 
   async updateForm(formId: string, update: MetaFormUpdate): Promise<MetaForm> {
@@ -347,8 +410,48 @@ class MetaFormsApiService {
     )
   }
 
-  async listCtmReactors(): Promise<CtmReactor[]> {
-    return this.request<CtmReactor[]>('/ctm-reactors')
+  async listCtmReactors(ctmAccountId?: string): Promise<CtmReactor[]> {
+    return this.request<CtmReactor[]>(`/ctm-reactors${this.acctQuery(ctmAccountId)}`)
+  }
+
+  // --- CTM account connections ---------------------------------------------
+
+  async listCtmAccounts(): Promise<OrgCtmAccount[]> {
+    return this.request<OrgCtmAccount[]>('/ctm-accounts')
+  }
+
+  async validateCtmAccount(body: {
+    access_key: string
+    secret_key: string
+  }): Promise<CtmAccountValidateResponse> {
+    return this.request<CtmAccountValidateResponse>('/ctm-accounts/validate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async createCtmAccount(body: CtmAccountCreateRequest): Promise<OrgCtmAccount> {
+    return this.request<OrgCtmAccount>('/ctm-accounts', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async updateCtmAccountReactors(
+    accountId: string,
+    selectedCtmReactorIds: string[],
+  ): Promise<OrgCtmAccount> {
+    return this.request<OrgCtmAccount>(
+      `/ctm-accounts/${encodeURIComponent(accountId)}/reactors`,
+      { method: 'PATCH', body: JSON.stringify({ selected_ctm_reactor_ids: selectedCtmReactorIds }) },
+    )
+  }
+
+  async deleteCtmAccount(accountId: string): Promise<CtmAccountDeleteResponse> {
+    return this.request<CtmAccountDeleteResponse>(
+      `/ctm-accounts/${encodeURIComponent(accountId)}`,
+      { method: 'DELETE' },
+    )
   }
 
   async updateCtmReactor(
@@ -361,12 +464,12 @@ class MetaFormsApiService {
     )
   }
 
-  async refreshCtmReactors(): Promise<{ queued: boolean; task_id: string | null }> {
-    return this.request('/ctm-reactors/refresh', { method: 'POST' })
+  async refreshCtmReactors(ctmAccountId?: string): Promise<{ queued: boolean; task_id: string | null }> {
+    return this.request(`/ctm-reactors/refresh${this.acctQuery(ctmAccountId)}`, { method: 'POST' })
   }
 
-  async listCtmTrackingSources(): Promise<CtmTrackingSource[]> {
-    return this.request<CtmTrackingSource[]>('/ctm-reactors/tracking-sources')
+  async listCtmTrackingSources(ctmAccountId?: string): Promise<CtmTrackingSource[]> {
+    return this.request<CtmTrackingSource[]>(`/ctm-reactors/tracking-sources${this.acctQuery(ctmAccountId)}`)
   }
 
   async linkReactorTrackingSource(
@@ -380,11 +483,12 @@ class MetaFormsApiService {
   }
 
   async autoDiscoverTrackingSources(
-    opts: { apply?: boolean; overwrite?: boolean } = {},
+    opts: { apply?: boolean; overwrite?: boolean; ctmAccountId?: string } = {},
   ): Promise<AutoDiscoverResponse> {
     const params = new URLSearchParams()
     if (opts.apply !== undefined) params.set('apply', String(opts.apply))
     if (opts.overwrite !== undefined) params.set('overwrite', String(opts.overwrite))
+    if (opts.ctmAccountId) params.set('ctm_account_id', opts.ctmAccountId)
     const qs = params.toString() ? `?${params.toString()}` : ''
     return this.request<AutoDiscoverResponse>(
       `/ctm-reactors/auto-discover-tracking-sources${qs}`,
@@ -435,12 +539,12 @@ class MetaFormsApiService {
     )
   }
 
-  async getMonitoringOverview(): Promise<MonitoringOverview> {
-    return this.request<MonitoringOverview>('/monitoring/overview')
+  async getMonitoringOverview(ctmAccountId?: string): Promise<MonitoringOverview> {
+    return this.request<MonitoringOverview>(`/monitoring/overview${this.acctQuery(ctmAccountId)}`)
   }
 
-  async checkCtmPresence(leadIds: number[]): Promise<CheckCtmPresenceResponse> {
-    return this.request<CheckCtmPresenceResponse>('/leads/check-ctm-presence', {
+  async checkCtmPresence(leadIds: number[], ctmAccountId?: string): Promise<CheckCtmPresenceResponse> {
+    return this.request<CheckCtmPresenceResponse>(`/leads/check-ctm-presence${this.acctQuery(ctmAccountId)}`, {
       method: 'POST',
       body: JSON.stringify({ lead_ids: leadIds }),
     })

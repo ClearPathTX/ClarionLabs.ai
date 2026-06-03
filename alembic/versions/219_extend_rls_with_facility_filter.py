@@ -56,7 +56,7 @@ depends_on: Union[str, Sequence[str], None] = None
 # not the dialer-facility tier.
 _FACILITY_RLS_TABLES = (
     "call_level_data",
-    "crm_leads",
+    "crm_enhancement",
     "dialer_call_attempts",
     "power_dialer_leads",
 )

@@ -1,6 +1,6 @@
 """CRM Prospects API — pre-pipeline leads.
 
-Prospects are CrmLead (lead) records with status='prospect'.
+Prospects are CRMEnhancement (lead) records with status='prospect'.
 They share the same fields as opportunities but have no pipeline stages.
 A prospect can be converted to an opportunity (status → 'new') which
 places it at the start of the pipeline.
@@ -23,19 +23,10 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
 from pydantic import BaseModel, field_validator
-from sqlalchemy import desc, asc, or_
+from sqlalchemy import desc, asc, or_, func
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import (
-    get_user_or_api_key,
-    get_org_id_for_user,
-    apply_facility_filter,
-    check_facility_access,
-    get_optional_facility_context,
-    apply_facility_id_scope,
-    check_lead_facility_id_access,
-    resolve_write_facility_id,
-)
+from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
 from app.models.sqlalchemy_models import Organization
 from .opportunities import (
     _LIST_COLUMNS,
@@ -44,8 +35,7 @@ from .opportunities import (
     OpportunityUpdate,
 )
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CrmLead
-from app.core.facility_context import FacilityContext
+from app.models.sqlalchemy_models import CRMEnhancement
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
@@ -64,13 +54,15 @@ PROSPECT_LIST_STATUSES = ("prospect", "new")
 # SERIALIZER
 # =============================================================================
 
-def _lead_to_prospect_dict(lead: CrmLead) -> dict:
+def _lead_to_prospect_dict(lead: CRMEnhancement) -> dict:
     """Serialize a prospect-status lead. Same shape as an opportunity but
     with stage_name=None and source_crm='prospect'."""
+    # Owner = lead_owner_user_id or assigned_to_user_id only. See
+    # opportunities._lead_to_opp_dict for the full rationale — short
+    # version: created_by_user_id is system metadata, not ownership.
     owner = (
         getattr(lead, "lead_owner_user_id", None)
         or getattr(lead, "assigned_to_user_id", None)
-        or getattr(lead, "created_by_user_id", None)
     )
 
     return {
@@ -81,6 +73,11 @@ def _lead_to_prospect_dict(lead: CrmLead) -> dict:
         "account_id": None,
         "name": lead.contact_name or f"Prospect #{lead.id}",
         "stage_name": None,
+        # Top-level `status` mirrors lead_data.status so the SPA can render
+        # the LeadStatusBadge next to the prospect's name without digging
+        # into the nested lead_data envelope. Backwards-compatible: callers
+        # that read lead_data.status still see the same value.
+        "status": lead.status,
         "amount": float(lead.rate) if getattr(lead, "rate", None) else None,
         "probability": float(getattr(lead, "probability", None)) if getattr(lead, "probability", None) else None,
         "expected_revenue": None,
@@ -160,69 +157,130 @@ async def list_prospects(
     search: Optional[str] = Query(None),
     lead_source: Optional[str] = Query(None),
     owner_user_id: Optional[int] = Query(None),
-    sort_by: str = Query("created_at"),
+    sort_by: str = Query("lead_created_at"),
     sort_order: str = Query("desc"),
+    # Hotlist pill: when true, the status filter widens from the
+    # default "intake queue" (prospect/new) to the full active-pipeline
+    # cohort (HOTLIST_STAGES from opportunities.py: Needs F/U, Needs
+    # Assessment, Pending VOB, Approved for Admission, Rebook, Pending
+    # Admit). Backed server-side so the pagination total reflects the
+    # real org-wide count, not just the rows on the loaded page. Mirrors
+    # the working pattern on /crm/opportunities/.
+    hotlist: bool = Query(False),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
 
-    q = db.query(CrmLead).options(load_only(*_LIST_COLUMNS)).filter(
-        CrmLead.organization_id == org_id,
-        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
-        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
+    # Choose the status filter based on the hotlist toggle. The status
+    # set for hotlist is the same canonical vocabulary used by the
+    # opportunities endpoint — picklist labels in HOTLIST_STAGES are
+    # inverted to raw statuses via _statuses_for_stages so per-org
+    # custom statuses also match. For the default (non-hotlist) view,
+    # we keep the existing PROSPECT_LIST_STATUSES intake queue.
+    if hotlist:
+        from app.routes.crm.opportunities import (
+            HOTLIST_STAGES, _statuses_for_stages, _build_stage_maps,
+        )
+        status_to_label, _ = _build_stage_maps(db, org_id)
+        active_statuses = _statuses_for_stages(HOTLIST_STAGES, status_to_label)
+        status_filter = (
+            func.lower(CRMEnhancement.status).in_(active_statuses)
+            if active_statuses
+            else CRMEnhancement.status.in_(())
+        )
+    else:
+        status_filter = CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES)
+
+    q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
+        CRMEnhancement.organization_id == org_id,
+        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+        status_filter,
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
-    q = apply_facility_filter(q, auth, db, CrmLead)
-    # Substrate facility_id filter (Epic 12 Phase 3.7)
-    q = apply_facility_id_scope(q, CrmLead, facility_ctx)
+    q = apply_facility_filter(q, auth, db, CRMEnhancement)
 
     # --- filters ---
     if search:
         search_term = search.strip()
         search_conditions = [
-            CrmLead.lead_id.ilike(f"{search_term}%"),
-            CrmLead.gclid.ilike(f"{search_term}%"),
-            CrmLead.facility_name.ilike(f"%{search_term}%"),
+            CRMEnhancement.lead_id.ilike(f"{search_term}%"),
+            CRMEnhancement.gclid.ilike(f"{search_term}%"),
+            CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
+            # Substring search on the patient's name. contact_name itself
+            # is EncryptedString and can't be ilike'd; contact_name_search
+            # is the lowercased projection populated by the ORM listener
+            # on CRMEnhancement (see sqlalchemy_models.py) and backed by
+            # the pg_trgm GIN index from migration 216
+            # (ix_crm_enhancement_contact_name_search_trgm). Do NOT wrap
+            # the column in func.lower() — the index is on the raw column,
+            # so wrapping defeats it and forces a full sequential scan
+            # (catastrophic at Flagler's 1.4M-row scale). The listener
+            # plus the migration-216 backfill task together guarantee
+            # every populated row is already lowercased.
+            CRMEnhancement.contact_name_search.ilike(
+                f"%{search_term.lower()}%"
+            ),
         ]
         digits_only = re.sub(r"\D", "", search_term)
         if digits_only:
             from app.core.pii_encryption import compute_crm_phone_hash
             phone_hash = compute_crm_phone_hash(digits_only)
             if phone_hash:
-                search_conditions.append(CrmLead.contact_phone_hash == phone_hash)
+                search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
         if "@" in search_term:
             from app.core.pii_encryption import compute_pii_hash
             email_hash = compute_pii_hash(search_term, "email")
             if email_hash:
-                search_conditions.append(CrmLead.contact_email_hash == email_hash)
+                search_conditions.append(CRMEnhancement.contact_email_hash == email_hash)
         q = q.filter(or_(*search_conditions))
 
     if lead_source:
-        q = q.filter(CrmLead.lead_source == lead_source)
+        q = q.filter(CRMEnhancement.lead_source == lead_source)
 
     if owner_user_id is not None:
+        # Match the owner-resolution rule in _lead_to_prospect_dict — never
+        # filter by created_by_user_id, otherwise "owned by user X" returns
+        # CSV-imported leads that X merely inserted (not actually theirs).
         q = q.filter(or_(
-            CrmLead.lead_owner_user_id == owner_user_id,
-            CrmLead.assigned_to_user_id == owner_user_id,
-            CrmLead.created_by_user_id == owner_user_id,
+            CRMEnhancement.lead_owner_user_id == owner_user_id,
+            CRMEnhancement.assigned_to_user_id == owner_user_id,
         ))
 
     total = q.count()
 
     # --- sort ---
+    # Mirrors the opportunities endpoint's sort_map (see opportunities.py) so
+    # the frontend can pass the same sort_by keys to either endpoint and not
+    # silently fall back to created_at. last_activity_at is the right default
+    # for inbound-call orgs: a repeat caller updates only this column (not
+    # created_at), so sorting by created_at buries them under brand-new rows.
     sort_map = {
-        "created_at": CrmLead.created_at,
-        "updated_at": CrmLead.updated_at,
-        "contact_name": CrmLead.contact_name,
-        "facility_name": CrmLead.facility_name,
-        "amount": CrmLead.rate,
-        "lead_source": CrmLead.lead_source,
+        "created_at": CRMEnhancement.created_at,
+        # `lead_created_at` is when the lead originated (CTM/Meta/import
+        # source date), as opposed to `created_at` which is when the row
+        # was inserted into crm_enhancement (= bulk-import wall time for
+        # historical loads). For "Newest First" on an org with a big
+        # historical import, lead_created_at is what users mean. Backed
+        # by ix_crm_lead_created_at + ix_crm_org_lead_created so the
+        # ORDER BY is index-served at 1.4M-row scale.
+        "lead_created_at": CRMEnhancement.lead_created_at,
+        "updated_at": CRMEnhancement.updated_at,
+        "last_activity_at": CRMEnhancement.last_activity_at,
+        "contact_name": CRMEnhancement.contact_name,
+        "status": CRMEnhancement.status,
+        "stage_name": CRMEnhancement.status,
+        "facility_name": CRMEnhancement.facility_name,
+        "amount": CRMEnhancement.rate,
+        "lead_source": CRMEnhancement.lead_source,
     }
-    sort_col = sort_map.get(sort_by, CrmLead.created_at)
-    q = q.order_by(desc(sort_col) if sort_order == "desc" else asc(sort_col))
+    sort_col = sort_map.get(sort_by, CRMEnhancement.lead_created_at)
+    # Stable tiebreaker on id — without it, bulk-imported rows that share a
+    # timestamp to the second can shuffle between page loads, causing the
+    # same lead to appear on page 1 and page 2 (or skip a page entirely).
+    primary = desc(sort_col) if sort_order == "desc" else asc(sort_col)
+    q = q.order_by(primary, desc(CRMEnhancement.id))
 
     offset = (page - 1) * page_size
     leads = q.offset(offset).limit(page_size).all()
@@ -271,7 +329,6 @@ async def create_prospect(
     body: ProspectCreate,
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -279,14 +336,10 @@ async def create_prospect(
     if not (body.contact_name or body.contact_phone or body.contact_email):
         raise HTTPException(status_code=400, detail="At least one of name, phone, or email is required")
 
-    # Resolve facility_id (Epic 12 Phase 3.7).
-    resolved_facility_id = resolve_write_facility_id(facility_ctx, None)
-
     from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
-    lead = CrmLead(
+    lead = CRMEnhancement(
         organization_id=org_id,
-        facility_id=resolved_facility_id,
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
         status=PROSPECT_STATUS,
         lead_source=body.lead_source,
@@ -307,6 +360,11 @@ async def create_prospect(
         is_manual_entry=True,
         custom_fields=body.custom_fields or {},
         created_at=datetime.utcnow(),
+        # lead_created_at is the column the Prospects list sorts on for
+        # "Newest First" — set it on manual entry so user-created prospects
+        # appear at the top of the list instead of falling to the bottom
+        # (NULLs LAST in DESC ordering).
+        lead_created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
         last_activity_at=datetime.utcnow(),
     )
@@ -332,7 +390,6 @@ async def get_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Detail endpoint — returns full lead data (same shape as opportunity detail)
     so the ProspectDetail page can render all Salesforce-parity sections."""
@@ -341,15 +398,14 @@ async def get_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == int(prospect_id),
-        CrmLead.organization_id == org_id,
-        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == int(prospect_id),
+        CRMEnhancement.organization_id == org_id,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
-    check_lead_facility_id_access(lead, facility_ctx)
 
     # Reuse the full opportunity serializer (includes all Salesforce-parity fields
     # in lead_data) then override the prospect-specific fields.
@@ -370,7 +426,6 @@ async def update_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -378,15 +433,14 @@ async def update_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == int(prospect_id),
-        CrmLead.organization_id == org_id,
-        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == int(prospect_id),
+        CRMEnhancement.organization_id == org_id,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
-    check_lead_facility_id_access(lead, facility_ctx)
 
     changes = body.model_dump(exclude_none=True)
     changed_fields = []
@@ -450,7 +504,6 @@ async def delete_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -464,16 +517,15 @@ async def delete_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == int(prospect_id),
-        CrmLead.organization_id == org_id,
-        CrmLead.status == PROSPECT_STATUS,
-        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == int(prospect_id),
+        CRMEnhancement.organization_id == org_id,
+        CRMEnhancement.status == PROSPECT_STATUS,
+        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
-    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.is_deleted = True
     lead.deleted_at = datetime.utcnow()
@@ -498,23 +550,21 @@ async def restore_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
 
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == int(prospect_id),
-        CrmLead.organization_id == org_id,
-        CrmLead.status == PROSPECT_STATUS,
-        CrmLead.is_deleted == True,
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == int(prospect_id),
+        CRMEnhancement.organization_id == org_id,
+        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.is_deleted == True,
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Deleted prospect not found")
     check_facility_access(auth, lead, db)
-    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.is_deleted = False
     lead.deleted_at = None
@@ -535,7 +585,6 @@ async def convert_prospect_to_opportunity(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
-    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Change a prospect's status to 'new', moving it into the opportunities pipeline."""
     org_id = get_org_id_for_user(auth, db)
@@ -544,16 +593,15 @@ async def convert_prospect_to_opportunity(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == int(prospect_id),
-        CrmLead.organization_id == org_id,
-        CrmLead.status == PROSPECT_STATUS,
-        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == int(prospect_id),
+        CRMEnhancement.organization_id == org_id,
+        CRMEnhancement.status == PROSPECT_STATUS,
+        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
-    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.status = "new"
     lead.updated_at = datetime.utcnow()

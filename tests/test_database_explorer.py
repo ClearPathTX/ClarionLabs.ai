@@ -38,7 +38,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
-    KeywordPerformance, CallLevelData, CrmLead,
+    KeywordPerformance, CallLevelData, CRMEnhancement,
     CampaignPerformance, SearchTermPerformance,
     AdGroupPerformance, AdsPerformance, ConversionAction,
     GoogleAdsChangeEvent,
@@ -54,7 +54,7 @@ _TEST_TABLES = [
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
     CallLevelData.__table__,
-    CrmLead.__table__,
+    CRMEnhancement.__table__,
     SearchTermPerformance.__table__,
     AdGroupPerformance.__table__,
     AdsPerformance.__table__,
@@ -199,7 +199,7 @@ def make_crm_enhancement(db: Session, org_id: str = ORG_ID, **kwargs):
         admitted=False,
     )
     defaults.update(kwargs)
-    row = CrmLead(**defaults)
+    row = CRMEnhancement(**defaults)
     db.add(row)
     db.commit()
     db.refresh(row)

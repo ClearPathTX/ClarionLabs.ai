@@ -25,7 +25,7 @@ class DataValidator:
     ALLOWED_TABLES = {
         'call_level_data', 'campaign_performance',
         'keyword_performance', 'search_term_performance', 'ad_group_performance',
-        'ads_performance', 'conversion_action', 'crm_leads',
+        'ads_performance', 'conversion_action', 'crm_enhancement',
         'google_ads_change_events'
     }
 
@@ -348,7 +348,7 @@ class DataValidator:
                     SUM(CASE WHEN vob_verified = true THEN 1 ELSE 0 END) as vob_verified,
                     SUM(CASE WHEN admitted = true THEN 1 ELSE 0 END) as admitted,
                     COUNT(DISTINCT campaign_name) as campaigns_with_leads
-                FROM crm_leads
+                FROM crm_enhancement
                 WHERE lead_created_at >= :start_date
                   AND lead_created_at <= :end_date
                   AND (:campaign_filter IS NULL OR campaign_name LIKE :campaign_pattern)
@@ -383,21 +383,21 @@ class DataValidator:
         try:
             # Check for data consistency
             google_conversions = report['metrics']['google_ads']['total_conversions']
-            crm_leads = report['metrics']['crm']['total_leads']
+            crm_enhancement = report['metrics']['crm']['total_leads']
             calls = report['metrics']['call_tracking']['total_calls']
 
             report['data_quality'] = {
-                'conversions_vs_leads_match': abs(google_conversions - crm_leads) <= 5,
-                'conversions_vs_leads_diff': abs(google_conversions - crm_leads),
+                'conversions_vs_leads_match': abs(google_conversions - crm_enhancement) <= 5,
+                'conversions_vs_leads_diff': abs(google_conversions - crm_enhancement),
                 'has_call_data': calls > 0,
                 'avg_call_duration_reasonable': report['metrics']['call_tracking']['avg_duration'] > 30,
             }
 
             # Add warnings for anomalies
-            if abs(google_conversions - crm_leads) > 5:
+            if abs(google_conversions - crm_enhancement) > 5:
                 report['warnings'].append(
                     f"Conversion mismatch: Google Ads shows {google_conversions} "
-                    f"conversions but CRM has {crm_leads} leads"
+                    f"conversions but CRM has {crm_enhancement} leads"
                 )
 
             if report['metrics']['call_tracking']['avg_duration'] < 30:

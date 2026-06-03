@@ -64,7 +64,7 @@ const BlogpostJournalist = lazyNamed(() => import('./pages/BlogpostJournalist'),
 const GoogleAdsGenerator = lazyNamed(() => import('./pages/GoogleAdsGenerator'), 'GoogleAdsGenerator')
 const CRMHome = lazyNamed(() => import('./pages/CRMHome'), 'CRMHome')
 const MyLeads = lazy(() => import('./pages/MyLeads'))
-const Opportunities = lazyNamed(() => import('./pages/Opportunities'), 'Opportunities')
+const Leads = lazyNamed(() => import('./pages/Leads'), 'Leads')
 const OpportunityDetail = lazyNamed(() => import('./pages/OpportunityDetail'), 'OpportunityDetail')
 const Contacts = lazyNamed(() => import('./pages/Contacts'), 'Contacts')
 const ContactDetail = lazyNamed(() => import('./pages/ContactDetail'), 'ContactDetail')
@@ -334,6 +334,26 @@ function App() {
     void authApi.repairLegacySession()
   }, [])
 
+  // Auth-expired listener. apiFetch dispatches `clarion:auth-expired` when
+  // a backend call returns 401 with a Bearer token attached. This is the
+  // single place that handles the cleanup so individual call sites don't
+  // each open-code logout-and-redirect logic. Skipped if already on a
+  // public/login route to avoid a redirect loop after voluntary logout.
+  useEffect(() => {
+    const onExpired = () => {
+      const path = window.location.pathname
+      if (path === '/login' || path === '/client-login' || path === '/') return
+      authApi.logout()
+      // Preserve where the user was so we can bounce them back after login.
+      // Login.tsx reads `?redirect=` (the existing post-login nav param) and
+      // `?session_expired=1` (handled below) to show a clear notice.
+      const redirect = encodeURIComponent(path + window.location.search)
+      window.location.href = `/login?session_expired=1&redirect=${redirect}`
+    }
+    window.addEventListener('clarion:auth-expired', onExpired)
+    return () => window.removeEventListener('clarion:auth-expired', onExpired)
+  }, [])
+
   // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
   // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
   // post-login navigation picks the new role up without a hard refresh.
@@ -405,11 +425,13 @@ function App() {
 
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Canonical leads list is now /crm/leads (see below). Old /prospects
+            URL redirects there so existing bookmarks keep working. */}
+        <Route path="/crm/prospects" element={<Navigate to="/crm/leads" replace />} />
         <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/my-prospects" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
-        {/* Redirects: old opportunity routes → prospects */}
-        <Route path="/crm/opportunities" element={<Navigate to="/crm/prospects" replace />} />
+        {/* Redirects: old opportunity routes → leads */}
+        <Route path="/crm/opportunities" element={<Navigate to="/crm/leads" replace />} />
         <Route path="/crm/opportunities/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/my-opportunities" element={<Navigate to="/crm/my-prospects" replace />} />
         <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -424,8 +446,8 @@ function App() {
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
         <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        {/* Redirects: old lead routes → prospects */}
-        <Route path="/crm/leads" element={<Navigate to="/crm/prospects" replace />} />
+        {/* Canonical leads list. */}
+        <Route path="/crm/leads" element={<ProtectedRoute><MediaGeneratorGuard><Leads /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/my-leads" element={<Navigate to="/crm/my-prospects" replace />} />
@@ -576,11 +598,13 @@ function App() {
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="synth" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="pulse" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        {/* Canonical leads list is now /saas/crm/leads (see below). Old
+            /prospects URL redirects there so bookmarks keep working. */}
+        <Route path="/saas/crm/prospects" element={<Navigate to="/saas/crm/leads" replace />} />
         <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/my-prospects" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
-        {/* Redirects: old opportunity routes → prospects */}
-        <Route path="/saas/crm/opportunities" element={<Navigate to="/saas/crm/prospects" replace />} />
+        {/* Redirects: old opportunity routes → leads */}
+        <Route path="/saas/crm/opportunities" element={<Navigate to="/saas/crm/leads" replace />} />
         <Route path="/saas/crm/opportunities/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/my-opportunities" element={<Navigate to="/saas/crm/my-prospects" replace />} />
         <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
@@ -598,8 +622,8 @@ function App() {
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />
         <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
-        {/* Redirects: old lead routes → prospects */}
-        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/prospects" replace />} />
+        {/* Canonical leads list. */}
+        <Route path="/saas/crm/leads" element={<SaaSProtectedRoute><Leads /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-prospects" replace />} />

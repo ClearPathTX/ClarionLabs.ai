@@ -33,7 +33,7 @@ from app.core.tenant import TenantContext
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
-    CrmLead,
+    CRMEnhancement,
     OrgEconomicTarget,
 )
 from app.services.audit_service import (
@@ -77,7 +77,7 @@ def _measured_rates(db: Session, org_id: str, lookback_days: int = 90) -> dict:
     """The org's recent measured funnel rates, used to back-calc ceilings.
 
     Reads campaign spend/clicks (CampaignPerformance) and lead/admit counts
-    (CrmLead) over the lookback window. Returns rates as fractions (0..1) plus
+    (CRMEnhancement) over the lookback window. Returns rates as fractions (0..1) plus
     the raw counts. Every rate guards divide-by-zero by returning None when the
     denominator is empty — the caller treats None as "not enough data".
     """
@@ -98,16 +98,16 @@ def _measured_rates(db: Session, org_id: str, lookback_days: int = 90) -> dict:
     spend = float(ads.cost_micros or 0) / 1_000_000
 
     leads = (
-        db.query(func.count(CrmLead.id))
-        .filter(CrmLead.organization_id == org_id, CrmLead.created_at >= since)
+        db.query(func.count(CRMEnhancement.id))
+        .filter(CRMEnhancement.organization_id == org_id, CRMEnhancement.created_at >= since)
         .scalar()
     ) or 0
     admits = (
-        db.query(func.count(CrmLead.id))
+        db.query(func.count(CRMEnhancement.id))
         .filter(
-            CrmLead.organization_id == org_id,
-            CrmLead.admitted == True,  # noqa: E712
-            CrmLead.created_at >= since,
+            CRMEnhancement.organization_id == org_id,
+            CRMEnhancement.admitted == True,  # noqa: E712
+            CRMEnhancement.created_at >= since,
         )
         .scalar()
     ) or 0

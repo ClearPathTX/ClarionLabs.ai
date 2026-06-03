@@ -277,41 +277,16 @@ def fetch_and_store_meta_lead(
                     f"campaign={lead_data.get('campaign_id')}: {notify_err}"
                 )
 
-            # ── Create linked CRM prospect ──────────────────────────
-            try:
-                from app.services.crm_prospect_intake import create_prospect_from_source
-
-                crm_lead, crm_action = create_prospect_from_source(
-                    db=db,
-                    org_id=organization_id,
-                    facility_id=resolved_facility_id,
-                    contact_name=full_name,
-                    contact_phone=phone_normalized,
-                    contact_email=email,
-                    contact_city=city,
-                    contact_state=state,
-                    contact_zip=zip_code,
-                    lead_source="Meta Ads",
-                    attribution_channel="meta",
-                    match_method="phone" if phone_hash else "none",
-                    facebook_lead_id=leadgen_id,
-                    campaign_id=lead_data.get("campaign_id"),
-                    campaign_name=lead_data.get("campaign_name"),
-                    facility_name=lead_data.get("form_name"),
-                    notes=f"Auto-created from Meta lead form: {lead_data.get('form_name', 'Unknown')}",
-                    meta_lead_record_id=meta_lead.id,
-                )
-                db.commit()
-                logger.info(
-                    f"CRM prospect {crm_lead.id} ({crm_action}) "
-                    f"linked to meta lead {leadgen_id}"
-                )
-            except Exception as crm_err:
-                logger.warning(
-                    f"Failed to create CRM prospect for meta lead {leadgen_id}: {crm_err}"
-                )
-                db.rollback()
-                # Don't fail the whole task — OrganizationMetaLead was already saved
+            # ── 2026-05-29 (Flagler): Meta leads no longer mirror into ──
+            # crm_enhancement. They live in organization_meta_leads only.
+            # Reason: client doesn't want Meta intake polluting the unified
+            # leads list. The previous create_prospect_from_source() call
+            # has been removed entirely. If this needs to come back, restore
+            # from git history at commit 6ec6a37c or earlier.
+            #
+            # Epic 12 note: facility_id IS still stamped on the
+            # OrganizationMetaLead row above (resolved_facility_id); only the
+            # CRM-prospect mirror is removed, not facility scoping.
 
         except Exception as dup_err:
             db.rollback()
@@ -741,30 +716,6 @@ def _store_backfill_lead(
     db.flush()
     db.commit()  # Commit the savepoint
 
-    # Create linked CRM prospect (same pattern as webhook task)
-    try:
-        from app.services.crm_prospect_intake import create_prospect_from_source
-
-        crm_lead, _ = create_prospect_from_source(
-            db=db,
-            org_id=organization_id,
-            contact_name=full_name,
-            contact_phone=phone_normalized,
-            contact_email=email,
-            contact_city=city,
-            contact_state=state,
-            contact_zip=zip_code,
-            lead_source="Meta Ads",
-            attribution_channel="meta",
-            match_method="phone" if phone_hash else "none",
-            facebook_lead_id=meta_lead_id,
-            campaign_id=lead_data.get("campaign_id"),
-            campaign_name=lead_data.get("campaign_name"),
-            facility_name=lead_data.get("form_name"),
-            notes=f"Auto-created from Meta backfill: {lead_data.get('form_name', 'Unknown')}",
-            meta_lead_record_id=meta_lead.id,
-        )
-        db.commit()
-    except Exception as crm_err:
-        logger.warning(f"Failed to create CRM prospect for backfill lead {meta_lead_id}: {crm_err}")
-        db.rollback()
+    # 2026-05-29 (Flagler): Meta leads no longer mirror into crm_enhancement.
+    # They live in organization_meta_leads only. See matching removal in
+    # fetch_and_store_meta_lead above for rationale.

@@ -430,11 +430,55 @@ async def update_facility(
     if request.npi is not None:
         facility.npi = request.npi
 
+    # Track whether this update is a disable transition so we can cascade
+    # the rep unassignment after the facility flag is flipped.
+    is_disabling = (
+        request.is_active is not None
+        and request.is_active is False
+        and facility.is_active is True
+    )
+
     if request.is_active is not None:
         facility.is_active = request.is_active
 
     db.commit()
     db.refresh(facility)
+
+    if is_disabling:
+        # Cascade: deactivate every rep assignment in BOTH tables. The dialer
+        # reads from FacilityRepAssignmentDB (legacy table) via the in-memory
+        # cache loaded at session start; FacilityRep is the newer canonical
+        # table used by the admin UI. Both must be deactivated so:
+        #   - the in-memory cache no longer routes leads from this facility
+        #     to the rep on the next reload
+        #   - the admin Reps modal shows the rep as unassigned
+        # Soft delete via is_active=False — re-enabling a facility does NOT
+        # auto-restore assignments; admin must re-assign reps explicitly.
+        now = datetime.utcnow()
+        rep_count_canonical = db.query(FacilityRepDB).filter(
+            FacilityRepDB.facility_id == facility.id,
+            FacilityRepDB.is_active == True,
+        ).update(
+            {FacilityRepDB.is_active: False},
+            synchronize_session=False,
+        )
+        rep_count_legacy = db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.facility_name == facility.name,
+            FacilityRepAssignmentDB.is_active == True,
+            FacilityRepAssignmentDB.organization_id == ctx.org_id,
+        ).update(
+            {
+                FacilityRepAssignmentDB.is_active: False,
+                FacilityRepAssignmentDB.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+        logger.info(
+            f"Facility '{facility.name}' disabled by user {current_user.id}: "
+            f"unassigned {rep_count_canonical} FacilityRep rows + "
+            f"{rep_count_legacy} legacy FacilityRepAssignment rows"
+        )
 
     logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
 

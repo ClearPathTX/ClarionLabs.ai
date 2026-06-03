@@ -30,7 +30,7 @@ from app.core.config import settings as app_settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEmailTemplate,
-    CrmLead,
+    CRMEnhancement,
     Organization,
     OrganizationMember,
     User,
@@ -71,6 +71,7 @@ VALID_ORG_CONFIG_KEYS = {
     "skip_prospect_stage",
     "disable_lead_delete",
     "facility_contact_email",
+    "business_development_email",
     "quarterly_admit_target",
 }
 
@@ -80,6 +81,8 @@ class OrgConfigUpdateRequest(BaseModel):
     skip_prospect_stage: Optional[bool] = None
     disable_lead_delete: Optional[bool] = None
     facility_contact_email: Optional[str] = None
+    # BD inbox emailed automatically on every Refer Out. Empty/null disables.
+    business_development_email: Optional[str] = None
     quarterly_admit_target: Optional[int] = None
 
 
@@ -236,16 +239,26 @@ async def update_org_config(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    # Merge only provided (non-None) keys into the crm sub-dict
+    # Merge ONLY the keys the user explicitly included in the request
+    # (exclude_unset=True). An included key with value None or "" means
+    # "clear this setting" — we pop the key from crm_config so a
+    # subsequent GET /crm/config returns the schema default rather than
+    # the stale stored value. Previously this used exclude_none=True,
+    # which silently dropped explicit clears and made it impossible to
+    # un-set an org email via the Settings UI (the field looked saved
+    # but the value persisted on the next reload).
     settings = dict(org.settings or {})
     crm_config = dict(settings.get("crm", {}))
 
-    updates = body.model_dump(exclude_none=True)
+    updates = body.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(status_code=422, detail="No config fields provided")
 
     for key, value in updates.items():
-        crm_config[key] = value
+        if value is None or value == "":
+            crm_config.pop(key, None)
+        else:
+            crm_config[key] = value
 
     settings["crm"] = crm_config
     org.settings = settings
@@ -518,9 +531,9 @@ async def preview_email_template(
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
-    lead = db.query(CrmLead).filter(
-        CrmLead.id == body.lead_id,
-        CrmLead.organization_id == org_id,
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == body.lead_id,
+        CRMEnhancement.organization_id == org_id,
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")

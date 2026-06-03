@@ -308,7 +308,7 @@ def apply_facility_filter(
 
     Usage:
         # Simple case — query rows owned by current facility:
-        query = apply_facility_filter(query, CrmLead, ctx.facility_id)
+        query = apply_facility_filter(query, CRMEnhancement, ctx.facility_id)
 
         # Shared-account case — also include override campaigns:
         query = apply_facility_filter(

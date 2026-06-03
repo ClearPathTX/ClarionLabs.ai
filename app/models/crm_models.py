@@ -7,7 +7,7 @@ the file was never committed. Most referenced classes already exist in
 under the names the CRM routes expect so imports resolve cleanly.
 
 Aliased names (existing class → name used by CRM routes):
-  CrmLead        → CRMLead
+  CRMEnhancement        → CRMLead
   CRMLeadNote           → CRMNote
   Task                  → CRMTask
   LeadStageTransition   → CRMLeadStageTransition
@@ -18,7 +18,7 @@ from app.models.sqlalchemy_models import (
     AuditLog as CRMAuditLog,
     CRMAccount,
     CRMContact,
-    CrmLead as CRMLead,
+    CRMEnhancement as CRMLead,
     CRMLeadNote as CRMNote,
     CRMListView,
     CRMNotificationPref,

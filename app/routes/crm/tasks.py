@@ -24,6 +24,7 @@ from .helpers import (
     get_contact_or_403,
     get_optional_facility_context,
     check_lead_facility_id_access,
+    require_org_for_writer,
 )
 from app.core.facility_context import FacilityContext
 from app.db.session import get_db
@@ -222,6 +223,7 @@ async def create_lead_task(
 ):
     """Create a task linked to a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
     check_lead_facility_id_access(lead, facility_ctx)
 
@@ -284,6 +286,8 @@ async def update_lead_task(
 ):
     """Update a task on a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
+
     if facility_ctx is not None and facility_ctx.facility_id is not None:
         lead = get_lead_or_403(lead_id, org_id, db)
         check_lead_facility_id_access(lead, facility_ctx)
@@ -337,6 +341,8 @@ async def delete_lead_task(
 ):
     """Soft-delete a task."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
+
     if facility_ctx is not None and facility_ctx.facility_id is not None:
         lead = get_lead_or_403(lead_id, org_id, db)
         check_lead_facility_id_access(lead, facility_ctx)
@@ -597,6 +603,7 @@ async def create_contact_task(
 ):
     """Create a task linked to a nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     task = CRMTask(
@@ -642,6 +649,7 @@ async def update_contact_task(
 ):
     """Update a task on a contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -691,6 +699,7 @@ async def delete_contact_task(
 ):
     """Soft-delete a task on a contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,

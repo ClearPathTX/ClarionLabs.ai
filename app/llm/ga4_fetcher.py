@@ -359,7 +359,7 @@ class GA4DataFetcher:
                 " COUNT(DISTINCT CASE WHEN ce.vob_verified = true THEN cld.gclid END) AS vob_leads,"
                 " COUNT(DISTINCT CASE WHEN ce.admitted = true THEN cld.gclid END) AS admits"
                 " FROM call_level_data cld"
-                " INNER JOIN crm_leads ce ON ce.gclid = cld.gclid"
+                " INNER JOIN crm_enhancement ce ON ce.gclid = cld.gclid"
                 " WHERE cld.call_datetime >= :start_date"
                 " AND cld.call_datetime <= :end_date"
                 " AND cld.landing_page_url IS NOT NULL"

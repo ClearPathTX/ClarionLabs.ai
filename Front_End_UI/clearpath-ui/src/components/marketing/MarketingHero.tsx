@@ -33,7 +33,7 @@ interface MarketingHeroProps {
   errorMsg?: string | null
 }
 
-export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: MarketingHeroProps) {
+export function MarketingHero({ onDemoClick, errorMsg }: MarketingHeroProps) {
   const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
   const [isWide, setIsWide] = React.useState(false)
@@ -190,7 +190,7 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center' }}>
               <Btn kind="primary" iconRight="arrow-right" onClick={onDemoClick}>
-                {isDemoLoading ? 'Loading demo…' : 'Try the interactive demo'}
+                Book a demo
               </Btn>
               <Btn kind="secondary" onClick={() => navigate('/login')}>
                 Sign in

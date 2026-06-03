@@ -1,7 +1,7 @@
 """
 CRM Database Session
 ====================
-The CRM tables (CrmLead/CRMLead, notes, tasks, etc.) live in the
+The CRM tables (CRMEnhancement/CRMLead, notes, tasks, etc.) live in the
 consolidated clarion_postgres database (same as the main application).
 
 This module re-exports the main engine and session factory under CRM-specific

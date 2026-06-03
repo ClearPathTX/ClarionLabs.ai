@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import {
@@ -8,7 +8,7 @@ import {
   Mail, ArrowRight,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from '../components/crm'
-import { crmApi, contactApi } from '../services/crmApi'
+import { crmApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
 import { usePicklists } from '../hooks/usePicklists'
 import { CRMProvider, useCRM } from '../contexts/CRMContext'
@@ -179,6 +179,22 @@ const CRMHomeInner = () => {
   const [quarterAnalytics, setQuarterAnalytics] = useState<CRMAnalytics | null>(null)
   const [todaysTasks, setTodaysTasks] = useState<CRMTask[]>([])
   const [overdueTasks, setOverdueTasks] = useState<CRMTask[]>([])
+
+  // Bundle 6.16 — mark a task done from the Today's Agenda card. Optimistic
+  // drop from both lists, then PATCH; on failure, log and let the next
+  // refresh reconcile (we don't roll back the optimistic state because the
+  // user already saw the row disappear and a revert mid-flow is worse UX
+  // than a stale optimistic state that the next page refresh fixes).
+  const completeTaskFromAgenda = useCallback(async (task: CRMTask) => {
+    if (!task.lead_id || task.status === 'done') return
+    setOverdueTasks((prev) => prev.filter((t) => t.id !== task.id))
+    setTodaysTasks((prev) => prev.filter((t) => t.id !== task.id))
+    try {
+      await crmApi.updateLeadTask(task.lead_id, task.id, { status: 'done' })
+    } catch (e) {
+      console.error('Failed to complete task from agenda:', e)
+    }
+  }, [])
   const [taskStats, setTaskStats] = useState<TaskStats | null>(null)
   const [contactStats, setContactStats] = useState<ContactStats | null>(null)
   const [myLeadsBuckets, setMyLeadsBuckets] = useState<Record<string, number>>({})
@@ -210,36 +226,39 @@ const CRMHomeInner = () => {
 
     ;(async () => {
       try {
-        // Pitch notes are manager-only — fetched in a separate effect that
-        // depends on isManager, so the main fetch isn't re-run when the role
-        // resolves from the default 'member' after the config API responds.
-        const [a, qa, allTasks, ts, cs, ml, spark7, stages] = await Promise.all([
-          crmApi.getAnalytics().catch(() => null),
-          crmApi.getAnalytics(quarterStart, today).catch(() => null),
-          crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
-          crmApi.getTaskStats().catch(() => null),
-          contactApi.getStats().catch(() => null),
-          crmApi.getMyLeads({ page_size: 50, owner: 'all', created: 'all' }).catch(() => null),
-          crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
-          crmApi.getOpportunitiesByStage().catch(() => []),
-        ])
+        // 2026-05-29 perf Win 4: single bundle call replaces 8 parallel
+        // fetches. Server runs all sub-queries against one DB session +
+        // benefits from each sub-call's individual caches (analytics 60s,
+        // opps_by_stage 60s, etc.). Same shape per widget as before —
+        // null fields when a sub-call errored, same as the old
+        // `.catch(() => null)` chain.
+        const bundle = await crmApi.getHomeBundle({
+          quarter_start: quarterStart,
+          today,
+          spark_from: spark7From,
+          spark_interval: 'day',
+          my_tasks_page_size: 200,
+          my_leads_page_size: 50,
+        })
         if (!cancelled) {
-          setAnalytics(a)
-          setQuarterAnalytics(qa)
-          const tasks: CRMTask[] = (allTasks as any).tasks || []
+          setAnalytics(bundle.analytics_overall as any)
+          setQuarterAnalytics(bundle.analytics_quarter as any)
+          const tasks: CRMTask[] = (bundle.my_tasks as any)?.tasks || []
           setOverdueTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done'))
           setTodaysTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done'))
-          setTaskStats(ts)
-          setContactStats(cs)
+          setTaskStats(bundle.task_stats as any)
+          setContactStats(bundle.contact_stats as any)
+          const ml = bundle.my_leads
           if (ml) {
             if ((ml as any).buckets) setMyLeadsBuckets((ml as any).buckets)
             if ((ml as any).leads) setWorklistLeads((ml as any).leads)
           }
+          const spark7 = bundle.conversion_spark7
           if (spark7 && spark7.series && spark7.series.length >= 2) {
             setSparkPipeline(spark7.series.map((p: any) => p.total_leads ?? 0))
             setSparkAdmitted(spark7.series.map((p: any) => p.admitted ?? 0))
           }
-          if (stages) setStageStats(stages)
+          if (bundle.opps_by_stage) setStageStats(bundle.opps_by_stage as any)
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -356,7 +375,7 @@ const CRMHomeInner = () => {
   // ── Quick actions ──────────────────────────────────────────────────
   const quickActions = (
     <div className="flex items-center gap-2">
-      <button onClick={() => navigate(`${crmBase}/prospects`)}
+      <button onClick={() => navigate(`${crmBase}/leads`)}
         className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors">
         <Plus className="w-3.5 h-3.5" /> New Prospect
       </button>
@@ -430,7 +449,7 @@ const CRMHomeInner = () => {
           {/* KPI Strip — unified row with hairline dividers */}
           <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-(--hairline) bg-(--surface-2) rounded-b-xl overflow-hidden">
             {[
-              { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/prospects`) },
+              { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/leads`) },
               { label: 'Admitted', value: quotaCurrent || (analytics?.admitted_count ?? 0), secondary: `${admitRate}% admit rate`, spark: sparkAdmitted, delta: sparkAdmitted.length >= 2 ? sparkAdmitted[sparkAdmitted.length - 1] - sparkAdmitted[0] : null, warn: false, onClick: () => navigate(`${crmBase}/dashboard`) },
               { label: 'Due Today', value: (taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0), secondary: `${taskStats?.overdue ?? 0} overdue`, spark: [], delta: null, warn: (taskStats?.overdue ?? 0) > 0, onClick: () => navigate(`${crmBase}/my-prospects`) },
               { label: 'Contacts', value: contactStats?.total ?? 0, secondary: `${contactStats?.overdue ?? 0} overdue follow-ups`, spark: [], delta: null, warn: false, onClick: () => navigate(`${crmBase}/contacts`) },
@@ -676,9 +695,21 @@ const CRMHomeInner = () => {
                     </p>
                     <ul className="space-y-1.5">
                       {overdueTasks.slice(0, 3).map(t => (
-                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}?tab=tasks`) : undefined}
                           className={`px-2.5 py-2 rounded-md bg-(--accent-2-soft) border border-(--accent-2-line) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--accent-2-soft)' : ''}`}>
-                          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent-2)" />
+                          {/* Click to mark complete — stopPropagation so the
+                              row click (navigate to lead) doesn't also fire.
+                              Bundle 6.16 fix for QA report "tasks populate
+                              but cannot be marked complete." */}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); completeTaskFromAgenda(t) }}
+                            className="mt-0.5 shrink-0 hover:text-(--ok) transition-colors"
+                            title="Mark complete"
+                            aria-label="Mark task complete"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-(--accent-2)" />
+                          </button>
                           <div className="flex-1 min-w-0">
                             <p className="text-(--ink) truncate">{t.task_text}</p>
                             <div className="flex items-center gap-2 mt-0.5">
@@ -699,9 +730,17 @@ const CRMHomeInner = () => {
                     {overdueTasks.length > 0 && <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-1.5">Due Today ({todaysTasks.length})</p>}
                     <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
                       {todaysTasks.slice(0, 5).map(t => (
-                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}?tab=tasks`) : undefined}
                           className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}>
-                          <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); completeTaskFromAgenda(t) }}
+                            className="mt-0.5 shrink-0 hover:text-(--ok) transition-colors"
+                            title="Mark complete"
+                            aria-label="Mark task complete"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-(--accent)" />
+                          </button>
                           <div className="flex-1 min-w-0">
                             <p className="text-(--ink) truncate">{t.task_text}</p>
                             <div className="flex items-center gap-2 mt-0.5">
@@ -832,7 +871,7 @@ const CRMHomeInner = () => {
             {/* Recent Pitch Notes — manager-only (admin/owner) */}
             {isManager && (
             <GlassCard title="Recent Pitch Notes" subtitle="Latest closer pitch activity" icon={FileText} accent="cyan"
-              footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/prospects`)} />}>
+              footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/leads`)} />}>
               {recentPitchNotes.length > 0 ? (
                 <ul className="w-full space-y-1.5 max-h-[200px] overflow-y-auto">
                   {recentPitchNotes.map(pn => {

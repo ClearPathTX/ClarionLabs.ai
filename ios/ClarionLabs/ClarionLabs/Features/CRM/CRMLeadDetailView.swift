@@ -47,35 +47,26 @@ struct CRMLeadDetailView: View {
             Color.clBackground.ignoresSafeArea()
 
             if isLoading && lead == nil {
-                ProgressView()
-                    .tint(Color.clCyan)
-                    .onAppear { DebugLog.write("body: showing ProgressView", tag: "CRM_DETAIL") }
+                PatientDetailSkeleton()
+                    .transition(.opacity)
             } else if let lead {
                 content(lead)
-                    .onAppear { DebugLog.write("body: showing content(lead) id=\(lead.id)", tag: "CRM_DETAIL") }
-            } else if let error {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.largeTitle)
-                            .foregroundStyle(Color.clError)
-                        Text("Error loading lead:")
-                            .foregroundStyle(Color.clTextPrimary)
-                            .fontWeight(.semibold)
-                        Text(error)
-                            .foregroundStyle(Color.clTextSecondary)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                        Button("Retry") { Task { await loadLead() } }
-                            .foregroundStyle(Color.clCyan)
-                    }
-                    .padding(16)
+            } else if let error, !error.isEmpty {
+                EmptyStateView(
+                    icon: "exclamationmark.triangle",
+                    title: "Couldn't load lead",
+                    subtitle: error,
+                    actionTitle: "Retry"
+                ) {
+                    self.error = nil
+                    Task { await loadLead() }
                 }
-                .onAppear { DebugLog.write("body: showing error=\(error)", tag: "CRM_DETAIL") }
             } else {
-                Text("Waiting…")
-                    .foregroundStyle(Color.clTextSecondary)
-                    .onAppear { DebugLog.write("body: showing Waiting (lead=nil, error=nil, isLoading=\(isLoading))", tag: "CRM_DETAIL") }
+                EmptyStateView(
+                    icon: "person.crop.circle.badge.questionmark",
+                    title: "Lead unavailable",
+                    subtitle: nil
+                )
             }
         }
         .navigationTitle(lead?.displayName ?? "Lead")
@@ -1461,28 +1452,62 @@ struct CRMLeadDetailView: View {
     private func loadLead() async {
         DebugLog.write("loadLead START leadId=\(leadId)", tag: "CRM_DETAIL")
         isLoading = true
+
+        // Fetch lead detail + calls in parallel — calls only depend on leadId,
+        // not on the lead detail payload, so there's no reason to serialize.
+        // This trims ~one round-trip off first paint on the detail screen.
+        async let leadResult: LeadDetail = apiClient.request(.crmLeadDetail(leadId: leadId))
+        async let callsResult: () = loadCalls()
+
         do {
-            DebugLog.write("calling apiClient.request(.crmLeadDetail)", tag: "CRM_DETAIL")
-            let result: LeadDetail = try await apiClient.request(.crmLeadDetail(leadId: leadId))
-            DebugLog.write("decoded LeadDetail OK id=\(result.id) name=\(result.contactName ?? "nil")", tag: "CRM_DETAIL")
-            lead = result
-            DebugLog.write("lead @State set, calling loadCalls", tag: "CRM_DETAIL")
-            await loadCalls()
-            DebugLog.write("loadCalls returned", tag: "CRM_DETAIL")
+            lead = try await leadResult
+            await callsResult
+            DebugLog.write("decoded LeadDetail + calls OK", tag: "CRM_DETAIL")
+        } catch let apiError as APIError where apiError.isCancellation {
+            // Tab switch / view disappear — don't render an error.
+            await callsResult
         } catch {
-            let msg = "loadLead FAILED: \(error) | \(String(describing: error))"
-            DebugLog.write(msg, tag: "CRM_DETAIL")
+            let msg = humanReadableError(error)
+            DebugLog.write("loadLead FAILED: \(error)", tag: "CRM_DETAIL")
             self.error = msg
+            await callsResult
         }
         isLoading = false
         DebugLog.write("loadLead END", tag: "CRM_DETAIL")
     }
 
+    /// Eager-load every panel the user is likely to visit. Independent calls
+    /// fan out — total wall-clock is bounded by the slowest single request,
+    /// not the sum of all of them.
     private func loadAll() async {
-        await loadLead()
-        await loadNotes()
-        await loadTasks()
-        if teamMembers.isEmpty { await loadTeam() }
+        async let lead: () = loadLead()
+        async let notes: () = loadNotes()
+        async let tasks: () = loadTasks()
+        async let team: () = teamMembers.isEmpty ? loadTeam() : ()
+        _ = await (lead, notes, tasks, team)
+    }
+
+    /// Translate APIError codes into copy a user can act on.
+    private func humanReadableError(_ error: Error) -> String {
+        guard let api = error as? APIError else {
+            return error.localizedDescription
+        }
+        switch api {
+        case .unauthorized, .emailNotVerified:
+            return "Your session expired. Please sign in again."
+        case .forbidden:
+            return "You don't have access to this lead."
+        case .notFound:
+            return "This lead no longer exists."
+        case .networkError, .timeout:
+            return "Check your connection and try again."
+        case .serverError:
+            return "Server hiccup — try again in a moment."
+        case .cancelled:
+            return ""
+        default:
+            return api.errorDescription ?? error.localizedDescription
+        }
     }
 
     private func loadCalls() async {

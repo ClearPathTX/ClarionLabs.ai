@@ -477,7 +477,7 @@ def _fetch_digest_data(
             COUNT(*) AS total_leads,
             COUNT(CASE WHEN vob_verified = true THEN 1 END) AS vob_count,
             COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
-        FROM crm_leads
+        FROM crm_enhancement
         WHERE lead_created_at >= :start_date AND lead_created_at <= :end_date
           AND organization_id = :org_id
     """), {"start_date": start_date, "end_date": end_date, "org_id": org_id}).fetchone()

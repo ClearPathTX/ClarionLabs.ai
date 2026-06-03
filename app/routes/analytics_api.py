@@ -13,7 +13,7 @@ from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
-    CrmLead,
+    CRMEnhancement,
     AdGroupPerformance,
     CallLevelData,
     CampaignPerformance,
@@ -1099,38 +1099,38 @@ async def get_campaign_details(
         avg_quality_score = float(avg_quality_score_result.avg_qs or 0) if avg_quality_score_result else 0.0
 
         # Get leads from CRM
-        leads_query = db.query(func.count(CrmLead.id)).filter(
-            CrmLead.organization_id == ctx.org_id,
-            CrmLead.campaign_id == campaign_id
+        leads_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.organization_id == ctx.org_id,
+            CRMEnhancement.campaign_id == campaign_id
         )
         if start_date and end_date:
             leads_query = leads_query.filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date
             )
         leads_count = leads_query.scalar() or 0
 
-        vob_query = db.query(func.count(CrmLead.id)).filter(
-            CrmLead.organization_id == ctx.org_id,
-            CrmLead.campaign_id == campaign_id,
-            CrmLead.vob_verified == True
+        vob_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.organization_id == ctx.org_id,
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.vob_verified == True
         )
         if start_date and end_date:
             vob_query = vob_query.filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date
             )
         vob_count = vob_query.scalar() or 0
 
-        admission_query = db.query(func.count(CrmLead.id)).filter(
-            CrmLead.organization_id == ctx.org_id,
-            CrmLead.campaign_id == campaign_id,
-            CrmLead.admitted == True
+        admission_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.organization_id == ctx.org_id,
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.admitted == True
         )
         if start_date and end_date:
             admission_query = admission_query.filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date
             )
         admission_count = admission_query.scalar() or 0
 
@@ -1514,20 +1514,20 @@ async def get_campaign_details(
 
         # Get ALL lead data grouped by date in ONE query
         lead_daily_query = db.query(
-            func.date(CrmLead.lead_created_at).label('date'),
-            func.count(CrmLead.id).label('leads'),
-            func.sum(func.cast(CrmLead.vob_verified, Integer)).label('vob'),
-            func.sum(func.cast(CrmLead.admitted, Integer)).label('admissions')
+            func.date(CRMEnhancement.lead_created_at).label('date'),
+            func.count(CRMEnhancement.id).label('leads'),
+            func.sum(func.cast(CRMEnhancement.vob_verified, Integer)).label('vob'),
+            func.sum(func.cast(CRMEnhancement.admitted, Integer)).label('admissions')
         ).filter(
-            CrmLead.organization_id == ctx.org_id,
-            CrmLead.campaign_id == campaign_id
+            CRMEnhancement.organization_id == ctx.org_id,
+            CRMEnhancement.campaign_id == campaign_id
         )
         if start_date and end_date:
             lead_daily_query = lead_daily_query.filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date
             )
-        lead_daily = lead_daily_query.group_by(func.date(CrmLead.lead_created_at)).all()
+        lead_daily = lead_daily_query.group_by(func.date(CRMEnhancement.lead_created_at)).all()
 
         # Create dicts for fast lookup
         lead_by_date = {row.date: row for row in lead_daily}
@@ -1848,7 +1848,7 @@ async def get_landing_pages(
 ):
     """
     Landing page performance aggregated from call_level_data.
-    Groups by landing_page_url and joins crm_leads via gclid to surface
+    Groups by landing_page_url and joins crm_enhancement via gclid to surface
     lead funnel metrics (leads, VOB, admissions) per landing page.
     Top 25 by call volume. Cached for 5 minutes.
     """
@@ -1885,17 +1885,17 @@ async def get_landing_pages(
             func.split_part(CallLevelData.landing_page_url, '?', 1), '#', 1
         )
 
-        # Main query: call_level_data LEFT JOIN crm_leads on gclid
+        # Main query: call_level_data LEFT JOIN crm_enhancement on gclid
         q = (
             db.query(
                 base_url_expr.label("base_url"),
                 func.count(distinct(CallLevelData.call_id)).label("total_calls"),
-                func.count(distinct(CrmLead.id)).label("total_leads"),
+                func.count(distinct(CRMEnhancement.id)).label("total_leads"),
                 func.count(
-                    case((CrmLead.vob_verified == True, CrmLead.id), else_=None)
+                    case((CRMEnhancement.vob_verified == True, CRMEnhancement.id), else_=None)
                 ).label("vob_count"),
                 func.count(
-                    case((CrmLead.admitted == True, CrmLead.id), else_=None)
+                    case((CRMEnhancement.admitted == True, CRMEnhancement.id), else_=None)
                 ).label("admissions_count"),
                 # Avg talk time — only non-zero (unanswered calls skew the avg)
                 func.avg(
@@ -1904,14 +1904,14 @@ async def get_landing_pages(
                 # Most frequent search term that landed on this page
                 func.mode().within_group(CallLevelData.search_term).label("top_search_term"),
                 # Avg CRM lead score for linked leads
-                func.avg(CrmLead.lead_score).label("avg_lead_score"),
+                func.avg(CRMEnhancement.lead_score).label("avg_lead_score"),
             )
             .outerjoin(
-                CrmLead,
+                CRMEnhancement,
                 and_(
-                    CallLevelData.gclid == CrmLead.gclid,
+                    CallLevelData.gclid == CRMEnhancement.gclid,
                     CallLevelData.gclid.isnot(None),
-                    CrmLead.organization_id == ctx.org_id,
+                    CRMEnhancement.organization_id == ctx.org_id,
                 )
             )
             .filter(

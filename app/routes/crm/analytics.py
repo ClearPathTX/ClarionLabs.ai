@@ -50,11 +50,47 @@ from app.db.session import get_db  # CallLevelData, CampaignPerformance stay in 
 from app.models.crm_models import CRMLead, CRMNote, CRMTask, CRMLeadStageTransition
 from app.models.sqlalchemy_models import User, CallLevelData, CampaignPerformance
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.cache_service import cache_get, cache_set
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["CRM - Analytics"])
+
+
+# =============================================================================
+# Analytics result cache
+# =============================================================================
+# 2026-05-29: opening CRM Home fires two get_crm_analytics() calls in parallel
+# (overall + quarter-to-date) — each does 4 GROUP BYs over crm_enhancement,
+# taking ~1.5s at Flagler scale. Reps see ~3 seconds of "loading" before any
+# CRM widget renders.
+#
+# Wrap the entire response object in Redis. Keys are per-org and per-date-range
+# so different reps don't leak data and different time windows don't collide.
+# 60s TTL matches the CRM Home polling cadence — fresh-enough numbers without
+# making every page-load a 1.5s wait.
+#
+# We DON'T cache when the response is empty / errored / orgless — those are
+# transient states we want to retry, not freeze.
+_ANALYTICS_CACHE_TTL_SECONDS = 60
+
+
+def _analytics_cache_key(prefix: str, org_id: str, **filters) -> str:
+    """Stable Redis key for an analytics response.
+
+    `prefix` distinguishes endpoints (e.g. 'crm_analytics' vs
+    'conversion_ts'); `org_id` scopes per tenant; remaining filters
+    (date_from, date_to, granularity, etc.) become sorted key=value
+    fragments. Date params are ISO-stringified by the caller.
+    """
+    parts = [prefix, org_id]
+    for k in sorted(filters.keys()):
+        v = filters[k]
+        if v is None or v == "":
+            continue
+        parts.append(f"{k}={v}")
+    return "crm_analytics:" + ":".join(parts)
 
 
 def _require_analytics_auth(user: Optional[User], org_id: Optional[str]) -> None:
@@ -94,6 +130,20 @@ async def get_crm_analytics(
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
 
+        # 60s Redis cache. CRM Home fires two get_crm_analytics() calls in
+        # parallel (overall + quarter), each ~1.5s at Flagler scale —
+        # caching saves up to 3s on every CRM Home mount. Key includes
+        # the date window so different ranges don't collide.
+        cache_key = _analytics_cache_key(
+            "crm_analytics",
+            org_id,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+        )
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return CRMAnalytics(**cached)
+
         # Build the org + date filter once; reused across all queries so
         # each one is a single predicate-pushdown pass over the created-at index.
         seven_days_ago = datetime.now() - timedelta(days=7)
@@ -128,7 +178,7 @@ async def get_crm_analytics(
             base_filters.append(CRMLead.lead_created_at <= date_to)
 
         # Query 1 — aggregate all scalar counts in a single row.
-        # Each COUNT(CASE WHEN ...) shares the same scan of crm_leads.
+        # Each COUNT(CASE WHEN ...) shares the same scan of crm_enhancement.
         agg = db.query(
             func.count(CRMLead.id).label("total"),
             func.count(case((CRMLead.vob_verified == True, 1))).label("vob_verified"),
@@ -190,7 +240,7 @@ async def get_crm_analytics(
         admission_rate = (admitted_count / total_leads) if total_leads > 0 else 0
         conversion_rate = admission_rate  # Same as admission rate for now
 
-        return CRMAnalytics(
+        response = CRMAnalytics(
             total_leads=total_leads,
             vob_verified_count=vob_verified_count,
             admitted_count=admitted_count,
@@ -202,7 +252,25 @@ async def get_crm_analytics(
             recent_activity_count=recent_activity_count,
             vob_by_status=vob_by_status,
         )
+        # Cache the dict form (Pydantic .model_dump()) so cache_get can
+        # rehydrate without keeping the model class in the cache layer.
+        # Skip caching empty responses — those indicate transient issues
+        # (rare, but if a query returned 0 rows from a misconfigured
+        # filter we don't want to freeze that for 60s).
+        if total_leads > 0:
+            try:
+                cache_set(
+                    cache_key,
+                    response.model_dump(mode="json"),
+                    ttl_seconds=_ANALYTICS_CACHE_TTL_SECONDS,
+                )
+            except Exception as cache_err:
+                # Cache write failure should never break the response.
+                logger.warning(f"[crm_analytics] cache write failed: {cache_err}")
+        return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching CRM analytics: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error fetching analytics: {str(e)}")
@@ -774,7 +842,7 @@ async def get_geographic_analytics(
 
 # =============================================================================
 # CRM-NATIVE ANALYTICS (Dashboard & Activity Insights)
-# All queries target clarion_crm DB only — no CallLevelData / crm_leads.
+# All queries target clarion_crm DB only — no CallLevelData / crm_enhancement.
 # =============================================================================
 
 STATE_NAMES = {
@@ -806,6 +874,20 @@ async def get_conversion_timeseries(
     try:
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
+
+        # 60s Redis cache. CRM Home calls this once with a fixed 7-day
+        # window to populate the sparkline. The query does a GROUP BY +
+        # date_trunc over crm_enhancement which can be expensive on large orgs.
+        cache_key = _analytics_cache_key(
+            "conversion_ts",
+            org_id,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+            interval=interval,
+        )
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return ConversionTimeseries(**cached)
 
         period_col = func.date_trunc(interval, CRMLead.lead_created_at).label("period")
 
@@ -853,8 +935,20 @@ async def get_conversion_timeseries(
                 admit_rate=round(admitted / total, 3) if total else 0,
             ))
 
-        return ConversionTimeseries(interval=interval, series=series)
+        response = ConversionTimeseries(interval=interval, series=series)
+        if series:
+            try:
+                cache_set(
+                    cache_key,
+                    response.model_dump(mode="json"),
+                    ttl_seconds=_ANALYTICS_CACHE_TTL_SECONDS,
+                )
+            except Exception as cache_err:
+                logger.warning(f"[conversion_ts] cache write failed: {cache_err}")
+        return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching conversion timeseries: {e}")
         raise HTTPException(status_code=500, detail="Error fetching conversion timeseries")
@@ -936,7 +1030,7 @@ async def get_lead_geographic(
 def _facility_lead_subq(db: Session, org_id: Optional[str], facility_id: Optional[str]):
     """Return a subquery of lead IDs in the given facility (org-scoped).
 
-    Helper for analytics that aggregate CrmNote / CrmTask / CrmLeadStageTransition
+    Helper for analytics that aggregate CrmNote / CrmTask / LeadStageTransition
     rows that lack their own ``facility_id`` column. Returns None when no
     facility scope is in effect.
     """

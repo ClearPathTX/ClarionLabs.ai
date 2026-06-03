@@ -150,7 +150,7 @@ from app.models.sqlalchemy_models import (
     # Audit log (used by create endpoints via log_audit)
     AuditLog,
     # CRM models
-    CrmLead, CallLevelData, CampaignPerformance,
+    CRMEnhancement, CallLevelData, CampaignPerformance,
     # Messenger / Power Dialer models
     PowerDialerLead, LeadMessage,
     # Chat room models
@@ -246,7 +246,7 @@ _TEST_TABLES = [
     # --- Audit log (FK → organizations, users) ---
     AuditLog.__table__,
     # --- CRM tables (FK → organizations) ---
-    CrmLead.__table__,
+    CRMEnhancement.__table__,
     CallLevelData.__table__,
     CampaignPerformance.__table__,
     # --- Messenger / Power Dialer (FK → organizations, self-ref) ---

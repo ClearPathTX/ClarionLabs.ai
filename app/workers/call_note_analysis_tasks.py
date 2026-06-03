@@ -110,7 +110,7 @@ def _perform_call_note_analysis(db, days=180, subtract_days=0):
     # Get notes
     query = text(
         "SELECT call_note, admitted"
-        " FROM crm_leads"
+        " FROM crm_enhancement"
         " WHERE call_note IS NOT NULL"
         " AND call_note != ''"
         " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
@@ -120,7 +120,7 @@ def _perform_call_note_analysis(db, days=180, subtract_days=0):
     if subtract_days > 0:
         query = text(
             "SELECT call_note, admitted"
-            " FROM crm_leads"
+            " FROM crm_enhancement"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND lead_created_at >= NOW() - :total_days * INTERVAL '1 day'"

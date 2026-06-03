@@ -10,7 +10,8 @@ const API_BASE_URL = API_URL
 // Types
 export interface LeadListItem {
   id: number
-  lead_id: string
+  // Nullable: CTM- and Meta-created prospects don't carry a Google Ads lead_id.
+  lead_id: string | null
   gclid: string | null
   campaign_id: number | null
   campaign_name: string | null
@@ -55,9 +56,43 @@ export interface CRMListView {
   sort_order?: string | null
   is_default: boolean
   is_shared: boolean
+  // NULL/undefined for ordinary user views; 'hotlist' for the org's editable
+  // Hotlist system view. Only admins may edit/delete a 'hotlist' view.
+  view_kind?: string | null
   user_id: number
   created_at?: string | null
   updated_at?: string | null
+}
+
+/**
+ * Advanced filter criteria for the Leads list. This single shape is used for
+ * BOTH the filter-panel state AND the saved-View `filter_json` payload, so
+ * "apply a view" is just an assignment. Persisted views carry `_v` for future
+ * migration; unknown keys are ignored on load. Mirrors the backend
+ * LeadFilterSpec query params (plural names).
+ */
+export interface LeadsAdvancedFilters {
+  _v?: number
+  stage_names?: string[]
+  lead_sources?: string[]
+  // numeric user ids, plus the literal 'unassigned' sentinel
+  owner_user_ids?: (number | 'unassigned')[]
+  created_from?: string
+  created_to?: string
+  last_activity_from?: string
+  last_activity_to?: string
+  next_follow_up_from?: string
+  next_follow_up_to?: string
+  vob_verified?: boolean   // tri-state: undefined = any
+  admitted?: boolean       // tri-state: undefined = any
+  overdue?: boolean
+  is_hotlist?: boolean
+  is_manual_entry?: boolean
+}
+
+export interface LeadsFilterOptions {
+  sources: string[]
+  states: string[]
 }
 
 export interface LeadsListResponse {
@@ -80,6 +115,14 @@ export interface OpportunityItem {
   account_id: string | null
   name: string
   stage_name: string | null
+  /**
+   * Raw lead_status picklist VALUE (e.g. "pending_vob", "referred_out") —
+   * NOT the human label. Source is crm_enhancement.status promoted to the
+   * top of the list/detail response by _lead_to_prospect_dict /
+   * _lead_to_opp_dict on the backend. Render via <LeadStatusBadge> which
+   * resolves the label + color from the lead_status picklist.
+   */
+  status: string | null
   amount: number | null
   probability: number | null
   expected_revenue: number | null
@@ -116,6 +159,11 @@ export interface OpportunitiesListResponse {
   page: number
   page_size: number
   total_pages: number
+  // 2026-05-28 — server-side dedup. When dedup is on, `total` is the
+  // unique-person count and `raw_total` is the pre-dedup row count.
+  // `duplicates_hidden = raw_total - total` when dedup is on, else 0.
+  raw_total?: number
+  duplicates_hidden?: number
 }
 
 export interface ContactRoleItem {
@@ -148,6 +196,12 @@ export interface ProspectsFilters {
   owner_user_id?: number
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  // Hotlist pill: when true, the backend widens the status filter from
+  // the default intake queue (prospect/new) to HOTLIST_STAGES (Needs F/U,
+  // Needs Assessment, Pending VOB, Approved for Admission, Rebook,
+  // Pending Admit). Server-side so total count + pagination reflect the
+  // org-wide working set.
+  hotlist?: boolean
 }
 
 export interface OpportunitiesFilters {
@@ -161,6 +215,32 @@ export interface OpportunitiesFilters {
   owner_user_id?: number
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  // 2026-05-28 — when true (default), the backend collapses duplicate Lead
+  // records by (phone_hash → email_hash → name_hash) and keeps the most-
+  // recently-touched row per unique person. Toggled off to see the raw list.
+  dedup?: boolean
+  // 2026-05-28 — Flagler feedback. When true, the backend restricts results
+  // to active-pipeline stages (Needs F/U, Needs Assessment, Pending VOB,
+  // Approved for Admission, Rebook, Pending Admit). Drives the Hotlist
+  // QuickFilter pill on Opportunities.tsx. Server-side so the total count
+  // is accurate at 1.4M-row scale.
+  hotlist?: boolean
+  // 2026-06-01 — advanced filter panel. Plural arrays serialize to comma-
+  // joined query params; tri-states send `false` distinctly from omitted.
+  stage_names?: string[]
+  lead_sources?: string[]
+  owner_user_ids?: (number | 'unassigned')[]
+  created_from?: string
+  created_to?: string
+  last_activity_from?: string
+  last_activity_to?: string
+  next_follow_up_from?: string
+  next_follow_up_to?: string
+  vob_verified?: boolean
+  admitted?: boolean
+  overdue?: boolean
+  is_hotlist?: boolean
+  is_manual_entry?: boolean
 }
 
 export interface OpportunityCreate {
@@ -213,7 +293,8 @@ export interface LeadsFilters {
 
 export interface LeadDetail {
   id: number
-  lead_id: string
+  // Nullable: CTM- and Meta-created prospects don't carry a Google Ads lead_id.
+  lead_id: string | null
   gclid: string | null
   campaign_id: number | null
   campaign_name: string | null
@@ -260,6 +341,17 @@ export interface LeadDetail {
   // Salesforce-like Fields
   closer_user_id: number | null
   lead_owner_user_id: number | null
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id: number | null
+  pa_completed_by_user_id: number | null
+  closer_assist_user_id: number | null
+  finances_disclosed_by_user_id: number | null
+  pitch_1: string | null
+  pitch_2: string | null
+  pitch_1_by_user_id: number | null
+  pitch_2_by_user_id: number | null
+  inbound_referral_org: string | null
+  comments: string | null
   call_note: string | null
   chat_id: string | null
   last_activity_at: string | null
@@ -292,6 +384,12 @@ export interface LeadDetail {
   patient_age: number | null
   patient_email_opt_in: boolean
   patient_name: string | null
+  // Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+  preferred_name: string | null
+  is_transgender: boolean | null
+  guest_email: string | null
+  time_zone: string | null
+  patient_ssn_encrypted: string | null
 
   // Emergency Contacts
   ec1_name: string | null
@@ -307,9 +405,19 @@ export interface LeadDetail {
   verify_tx_link: string | null
   insurance_name: string | null
   insurance_picklist: string | null
+  plan_type: string | null  // F6 — primary plan type (HMO/PPO/etc)
+  insurance_phone: string | null  // F6 — primary insurance provider phone
   policy_number: string | null
   group_id: string | null
+  // Issue 10 (Flagler 2026-05-28): primary_subscriber semantically stored the
+  // subscriber-relationship dropdown, not a name. Split into subscriber_name
+  // (encrypted) + subscriber_relationship. primary_subscriber stays as a
+  // read-through shim for one release.
   primary_subscriber: string | null
+  subscriber_name: string | null
+  subscriber_relationship: string | null
+  member_id: string | null
+  funding_type: string | null
   subscriber_dob: string | null
   subscriber_employer: string | null
 
@@ -323,6 +431,9 @@ export interface LeadDetail {
   sec_subscriber_dob: string | null
   sec_plan_type: string | null
   sec_provider_phone: string | null
+  // Issue 11 (Flagler 2026-05-28): mirror primary funding_type + verify_tx_link.
+  sec_funding_type: string | null
+  sec_verify_tx_link: string | null
 
   // VOB flags — JSONB keyed by facility slug
   facility_vob_flags?: Record<string, boolean> | null
@@ -336,6 +447,22 @@ export interface LeadDetail {
   vob_priority: string | null
   vob_working: boolean | null
   vob_pulled_date: string | null
+
+  // Manager section — F10 (2026-05-27). Backing columns added in migration 220.
+  vob_approval: string | null
+  vob_approved_denied_by_user_id: number | null
+  vob_denial_reason: string | null
+  vob_approved: boolean | null
+  vob_approval_notes: string | null
+  minimum_amount_needed: number | null
+  submit_to_google: boolean | null
+  pa_approval_status: string | null
+  pa_reviewed_by_user_id: number | null
+  pa_approval_notes: string | null
+  program: string | null
+  file_priority: string | null
+  loss_qa: boolean | null
+  loss_review_by_user_id: number | null
 
   // Financials
   deductible: number | null
@@ -837,6 +964,17 @@ export interface LeadUpdateRequest {
   // Salesforce-like fields
   closer_user_id?: number
   lead_owner_user_id?: number
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id?: number
+  pa_completed_by_user_id?: number
+  closer_assist_user_id?: number
+  finances_disclosed_by_user_id?: number
+  pitch_1?: string
+  pitch_2?: string
+  pitch_1_by_user_id?: number
+  pitch_2_by_user_id?: number
+  inbound_referral_org?: string
+  comments?: string
   call_note?: string
   chat_id?: string
   lead_status_flag?: string
@@ -863,6 +1001,12 @@ export interface LeadUpdateRequest {
   patient_age?: number
   patient_email_opt_in?: boolean
   patient_name?: string
+  // Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+  preferred_name?: string
+  is_transgender?: boolean
+  guest_email?: string
+  time_zone?: string
+  patient_ssn_encrypted?: string
 
   // Emergency Contacts
   ec1_name?: string
@@ -878,9 +1022,16 @@ export interface LeadUpdateRequest {
   verify_tx_link?: string
   insurance_name?: string
   insurance_picklist?: string
+  plan_type?: string  // F6
+  insurance_phone?: string  // F6
   policy_number?: string
   group_id?: string
+  // Issue 10 (Flagler 2026-05-28): see LeadDetail interface above for split details.
   primary_subscriber?: string
+  subscriber_name?: string
+  subscriber_relationship?: string
+  member_id?: string
+  funding_type?: string
   subscriber_dob?: string
   subscriber_employer?: string
 
@@ -894,8 +1045,27 @@ export interface LeadUpdateRequest {
   sec_subscriber_dob?: string
   sec_plan_type?: string
   sec_provider_phone?: string
+  // Issue 11 — mirror primary funding_type + verify_tx_link.
+  sec_funding_type?: string
+  sec_verify_tx_link?: string
 
   assessment_status?: string
+
+  // Manager section — F10
+  vob_approval?: string
+  vob_approved_denied_by_user_id?: number
+  vob_denial_reason?: string
+  vob_approved?: boolean
+  vob_approval_notes?: string
+  minimum_amount_needed?: number
+  submit_to_google?: boolean
+  pa_approval_status?: string
+  pa_reviewed_by_user_id?: number
+  pa_approval_notes?: string
+  program?: string
+  file_priority?: string
+  loss_qa?: boolean
+  loss_review_by_user_id?: number
 
   // VOB workflow fields
   rx_bin?: string
@@ -1045,6 +1215,17 @@ export interface LeadCreateRequest {
   // Salesforce-like fields
   closer_user_id?: number
   lead_owner_user_id?: number
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id?: number
+  pa_completed_by_user_id?: number
+  closer_assist_user_id?: number
+  finances_disclosed_by_user_id?: number
+  pitch_1?: string
+  pitch_2?: string
+  pitch_1_by_user_id?: number
+  pitch_2_by_user_id?: number
+  inbound_referral_org?: string
+  comments?: string
   call_note?: string
   chat_id?: string
   lead_status_flag?: string  // none, red, yellow, green
@@ -1101,6 +1282,14 @@ export interface PicklistValue {
 
 export interface PicklistBulkResponse {
   picklists: Record<string, PicklistValue[]>
+}
+
+// Bundle 4 — facility-options have a slimmer shape than the generic
+// picklist values because they're sourced from the `facilities` table
+// (org-scoped, first-class entities) rather than crm_picklist_values.
+export interface FacilityOption {
+  value: string
+  label: string
 }
 
 class CRMApiService {
@@ -1417,7 +1606,17 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch prospect details')
+      // Surface the status + body so debug logs from real users tell us
+      // 401 vs 403 vs 404 vs 422 vs 500 instead of all collapsing into
+      // "Failed to fetch prospect details" — we burned hours guessing.
+      let detail = ''
+      try {
+        const body = await response.json()
+        detail = body?.detail ? ` — ${typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)}` : ''
+      } catch {
+        detail = ''
+      }
+      throw new Error(`Failed to fetch prospect details (HTTP ${response.status})${detail}`)
     }
 
     return response.json()
@@ -1600,7 +1799,14 @@ class CRMApiService {
   // OPPORTUNITIES
   // =========================================================================
 
-  async getOpportunities(filters: OpportunitiesFilters = {}): Promise<OpportunitiesListResponse> {
+  // Pipeline-leads list — what the "Leads" page renders. (Endpoint path stays
+  // /opportunities/ — leads ARE opportunities server-side; only the client-
+  // facing name was unified to "leads". Distinct from getLeads() above, which
+  // hits the legacy /leads intake-table endpoint.)
+  async getPipelineLeads(
+    filters: OpportunitiesFilters = {},
+    signal?: AbortSignal,
+  ): Promise<OpportunitiesListResponse> {
     const params = new URLSearchParams()
     if (filters.page) params.append('page', String(filters.page))
     if (filters.page_size) params.append('page_size', String(filters.page_size))
@@ -1612,10 +1818,58 @@ class CRMApiService {
     if (filters.owner_user_id) params.append('owner_user_id', String(filters.owner_user_id))
     if (filters.sort_by) params.append('sort_by', filters.sort_by)
     if (filters.sort_order) params.append('sort_order', filters.sort_order)
+    // dedup is a boolean — pass it explicitly so undefined doesn't fall
+    // through to the backend default. Frontend default = true.
+    params.append('dedup', String(filters.dedup ?? true))
+    // hotlist is opt-in (backend default = false). Only send when the
+    // caller explicitly requests it so the query string stays clean.
+    if (filters.hotlist) params.append('hotlist', 'true')
+    // --- advanced filters (2026-06-01) ---
+    // Plural arrays → comma-joined, only when non-empty.
+    if (filters.stage_names?.length) params.append('stage_names', filters.stage_names.join(','))
+    if (filters.lead_sources?.length) params.append('lead_sources', filters.lead_sources.join(','))
+    if (filters.owner_user_ids?.length) params.append('owner_user_ids', filters.owner_user_ids.map(String).join(','))
+    if (filters.created_from) params.append('created_from', filters.created_from)
+    if (filters.created_to) params.append('created_to', filters.created_to)
+    if (filters.last_activity_from) params.append('last_activity_from', filters.last_activity_from)
+    if (filters.last_activity_to) params.append('last_activity_to', filters.last_activity_to)
+    if (filters.next_follow_up_from) params.append('next_follow_up_from', filters.next_follow_up_from)
+    if (filters.next_follow_up_to) params.append('next_follow_up_to', filters.next_follow_up_to)
+    // Tri-states: send when defined so `false` ("not verified") is distinct
+    // from omitted ("any"). The backend keys its count cache on the 3-valued
+    // token, so this distinction must survive the wire.
+    if (filters.vob_verified !== undefined) params.append('vob_verified', String(filters.vob_verified))
+    if (filters.admitted !== undefined) params.append('admitted', String(filters.admitted))
+    if (filters.overdue) params.append('overdue', 'true')
+    if (filters.is_hotlist !== undefined) params.append('is_hotlist', String(filters.is_hotlist))
+    if (filters.is_manual_entry !== undefined) params.append('is_manual_entry', String(filters.is_manual_entry))
+    // 2026-05-29: signal supports AbortController cancellation so the
+    // Leads page can drop in-flight 3-4s queries when the user keeps
+    // typing or switches filters. Without this, every keystroke after
+    // the 300ms debounce queues another full query and React waits for
+    // them all to resolve in order — feels like the page freezes.
     const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
       headers: this.getHeaders(),
+      signal,
     })
-    if (!response.ok) throw new Error(`Failed to fetch opportunities: ${response.status}`)
+    if (!response.ok) throw new Error(`Failed to fetch leads: ${response.status}`)
+    return response.json()
+  }
+
+  /** @deprecated Use getPipelineLeads. Thin alias kept for lingering callers. */
+  async getOpportunities(
+    filters: OpportunitiesFilters = {},
+    signal?: AbortSignal,
+  ): Promise<OpportunitiesListResponse> {
+    return this.getPipelineLeads(filters, signal)
+  }
+
+  /** Distinct sources/states for the Leads advanced-filter dropdowns. */
+  async getLeadsFilterOptions(): Promise<LeadsFilterOptions> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/filter-options`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch filter options: ${response.status}`)
     return response.json()
   }
 
@@ -1667,6 +1921,29 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error(`Failed to restore opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  // 2026-05-28 — rep self-assigns an unassigned lead. Returns the updated
+  // opportunity (now with owner_user_id = current user). 409 means another
+  // rep claimed it first — the detail includes who owns it.
+  async claimOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}/claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      let detail: unknown = null
+      try { detail = (await response.json())?.detail } catch { /* ignore */ }
+      const err = new Error(
+        typeof detail === 'string' ? detail :
+        (detail as { message?: string })?.message ||
+        `Failed to claim opportunity: ${response.status}`
+      ) as Error & { status?: number; detail?: unknown }
+      err.status = response.status
+      err.detail = detail
+      throw err
+    }
     return response.json()
   }
 
@@ -1735,6 +2012,9 @@ class CRMApiService {
     if (filters.owner_user_id) params.set('owner_user_id', String(filters.owner_user_id))
     if (filters.sort_by) params.set('sort_by', filters.sort_by)
     if (filters.sort_order) params.set('sort_order', filters.sort_order)
+    // Hotlist is opt-in (backend default = false). Mirrors the
+    // getOpportunities pattern.
+    if (filters.hotlist) params.set('hotlist', 'true')
     const response = await apiFetch(`${this.baseUrl}/prospects/?${params}`, {
       headers: this.getHeaders(),
     })
@@ -1825,6 +2105,19 @@ class CRMApiService {
       throw new Error('Failed to fetch picklists')
     }
 
+    return response.json()
+  }
+
+  /**
+   * Fetch the calling org's facilities, formatted as picklist options.
+   * Distinct from getPicklists() because facilities are entities, not
+   * picklist values — see backend list_facility_options docstring.
+   */
+  async getFacilityOptions(): Promise<FacilityOption[]> {
+    const response = await apiFetch(`${this.baseUrl}/picklists/facility-options`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
     return response.json()
   }
 
@@ -2080,6 +2373,60 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // CRM Home bundle (perf Win 4)
+  // =========================================================================
+  // Single round-trip replacement for the 8 parallel calls CRMHome used to
+  // fire on mount. Each sub-result mirrors the shape of the original
+  // endpoint, with null when that sub-call errored. Caller handles null
+  // the same way the old `.catch(() => null)` chain did.
+  async getHomeBundle(params: {
+    quarter_start?: string
+    today?: string
+    spark_from?: string
+    spark_interval?: 'day' | 'week' | 'month'
+    my_tasks_page_size?: number
+    my_leads_page_size?: number
+  } = {}): Promise<{
+    analytics_overall: CRMAnalytics | null
+    analytics_quarter: CRMAnalytics | null
+    my_tasks: { tasks: CRMTask[]; total?: number; has_more?: boolean } | null
+    task_stats: TaskStats | null
+    contact_stats: ContactStats | null
+    my_leads: any | null
+    conversion_spark7: { interval: string; series: Array<{ period: string; total_leads: number; contacted: number; vob_verified: number; admitted: number; contact_rate: number; vob_rate: number; admit_rate: number }> } | null
+    opps_by_stage: Array<{ stage_name: string; count: number; total_amount: number }> | null
+  }> {
+    const qs = new URLSearchParams()
+    if (params.quarter_start) qs.append('quarter_start', params.quarter_start)
+    if (params.today) qs.append('today', params.today)
+    if (params.spark_from) qs.append('spark_from', params.spark_from)
+    if (params.spark_interval) qs.append('spark_interval', params.spark_interval)
+    if (params.my_tasks_page_size) qs.append('my_tasks_page_size', String(params.my_tasks_page_size))
+    if (params.my_leads_page_size) qs.append('my_leads_page_size', String(params.my_leads_page_size))
+    const url = qs.toString()
+      ? `${this.baseUrl}/home/bundle?${qs}`
+      : `${this.baseUrl}/home/bundle`
+    const response = await apiFetch(url, { headers: this.getHeaders() })
+    if (!response.ok) {
+      // Bundle failure means the whole page would be blank if we threw —
+      // return all-nulls and let the existing per-widget null handling
+      // in CRMHome render its empty states. Less catastrophic than a
+      // top-level uncaught exception.
+      return {
+        analytics_overall: null,
+        analytics_quarter: null,
+        my_tasks: null,
+        task_stats: null,
+        contact_stats: null,
+        my_leads: null,
+        conversion_spark7: null,
+        opps_by_stage: null,
+      }
+    }
+    return response.json()
+  }
+
+  // =========================================================================
   // SELLER HUB — Signals, Quota, Narration
   // =========================================================================
 
@@ -2116,6 +2463,27 @@ class CRMApiService {
       return response.json()
     } catch {
       return { narration: '', source: 'error' }
+    }
+  }
+
+  /** Fetch the org's CRM config (settings + role). Mirrors GET /crm/config.
+   *  Modals that need to surface org-level email/contact defaults (e.g.
+   *  ReferOutModal's "BD will be notified at X" hint) call this on mount.
+   *  Returns an empty object on error so callers can use safe defaults. */
+  async getConfig(): Promise<{
+    skip_prospect_stage?: boolean
+    disable_lead_delete?: boolean
+    facility_contact_email?: string
+    business_development_email?: string
+    quarterly_admit_target?: number
+    user_role?: string
+  }> {
+    try {
+      const response = await apiFetch(`${this.baseUrl}/config`, { headers: this.getHeaders() })
+      if (!response.ok) return {}
+      return response.json()
+    } catch {
+      return {}
     }
   }
 
@@ -2938,6 +3306,7 @@ class CRMApiService {
     skip_prospect_stage?: boolean
     disable_lead_delete?: boolean
     facility_contact_email?: string | null
+    business_development_email?: string | null
     quarterly_admit_target?: number
   }): Promise<Record<string, unknown>> {
     const r = await apiFetch(`${this.baseUrl}/settings/org-config`, {
@@ -3497,7 +3866,15 @@ export interface LeadInsuranceContext {
   insurance_picklist: string | null
   policy_number: string | null
   group_id: string | null
+  // Issue 10 (Flagler 2026-05-28): primary_subscriber semantically stored the
+  // subscriber-relationship dropdown, not a name. Split into subscriber_name
+  // (encrypted) + subscriber_relationship. primary_subscriber stays as a
+  // read-through shim for one release.
   primary_subscriber: string | null
+  subscriber_name: string | null
+  subscriber_relationship: string | null
+  member_id: string | null
+  funding_type: string | null
   subscriber_dob: string | null
   subscriber_employer: string | null
   sec_insurance_provider: string | null

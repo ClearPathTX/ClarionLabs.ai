@@ -87,7 +87,7 @@ class TestCRMAnalyticsIsolation:
         self, client_a, client_b, db_session, seed_users
     ):
         """GET /crm/analytics/overview only counts own org's leads."""
-        # Overview counts CrmLead (leads), so seed leads — not campaigns
+        # Overview counts CRMEnhancement (leads), so seed leads — not campaigns
         for i in range(3):
             make_lead(
                 db_session,

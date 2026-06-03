@@ -103,12 +103,16 @@ class RepLeaderboardEntry(BaseModel):
 class FacilityBreakdownEntry(BaseModel):
     facility_name: str
     total_calls: int = 0
+    connected_calls: int = 0
+    connection_rate: float = 0.0
     transfers: int = 0
     transfer_rate: float = 0.0
+    # total_leads = unique leads dialed in range (COUNT DISTINCT lead_id).
+    # Pairs with claimed_leads to express "what fraction of leads worked
+    # today did we close today."
     total_leads: int = 0
     claimed_leads: int = 0
     claim_rate: float = 0.0
-    new_leads: int = 0
 
 
 class HourlyHeatmapEntry(BaseModel):

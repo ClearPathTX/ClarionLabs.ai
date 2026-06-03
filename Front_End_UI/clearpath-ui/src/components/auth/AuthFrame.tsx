@@ -189,7 +189,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
               <LiveProductStage
                 accent={ROLE.eyebrow}
                 indicator={ROLE.indicator}
-                showDemo
+                showDemo={!!onDemoClick}
                 onDemoClick={onDemoClick}
                 compact={isCompact}
               />

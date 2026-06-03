@@ -24,7 +24,7 @@ async def get_my_facilities(
     """Return facility names the current user can access."""
     org_id = get_org_id_for_user(auth, db)
 
-    if is_admin_user(auth):
+    if is_admin_user(auth, db):
         rows = db.query(DialerFacility.name).filter(
             DialerFacility.organization_id == org_id,
             DialerFacility.is_active == True,

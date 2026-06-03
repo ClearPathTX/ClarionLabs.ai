@@ -69,7 +69,7 @@ ARRAY.result_processor = _result
 # ---------------------------------------------------------------------------
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
-    Organization, User, CrmLead, CRMLeadNote, AuditLog,
+    Organization, User, CRMEnhancement, CRMLeadNote, AuditLog,
     CTMWebhookConfig, CTMTrackingNumberMapping, CTMLeadRoutingRule,
 )
 from app.core.security import create_access_token, get_password_hash
@@ -78,7 +78,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     AuditLog.__table__,
-    CrmLead.__table__,
+    CRMEnhancement.__table__,
     CRMLeadNote.__table__,
     CTMWebhookConfig.__table__,
     CTMTrackingNumberMapping.__table__,
@@ -219,8 +219,8 @@ def test_hmac_signature_valid(mock_audit, mock_wf, mock_redis, client_with_confi
     assert data["action"] in ("created", "deduped")
 
     # Verify lead was created in DB
-    lead = db_with_config.query(CrmLead).filter(
-        CrmLead.organization_id == ORG_ID
+    lead = db_with_config.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == ORG_ID
     ).first()
     assert lead is not None
     assert lead.lead_source == "CTM Inbound Call"
@@ -339,9 +339,9 @@ def test_tracking_number_enrichment(mock_audit, mock_wf, mock_redis, client_with
     assert resp.status_code == 200
     assert resp.json()["action"] in ("created", "deduped")
 
-    lead = db_with_config.query(CrmLead).filter(
-        CrmLead.organization_id == ORG_ID,
-        CrmLead.lead_source == "Google Ads - Brand",
+    lead = db_with_config.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == ORG_ID,
+        CRMEnhancement.lead_source == "Google Ads - Brand",
     ).first()
     assert lead is not None
     assert lead.campaign_name == "Brand Campaign 2026"
@@ -383,9 +383,9 @@ def test_routing_rule_application(mock_rr_redis, mock_audit, mock_wf, mock_redis
     data = resp.json()
     assert data["action"] in ("created", "deduped")
 
-    lead = db_with_config.query(CrmLead).filter(
-        CrmLead.organization_id == ORG_ID,
-    ).order_by(CrmLead.id.desc()).first()
+    lead = db_with_config.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == ORG_ID,
+    ).order_by(CRMEnhancement.id.desc()).first()
     assert lead is not None
     assert lead.assigned_to_user_id == "user-rep-a"
 

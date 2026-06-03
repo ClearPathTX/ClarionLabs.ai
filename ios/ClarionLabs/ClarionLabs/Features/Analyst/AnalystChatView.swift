@@ -262,6 +262,11 @@ struct AnalystChatView: View {
                 viewModel = AnalystChatViewModel(sseClient: client)
             }
         }
+        .onDisappear {
+            // Cancel any in-flight stream so the SSE task doesn't continue
+            // reconnecting in the background after the user leaves the screen.
+            viewModel?.cancelStream()
+        }
     }
 
     @ViewBuilder

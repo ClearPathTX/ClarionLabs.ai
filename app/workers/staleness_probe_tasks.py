@@ -60,11 +60,11 @@ _PROBES = [
         "SELECT MAX(generated_at) FROM synth_report_takeaways",
     ),
     (
-        "crm_leads_embeddings",
+        "crm_enhancement_embeddings",
         # Track embedding freshness, not the row itself — call_note_embedding
-        # is a column on crm_leads that gets back-filled by a daily
+        # is a column on crm_enhancement that gets back-filled by a daily
         # task. embedding_generated_at is the per-row stamp for that.
-        "SELECT MAX(embedding_generated_at) FROM crm_leads "
+        "SELECT MAX(embedding_generated_at) FROM crm_enhancement "
         "WHERE call_note_embedding IS NOT NULL",
     ),
     (

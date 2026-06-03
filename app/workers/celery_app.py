@@ -48,6 +48,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
+    'app.workers.ctm_webhook_health_tasks',
     'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
     'app.workers.insight_digest_tasks',
@@ -78,6 +79,11 @@ INCLUDE_MODULES = [
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
     'app.workers.crm_prospect_sync_tasks',
+    # One-shot backfills for CRM search columns (migration 216 +). Re-runnable
+    # and idempotent; included here so the worker image bakes the task list
+    # at build time per the CLAUDE.md gotcha about silent "task X is dead!"
+    # findings when a task module is added without rebuilding the image.
+    'app.workers.crm_search_backfill_tasks',
     # Command Center hero — Clarion-driven dashboard surface (epic 12).
     # session_delta_tasks removed in v2.1 (the "since you were last here"
     # strip was dropped from the hero layout).
@@ -96,6 +102,15 @@ INCLUDE_MODULES = [
     'app.workers.dialer_watchdog_tasks',
     # Schedule module — publish fanout, daily reminders, template auto-expand.
     'app.workers.schedule_tasks',
+    # Salesforce ↔ Clarion bidirectional sync (Phase 2 — migration 226).
+    # Reads from organization_salesforce_* mirror tables and UPSERTs into
+    # crm_enhancement / crm_contacts on a 15-minute beat. See module
+    # docstring for the fill-blanks conflict policy.
+    'app.workers.salesforce_to_crm_sync_tasks',
+    # Salesforce write-back — pushes Clarion edits back to SF via the
+    # OAuth functions in app/services/salesforce_service.py. Triggered
+    # by SQLAlchemy after_update event listeners on CRMEnhancement.
+    'app.workers.salesforce_writeback_tasks',
 ]
 
 # Create Celery app
@@ -176,6 +191,8 @@ celery_config['task_routes'] = {
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
+    'app.workers.salesforce_to_crm_sync_tasks.*':   {'queue': 'batch'},
+    'app.workers.salesforce_writeback_tasks.*':     {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -256,6 +273,25 @@ celery_app.conf.beat_schedule = {
     # is dormant, so the daily collector and weekly retrainer were running
     # against an empty table. Restore by re-adding the two beat entries when
     # the copy-generation UI ships and rows start flowing.
+
+    # =========================================================================
+    # SALESFORCE ↔ CLARION BIDIRECTIONAL SYNC (Phase 2 — migration 226)
+    # =========================================================================
+    # Incremental sync every 15 minutes. Reads SF mirror tables, UPSERTs
+    # into crm_enhancement / crm_contacts with fill-blanks conflict
+    # policy. See app/workers/salesforce_to_crm_sync_tasks.py.
+    'salesforce-sync-incremental': {
+        'task': 'app.workers.salesforce_to_crm_sync_tasks.sync_all_orgs_with_salesforce',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
+    # Daily full reconcile at 03:30 — catches rows the incremental
+    # missed (mass updates without per-row last_modified bumps).
+    'salesforce-sync-full-reconcile': {
+        'task': 'app.workers.salesforce_to_crm_sync_tasks.full_reconcile_all_orgs',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600},
+    },
 
     # =========================================================================
     # ACTIVITY MONITORING TASKS
@@ -440,6 +476,25 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 600}
     },
     # =========================================================================
+    # CTM WEBHOOK INGESTION HEALTH MONITORING
+    # =========================================================================
+    # Inbound CTM webhooks go silent when the CTM dashboard config is changed
+    # or disabled — our endpoint is fine, but no new prospects land. Hourly
+    # scan catches this within ~25h instead of the 15-day blind spot that
+    # motivated this task.
+    'check-ctm-webhook-health': {
+        'task': 'app.workers.ctm_webhook_health_tasks.check_ctm_webhook_health',
+        'schedule': crontab(minute=7),  # Hourly at :07 (off the :00 stampede)
+        'options': {'expires': 3000}
+    },
+    # Reset CTMWebhookConfig.webhooks_received_today at UTC midnight so the
+    # column name matches reality (it was previously a lifetime counter).
+    'reset-ctm-webhook-daily-counters': {
+        'task': 'app.workers.ctm_webhook_health_tasks.reset_ctm_webhook_daily_counters',
+        'schedule': crontab(hour=0, minute=2),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
     # =========================================================================
     'publish-queue-depth': {
@@ -577,6 +632,18 @@ celery_app.conf.beat_schedule = {
         'task': 'crm_prospect_sync_all_orgs',
         'schedule': crontab(hour=4, minute=0),
         'options': {'expires': 3600},
+    },
+    # =========================================================================
+    # CRM SEARCH BACKFILL — migration 216 (contact_name_search)
+    # =========================================================================
+    # Idempotent: filters rows with contact_name_search IS NULL, so once the
+    # 1.4M-row historical population finishes (~25 min wall time across chunks)
+    # every subsequent run is a fast no-op SELECT. Mirrored in
+    # app/core/task_manager.py — keep the two in sync.
+    'backfill-crm-contact-name-search': {
+        'task': 'app.workers.crm_search_backfill_tasks.backfill_crm_contact_name_search',
+        'schedule': crontab(minute=33),  # Hourly at :33, off the :00 stampede
+        'options': {'expires': 3300},
     },
     # =========================================================================
     # DIALER CALL-ATTEMPT FINALIZER

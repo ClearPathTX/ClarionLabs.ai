@@ -32,6 +32,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.ctm_form_reactors_sync_tasks',
+    'app.workers.ctm_webhook_health_tasks',
     'app.workers.queue_depth_tasks',
     'app.workers.connection_health_tasks',
     'app.workers.meta_sync_health_tasks',
@@ -491,6 +492,25 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 600}
     },
     # =========================================================================
+    # CTM WEBHOOK INGESTION HEALTH MONITORING
+    # =========================================================================
+    # Inbound CTM webhooks go silent when the CTM dashboard config is changed
+    # or disabled — our endpoint is fine, but no new prospects land. Hourly
+    # scan catches this within ~25h instead of the 15-day blind spot that
+    # motivated this task.
+    'check-ctm-webhook-health': {
+        'task': 'app.workers.ctm_webhook_health_tasks.check_ctm_webhook_health',
+        'schedule': crontab(minute=7),  # Hourly at :07 (off the :00 stampede)
+        'options': {'expires': 3000}
+    },
+    # Reset CTMWebhookConfig.webhooks_received_today at UTC midnight so the
+    # column name matches reality (it was previously a lifetime counter).
+    'reset-ctm-webhook-daily-counters': {
+        'task': 'app.workers.ctm_webhook_health_tasks.reset_ctm_webhook_daily_counters',
+        'schedule': crontab(hour=0, minute=2),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
     # TRIAL ENFORCEMENT
     # =========================================================================
     'check-trial-expirations': {
@@ -622,6 +642,21 @@ celery_app.conf.beat_schedule = {
         'task': 'crm_prospect_sync_all_orgs',
         'schedule': crontab(hour=4, minute=15),
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # CRM SEARCH BACKFILL — migration 216 (contact_name_search)
+    # =========================================================================
+    # Idempotent: filters rows with contact_name_search IS NULL, so once the
+    # 1.4M-row historical population finishes (~25 min wall time across chunks)
+    # every subsequent run is a fast no-op SELECT. Hourly cadence catches any
+    # pre-216 rows that get re-introduced via restores from RecycleBin or by
+    # CPTS-side writes that bypass our ORM listener. Remove this entry once
+    # `SELECT count(*) FROM crm_enhancement WHERE contact_name_search IS NULL`
+    # is verified stable at 0 across a few hours.
+    'backfill-crm-contact-name-search': {
+        'task': 'app.workers.crm_search_backfill_tasks.backfill_crm_contact_name_search',
+        'schedule': crontab(minute=33),  # Hourly at :33, off the :00 stampede
+        'options': {'expires': 3300},
     },
     # =========================================================================
     # SCHEDULE MODULE — daily reminders + template auto-expand

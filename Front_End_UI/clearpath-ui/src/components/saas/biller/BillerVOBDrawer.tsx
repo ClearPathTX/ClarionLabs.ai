@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   X, User, ShieldCheck, FileText, Upload, MessageSquare,
-  Loader2, CheckCircle2, Send, Download, AlertCircle, ClipboardCheck,
+  Loader2, CheckCircle2, Send, Download, AlertCircle, ClipboardCheck, ExternalLink,
 } from 'lucide-react'
 import { crmApi } from '../../../services/crmApi'
 import type { VOBDetailResponse, LeadNote, VOBParsePDFResponse } from '../../../services/crmApi'
@@ -123,6 +124,7 @@ function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () =>
 }
 
 export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawerProps) => {
+  const navigate = useNavigate()
   const [detail, setDetail] = useState<VOBDetailResponse | null>(null)
   const [draft, setDraft] = useState<BenefitDraft>(EMPTY_DRAFT)
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -335,14 +337,31 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
               {lead?.insurance_name || lead?.insurance_picklist || 'Insurance unknown'} · Lead #{detail?.lead_id ?? '—'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-            aria-label="Close drawer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {detail?.lead_id && (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = detail.lead_id
+                  onClose()
+                  navigate(`/saas/crm/leads/${id}`)
+                }}
+                className="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                title="Open lead"
+              >
+                <ExternalLink className="h-4 w-4" />
+                <span>Open Lead</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+              aria-label="Close drawer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </header>
 
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}

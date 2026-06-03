@@ -186,11 +186,21 @@ final class AuthManager: @unchecked Sendable {
             let currentRefreshToken = tokenStore.refreshToken
             try? await apiClient.requestVoid(.logout(refreshToken: currentRefreshToken))
         }
-        tokenStore.clearAll()
+        clearLocalState()
     }
 
     func localLogout() {
+        clearLocalState()
+    }
+
+    /// Wipe every per-user surface so the next sign-in on this device
+    /// can't inherit cached responses, profile data, or auth state.
+    /// Reason for the wipe-all prefix: ResponseCache keys are full URLs
+    /// (cross-tenant), so a narrow prefix would still leak across orgs.
+    private func clearLocalState() {
+        apiClient.invalidateCache(prefix: "")
         tokenStore.clearAll()
+        userType = "saas"
     }
 
     // MARK: - Private

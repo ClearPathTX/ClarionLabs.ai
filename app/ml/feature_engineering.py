@@ -15,7 +15,7 @@ from app.models.sqlalchemy_models import (
     CampaignPerformance,
     KeywordPerformance,
     AdGroupPerformance,
-    CrmLead
+    CRMEnhancement
 )
 
 

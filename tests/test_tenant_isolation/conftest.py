@@ -14,7 +14,7 @@ from app.models.sqlalchemy_models import (
     Notification,
     MessageTemplate,
     LLMTokenUsage,
-    CrmLead,
+    CRMEnhancement,
     CallLevelData,
     CampaignPerformance,
     PowerDialerLead,
@@ -171,8 +171,8 @@ def make_lead(
     lead_source: str = "google_ads",
     campaign_name: str | None = None,
     lead_id: str | None = None,
-) -> CrmLead:
-    lead = CrmLead(
+) -> CRMEnhancement:
+    lead = CRMEnhancement(
         organization_id=organization_id,
         lead_id=lead_id or uuid.uuid4().hex[:12],
         contact_name=contact_name,

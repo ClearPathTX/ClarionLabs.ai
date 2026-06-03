@@ -8,6 +8,12 @@ interface ReferOutModalProps {
   onSuccess?: () => void | Promise<void>
 }
 
+// Cache the org's BD email once per modal mount so we can surface "BD
+// will be notified at X" without an extra round-trip per submit. If not
+// configured, the modal renders a hint that one should be set in
+// Settings → CRM.
+type CrmConfig = { business_development_email?: string }
+
 const EMPTY_FORM = {
   referral_org: '',
   representative: '',
@@ -27,6 +33,7 @@ export const ReferOutModal: React.FC<ReferOutModalProps> = ({
   const [saving, setSaving] = useState(false)
   const [referralOrgOptions, setReferralOrgOptions] = useState<string[]>([])
   const [showOrgOptions, setShowOrgOptions] = useState(false)
+  const [bdEmail, setBdEmail] = useState<string>('')
 
   useEffect(() => {
     if (!isOpen) return
@@ -34,6 +41,13 @@ export const ReferOutModal: React.FC<ReferOutModalProps> = ({
       .listAccounts(undefined, 'referral_source')
       .then((accts) => setReferralOrgOptions(accts.map((a) => a.name).filter(Boolean)))
       .catch(() => setReferralOrgOptions([]))
+    // Fetch the BD email so the modal can show "BD will be notified at X"
+    // before the user submits. crmApi.getConfig returns the same dict
+    // the backend exposes at GET /crm/config (see __init__.py:333).
+    crmApi
+      .getConfig()
+      .then((cfg: CrmConfig) => setBdEmail((cfg?.business_development_email || '').trim()))
+      .catch(() => setBdEmail(''))
   }, [isOpen])
 
   if (!isOpen) return null
@@ -86,6 +100,23 @@ export const ReferOutModal: React.FC<ReferOutModalProps> = ({
           <p className="text-xs text-(--ink-soft) mt-0.5">
             Send this prospect to an external facility
           </p>
+          {/* Surface where the BD copy will land so the rep knows the
+              notification is happening automatically (eliminates "did
+              anyone tell BD?" follow-ups). If unset, point them at
+              Settings — refer-out still works without it. */}
+          {bdEmail ? (
+            <p className="text-[11px] text-(--ink-soft) mt-1.5 flex items-center gap-1.5">
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-(--accent-soft) text-(--accent) font-semibold text-[10px] uppercase tracking-wider">
+                Auto
+              </span>
+              Business Development will be notified at <span className="font-mono text-(--ink)">{bdEmail}</span>
+            </p>
+          ) : (
+            <p className="text-[11px] text-(--warn) mt-1.5">
+              No Business Development email configured.{' '}
+              <span className="text-(--ink-soft)">Set one in Settings → CRM to auto-notify BD on every Refer Out.</span>
+            </p>
+          )}
         </div>
         <div className="px-6 py-5 space-y-3">
           <div className="relative">

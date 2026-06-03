@@ -1,6 +1,6 @@
-"""Drop dead columns from crm_leads — batch 1 (Epic 13 Phase 2.9c).
+"""Drop dead columns from crm_enhancement — batch 1 (Epic 13 Phase 2.9c).
 
-Drops 16 columns from crm_leads identified as dead by the Phase 2.9b
+Drops 16 columns from crm_enhancement identified as dead by the Phase 2.9b
 audit (docs/crm-leads-column-audit.md) and re-verified via grep + DB
 state on commit 53b6aeb8 (the feature/multi-facility-epic HEAD at the
 time this migration was authored).
@@ -8,17 +8,17 @@ time this migration was authored).
 Each column dropped meets ALL THREE criteria:
 - 0 non-NULL values on `subscriber_ssn_encrypted` (0 rows) OR singleton
   `false` for all 866K rows on the `live_vob_*` per-facility flags.
-- 0 INSERT/UPDATE/SELECT references against `crm_leads` in `app/` or
+- 0 INSERT/UPDATE/SELECT references against `crm_enhancement` in `app/` or
   `Front_End_UI/clearpath-ui/src/` at commit 53b6aeb8. (The
   `live_vob_*` column names also exist on `power_dialer_leads` and
   ARE referenced there — those references are unaffected by this
-  migration because the column is dropped from `crm_leads` only.)
+  migration because the column is dropped from `crm_enhancement` only.)
 - The legacy `live_vob_*` per-facility booleans were explicitly
   retired by migration 096_facility_flags_jsonb in favour of the
-  `facility_vob_flags` JSONB column on `crm_leads`. Migration 096's
+  `facility_vob_flags` JSONB column on `crm_enhancement`. Migration 096's
   docstring states the old columns "are kept for backward
   compatibility during rollout" — this migration completes that
-  retirement on the `crm_leads` side.
+  retirement on the `crm_enhancement` side.
 
 Columns dropped (16 total):
   - subscriber_ssn_encrypted    (definitely_dead per audit; 0 rows;
@@ -71,7 +71,7 @@ depends_on: Union[str, Sequence[str], None] = None
 # The Boolean columns originally had server_default 'false' but on
 # downgrade we re-add them as plain nullable Booleans — the original
 # data is gone and there is no application code that reads or writes
-# these on `crm_leads` (the same-named columns on `power_dialer_leads`
+# these on `crm_enhancement` (the same-named columns on `power_dialer_leads`
 # are untouched by this migration).
 _COLUMNS_TO_DROP = (
     ("subscriber_ssn_encrypted", sa.String(255), True),
@@ -96,24 +96,24 @@ _COLUMNS_TO_DROP = (
 def upgrade() -> None:
     conn = op.get_bind()
     inspector = inspect(conn)
-    if "crm_leads" not in set(inspector.get_table_names()):
+    if "crm_enhancement" not in set(inspector.get_table_names()):
         return
-    existing_columns = {c["name"] for c in inspector.get_columns("crm_leads")}
+    existing_columns = {c["name"] for c in inspector.get_columns("crm_enhancement")}
     for col_name, _type, _nullable in _COLUMNS_TO_DROP:
         if col_name in existing_columns:
-            op.drop_column("crm_leads", col_name)
+            op.drop_column("crm_enhancement", col_name)
 
 
 def downgrade() -> None:
     conn = op.get_bind()
     inspector = inspect(conn)
-    if "crm_leads" not in set(inspector.get_table_names()):
+    if "crm_enhancement" not in set(inspector.get_table_names()):
         return
-    existing_columns = {c["name"] for c in inspector.get_columns("crm_leads")}
+    existing_columns = {c["name"] for c in inspector.get_columns("crm_enhancement")}
     # Re-add columns as nullable. No data backfill — the dropped data is gone.
     for col_name, col_type, nullable in reversed(_COLUMNS_TO_DROP):
         if col_name not in existing_columns:
             op.add_column(
-                "crm_leads",
+                "crm_enhancement",
                 sa.Column(col_name, col_type, nullable=nullable),
             )

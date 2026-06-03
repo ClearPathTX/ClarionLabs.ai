@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, text
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, text, event, Computed
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR, UUID
 
 # Optional pgvector support (for RAG/embeddings)
@@ -184,7 +184,7 @@ class FacilityService(Base):
     )
 
 
-class CrmLead(Base):
+class CRMEnhancement(Base):
     """Canonical CRM lead row (Epic 13 Phase 2.9a — renamed from CRMEnhancement).
 
     The spine of the CRM. 10 child tables (notes, vob_records, files,
@@ -197,7 +197,7 @@ class CrmLead(Base):
     is intentionally unchanged structurally — only the class + table
     name are renamed.
     """
-    __tablename__ = "crm_leads"
+    __tablename__ = "crm_enhancement"
     __table_args__ = (
         UniqueConstraint('lead_id', 'organization_id', name='uq_crm_leads_lead_org'),
     )
@@ -210,6 +210,15 @@ class CrmLead(Base):
     facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     lead_id = Column(String, index=True)
     salesforce_id = Column(String(18), nullable=True, index=True)  # SF 18-char Id; UPSERT key for historical imports (migration 200)
+    # Bidirectional SF sync (migration 226). salesforce_last_sync_at tracks
+    # the most recent SF→CRM write; salesforce_last_synced_stage remembers
+    # the SF stage we last mapped from (drift signal); salesforce_object_type
+    # disambiguates whether salesforce_id points to a Lead or Opportunity;
+    # last_modified_by_sync drives the "local edits stick" conflict policy.
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    salesforce_last_synced_stage = Column(String(64), nullable=True)
+    salesforce_object_type = Column(String(20), nullable=True)  # 'Lead' or 'Opportunity'
+    last_modified_by_sync = Column(Boolean, nullable=False, server_default=sa.text("false"), default=False)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
 
     # Campaign/Ad Group attribution
@@ -239,6 +248,26 @@ class CrmLead(Base):
     vob_priority = Column(String(50))
     vob_working = Column(Boolean)
     vob_pulled_date = Column(DateTime)
+
+    # Manager section fields — F10 (added 2026-05-27). Mirror the manager-level
+    # VOB/PA approval workflow surfaced on the client's Manager section
+    # screenshot. The analogous fields on crm_vob_records (migration 161)
+    # cover the VOB record lifecycle; these live on the lead so the Lead
+    # Detail page can render and edit them without a VOB JOIN.
+    vob_approval = Column(String(50))                       # picklist: approved/denied/pending
+    vob_approved_denied_by_user_id = Column(Integer)        # FK to users.id (cross-db)
+    vob_denial_reason = Column(Text)
+    vob_approved = Column(Boolean)                          # checkbox shortcut
+    vob_approval_notes = Column(Text)
+    minimum_amount_needed = Column(Numeric(12, 2))
+    submit_to_google = Column(Boolean)                      # "Good Payer / Submit to Google"
+    pa_approval_status = Column(String(50))
+    pa_reviewed_by_user_id = Column(Integer)                # FK to users.id (cross-db)
+    pa_approval_notes = Column(Text)
+    program = Column(String(100))
+    file_priority = Column(String(20))                      # picklist: High/Med/Low
+    loss_qa = Column(Boolean)
+    loss_review_by_user_id = Column(Integer)                # FK to users.id (cross-db)
 
     # Legacy columns from Salesforce import — encrypted at rest
     name = Column(EncryptedString)  # Legacy: Use contact_name instead
@@ -277,6 +306,39 @@ class CrmLead(Base):
     contact_email_hash = Column(String(64), nullable=True)
     contact_name_hash = Column(String(64), nullable=True)
 
+    # Lowercased, non-encrypted projection of contact_name for substring
+    # search. Kept in sync by the before_insert / before_update listener
+    # below — never set this directly. The hash column above gives exact-
+    # match lookups; this column gives `ilike '%kim%'` substring matches
+    # backed by a pg_trgm GIN index (see migration 216_*).
+    contact_name_search = Column(String(255), nullable=True, index=False)
+
+    # Postgres GENERATED columns (migration 228). DB-side computed; the
+    # ORM reads but never writes them.
+    #   dedup_key           = COALESCE(phone_hash, email_hash, name_hash)
+    #   is_pipeline_visible = NOT in EXCLUDED_STATUSES, NOT soft-deleted
+    # Used by list_opportunities() to dedup the leads list and skip
+    # non-pipeline rows without scanning the whole table.
+    #
+    # The Computed() marker tells SQLAlchemy these are server-generated and
+    # MUST be excluded from INSERT/UPDATE statements — without it, Postgres
+    # rejects every INSERT with `errors.GeneratedAlways: cannot insert a
+    # non-DEFAULT value into column "dedup_key"`. The expression argument
+    # below is documentation only; alembic owns the real DDL.
+    dedup_key = Column(
+        Text,
+        Computed(
+            "COALESCE(contact_phone_hash, contact_email_hash, contact_name_hash)",
+            persisted=True,
+        ),
+        nullable=True,
+    )
+    is_pipeline_visible = Column(
+        Boolean,
+        Computed("status IS NOT NULL", persisted=True),
+        nullable=True,
+    )
+
     # Assignment & Follow-up Tracking (Feature 1.7)
     assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
     next_follow_up_at = Column(DateTime)
@@ -302,6 +364,21 @@ class CrmLead(Base):
     # Salesforce-like Fields (Feature 1.7 Extension)
     closer_user_id = Column(Integer, index=True)  # User who closes the deal
     lead_owner_user_id = Column(Integer, index=True)  # User who owns the lead
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section user-FK columns.
+    # Each gets a partial index via migration 225 for resolveUserName lookups.
+    insurance_obtained_by_user_id = Column(Integer)
+    pa_completed_by_user_id = Column(Integer)  # Distinct from pa_reviewed_by_user_id (Manager section).
+    closer_assist_user_id = Column(Integer)
+    finances_disclosed_by_user_id = Column(Integer)
+    # Issue 7 — Lead Information text/freeform columns.
+    pitch_1 = Column(Text)
+    pitch_2 = Column(Text)
+    # Issue 7 follow-up (Flagler 2026-06-01) — rep who delivered each pitch.
+    # Partial-indexed via migration 228; mirrors closer_user_id pattern.
+    pitch_1_by_user_id = Column(Integer)
+    pitch_2_by_user_id = Column(Integer)
+    inbound_referral_org = Column(String(255))
+    comments = Column(Text)  # Section-level free-text comments (distinct from notes table).
     call_note = Column(Text)  # Notes from calls
     chat_id = Column(String(100))  # Chat/conversation ID
     last_activity_at = Column(DateTime)  # Last activity timestamp
@@ -336,6 +413,12 @@ class CrmLead(Base):
     patient_age = Column(Integer)
     patient_email_opt_in = Column(Boolean, default=False)
     patient_name = Column(String(255))
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity columns.
+    preferred_name = Column(String(255))  # Patient's preferred/chosen name.
+    is_transgender = Column(Boolean, default=False, server_default=sa.text('false'))
+    guest_email = Column(String(255))  # Analog to existing guest_phone when caller != patient.
+    time_zone = Column(String(100))  # IANA timezone (e.g. "America/Los_Angeles").
+    patient_ssn_encrypted = Column(EncryptedString)  # Patient SSN — distinct from subscriber_ssn_encrypted (insurance subscriber).
 
     # Emergency Contacts
     ec1_name = Column(String(255))
@@ -353,23 +436,39 @@ class CrmLead(Base):
     verify_tx_link = Column(String(500))
     insurance_name = Column(String(255))
     insurance_picklist = Column(String(255))
+    plan_type = Column(String(100))  # F6 — added 2026-05-27. Mirrors sec_plan_type for primary insurance.
+    insurance_phone = Column(String(50))  # F6 — added 2026-05-27. Insurance provider phone for primary insurance.
     policy_number = Column(String(100))
     group_id = Column(String(100))
+    # primary_subscriber was semantically misnamed — its SUBSCRIBER_OPTIONS
+    # dropdown stored relationship values (self/spouse/parent/other), not a
+    # subscriber NAME. Issue 10 (Flagler 2026-05-28) splits this into the two
+    # fields below. primary_subscriber stays as a read-through shim for one
+    # release so existing reads don't break; drop once the frontend stops
+    # writing to it.
     primary_subscriber = Column(String(100))
+    subscriber_name = Column(EncryptedString)  # Issue 10 — encrypted PHI (person name from insurance card).
+    subscriber_relationship = Column(String(20))  # Issue 10 — self/spouse/parent/child/other.
+    member_id = Column(String(100))  # Issue 10 — member/subscriber ID from insurance card (distinct from policy_number).
+    funding_type = Column(String(50))  # Issue 10 — Self-funded/Fully-insured/Government/Marketplace, picklist value.
     subscriber_dob = Column(Date)
     subscriber_employer = Column(String(255))
     # subscriber_ssn_encrypted removed in migration 220 (Epic 13 Phase 2.9c batch 1) — 0 rows, no code refs.
 
     # Secondary Insurance
     sec_insurance_provider = Column(String(255))
-    sec_subscriber_name = Column(String(255))
+    sec_subscriber_name = Column(String(255))  # TODO Issue 11 follow-up: switch to EncryptedString for PHI parity with subscriber_name
     sec_member_id = Column(String(100))
     sec_group_number = Column(String(100))
     sec_subscriber_employer = Column(String(255))
-    sec_subscriber_dob = Column(String(20))
+    # Issue 11 (Flagler 2026-05-28): migration 223 converts sec_subscriber_dob
+    # from String(20) → Date for parity with primary subscriber_dob.
+    sec_subscriber_dob = Column(Date)
     sec_plan_type = Column(String(100))
     sec_provider_phone = Column(String(50))
     sec_subscriber_relationship = Column(String(100))
+    sec_funding_type = Column(String(50))  # Issue 11 — mirrors primary funding_type.
+    sec_verify_tx_link = Column(String(500))  # Issue 11 — secondary VerifyTX Info URL.
 
     # VOB flags — stored in facility_vob_flags JSONB (boolean columns retired, still in DB)
     facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
@@ -534,6 +633,32 @@ class CrmLead(Base):
         Index('ix_crm_org_lead_created', 'organization_id', 'lead_created_at'),  # KPI trend queries
         Index('ix_crm_org_campaign_lead_created', 'organization_id', 'campaign_id', 'lead_created_at'),  # Campaign-filtered KPIs
     )
+
+
+def _sync_crm_enhancement_search_columns(_mapper, _connection, target):
+    """Keep ``contact_name_search`` aligned with ``contact_name``.
+
+    ``contact_name`` is stored as ``EncryptedString`` so we can't run
+    ``ilike`` against it. ``contact_name_search`` is a non-encrypted,
+    lowercased projection used by the Prospects search endpoint (see
+    ``app/routes/crm/prospects.py``). The hash column ``contact_name_hash``
+    handles exact-match lookups; this column handles substring search.
+    Driven from this listener instead of route-level code so that EVERY
+    write path stays consistent — including bulk imports, Celery jobs,
+    and admin scripts that bypass the route layer.
+    """
+    name = target.contact_name
+    if name is None:
+        target.contact_name_search = None
+    else:
+        # Coerce to str + lowercase + trim. Truncate to the column length
+        # cap so an oversized contact_name doesn't blow up the insert.
+        normalized = str(name).strip().lower()
+        target.contact_name_search = normalized[:255] if normalized else None
+
+
+event.listen(CRMEnhancement, "before_insert", _sync_crm_enhancement_search_columns)
+event.listen(CRMEnhancement, "before_update", _sync_crm_enhancement_search_columns)
 
 
 class CallLevelData(Base):
@@ -1971,7 +2096,7 @@ class ChatRoom(Base):
     description = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     is_private = Column(Boolean, default=True)  # Private = invite only
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -2318,7 +2443,7 @@ class Task(Base):
     assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
     # CRM lead link (optional - for tasks tied to a specific lead)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
 
     # CRM contact link (optional - for tasks tied to a nurture contact)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
@@ -2335,7 +2460,7 @@ class Task(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id], backref="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
-    lead = relationship("CrmLead", backref="tasks")
+    lead = relationship("CRMEnhancement", backref="tasks")
     contact = relationship("CRMContact", backref="tasks")
     tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
 
@@ -2866,6 +2991,45 @@ class MetaAdsInsightsDemographics(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MetaAdsChangeEvent(Base):
+    """
+    Meta Ads Activity Log / Change History events.
+
+    Populated by the Meta Ads Pipeline (separate repo) from the
+    `/act_<id>/activities` edge. One pull per ad account captures
+    changes across all object levels (account, campaign, ad set, ad).
+
+    object_type values use Meta's legacy naming:
+        ACCOUNT          — the ad account itself
+        CAMPAIGN_GROUP   — what the UI calls a "campaign"
+        CAMPAIGN         — what the UI calls an "ad set"
+        ADGROUP          — what the UI calls an "ad"
+
+    Dedup is by SHA-256 over (event_time, event_type, object_id, actor_id,
+    extra_data) because Meta does not expose a stable event ID.
+    """
+    __tablename__ = "meta_ads_change_events"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(50), nullable=False)
+    event_time = Column(DateTime(timezone=True), nullable=False)
+    event_type = Column(String(100), nullable=False)
+    translated_event_type = Column(String(255), nullable=True)
+    object_id = Column(String(50), nullable=False)
+    object_type = Column(String(20), nullable=False)
+    object_name = Column(String(500), nullable=True)
+    actor_id = Column(String(50), nullable=True)
+    actor_name = Column(String(255), nullable=True)
+    extra_data = Column(JSONB, nullable=True)
+    dedup_hash = Column(String(64), nullable=False)
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "dedup_hash", name="uq_meta_change_events_org_hash"),
+    )
+
+
 # =============================================================================
 # POWER DIALER LEADS (META ADS LEADS FROM GOOGLE SHEETS VIA ZAPIER)
 # =============================================================================
@@ -2951,7 +3115,7 @@ class PowerDialerLead(Base):
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     claimed_by_rep_id = Column(Integer, nullable=True, index=True)
     claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
-    keep_in_dialer = Column(Boolean, default=False, server_default='false', index=True)
+    keep_in_dialer = Column(Boolean, default=True, server_default='true', index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
     # Welcome message tracking
@@ -5187,6 +5351,10 @@ class OrganizationMetaAdsAccount(Base):
     initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
+    # Watermark for /activities edge incremental sync. NULL = no pull yet,
+    # backfill the full 180-day Meta retention window on first run.
+    last_change_events_synced_at = Column(DateTime(timezone=True), nullable=True)
+
     # Relationships
     organization = relationship("Organization", back_populates="meta_ads_accounts")
     oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_ads_accounts", foreign_keys=[oauth_connection_id])
@@ -5197,6 +5365,79 @@ class OrganizationMetaAdsAccount(Base):
 
     def __repr__(self):
         return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
+
+
+class OrganizationCtmAccount(Base):
+    """
+    CallTrackingMetrics account connections per organization.
+
+    This is the SAME table the Connections page uses to store CTM OAuth
+    connections for external orgs — a pre-existing connected-account table
+    (integer PK + sync-tracking columns, sibling of the Google Ads / GA4 /
+    Salesforce account tables). The Meta → CTM multi-account feature REUSES it
+    rather than introducing a parallel table.
+
+    The Meta → CTM feature adds four columns (guarded ADD COLUMN in migration
+    235): encrypted access/secret keys, the selected-reactor subset, and an
+    is_default flag.
+
+    The default row (is_default=True) typically has NULL encrypted keys — that
+    signals "read credentials from settings.CTM_* (env)". Connected rows carry
+    the access/secret key encrypted at rest (app.core.encryption, same pattern
+    as OAuth tokens). See resolve_ctm_credentials() in app/services/ctm_service.py.
+    """
+    __tablename__ = "organization_ctm_accounts"
+
+    # Integer autoincrement PK — this table predates the String(36) UUID
+    # convention used by newer tables.
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # CTM account identity — the {account_id} in /api/v1/accounts/{account_id}/...
+    ctm_account_id = Column(String(50), nullable=False)
+
+    # --- Existing connected-account columns (created outside this model) ---
+    account_name = Column(String(255), nullable=True)  # human label
+    status = Column(String(50), nullable=True, server_default='active')
+    timezone = Column(String(255), nullable=True)
+    sync_enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
+    last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_sync_status = Column(String(255), nullable=True)
+    last_sync_record_count = Column(Integer, nullable=True, server_default='0')
+    historical_sync_status = Column(String(50), nullable=True)
+    historical_sync_completed_at = Column(DateTime(timezone=True), nullable=True)
+    earliest_data_date = Column(Date, nullable=True)
+    discovered_at = Column(DateTime(timezone=True), nullable=True, server_default=sa.text('CURRENT_TIMESTAMP'))
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')
+    initial_sync_completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # --- Meta → CTM feature columns (added by migration 235) ---
+    # Encrypted credentials. NULL on the default row => read from env.
+    encrypted_access_key = Column(Text, nullable=True)
+    encrypted_secret_key = Column(Text, nullable=True)
+    # Persisted subset of CTM reactor ids the user chose to sync (NULL = all,
+    # which is the default-account behavior). Recurring sync respects this so a
+    # reactor temporarily vanishing from CTM doesn't lose its "selected" status.
+    selected_ctm_reactor_ids = Column(JSON, nullable=True)
+    is_default = Column(Boolean, nullable=False, server_default=sa.text('false'))
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_account_id', name='uq_user_ctm_account'),
+        Index('ix_user_ctm_accounts_user', 'organization_id'),
+    )
+
+    # IMPORTANT: `sync_enabled` is CPTS's flag — its CTM dispatchers
+    # (daily_ctm_dispatcher / ctm_incremental_dispatcher) enumerate this table
+    # to pull CALL DATA into the warehouse. Accounts connected here purely for
+    # Meta→CTM lead FORWARDING set sync_enabled=False so CPTS skips them; they
+    # are still "active" for our forwarding feature. So our active/visibility
+    # notion is decoupled from sync_enabled — it keys off `status` only.
+    @property
+    def is_active(self) -> bool:
+        return (self.status or 'active') not in ('deleted', 'disabled', 'archived')
+
+    def __repr__(self):
+        return f"<OrganizationCtmAccount(org={self.organization_id}, ctm_account_id={self.ctm_account_id}, default={self.is_default})>"
 
 
 class OrganizationGA4Account(Base):
@@ -6350,6 +6591,10 @@ class CRMListView(Base):
     sort_order = Column(String(10), nullable=True)
     is_default = Column(Boolean, default=False, server_default='false')
     is_shared = Column(Boolean, default=False, server_default='false')
+    # Discriminator for system views. NULL = ordinary user view;
+    # 'hotlist' = the org's editable Hotlist definition (one per org).
+    # Added in migration 233.
+    view_kind = Column(String(32), nullable=True)
 
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
@@ -6766,7 +7011,7 @@ class OrganizationMetaLead(Base):
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
     # CRM prospect link
-    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_leads if prospect created
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
 
     # Timestamps
     # NOTE: created_at is a naive DateTime (not DateTime(timezone=True)) but
@@ -6882,6 +7127,17 @@ class CtmFormReactor(Base):
         nullable=False,
         index=True,
     )
+    # Which CTM account this reactor belongs to (FK -> organization_ctm_accounts,
+    # which has an INTEGER PK). Nullable for the migration's ADD COLUMN step;
+    # backfilled to the org's default account. The same ctm_reactor_id can
+    # legitimately appear under two different CTM accounts, so uniqueness is
+    # keyed on (account, reactor) not (org, reactor).
+    organization_ctm_account_id = Column(
+        Integer,
+        ForeignKey("organization_ctm_accounts.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
 
     # CTM identifiers
     ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
@@ -6909,7 +7165,7 @@ class CtmFormReactor(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        UniqueConstraint('organization_ctm_account_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_account_id'),
         Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
         Index('ix_ctm_form_reactors_tracking_source_id', 'ctm_tracking_source_id'),
     )
@@ -6964,7 +7220,7 @@ class CRMLeadNote(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
@@ -6977,7 +7233,7 @@ class CRMLeadNote(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     user = relationship("User")
-    lead = relationship("CrmLead", backref="lead_notes")
+    lead = relationship("CRMEnhancement", backref="lead_notes")
     contact = relationship("CRMContact", backref="contact_notes")
     replies = relationship("CRMLeadNote", backref=backref("parent", remote_side="CRMLeadNote.id"))
 
@@ -6993,7 +7249,7 @@ class CRMVOBRecord(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
     ben_eligibility_check_id = Column(String(36), nullable=True, index=True)  # Links to BenEligibilityCheck that auto-created this record
 
     pulled_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
@@ -7143,7 +7399,7 @@ class CRMVOBRecord(Base):
     approved_by = relationship("User", foreign_keys=[approved_by_user_id])
     pa_reviewed_by = relationship("User", foreign_keys=[pa_reviewed_by_user_id])
     loss_reviewed_by = relationship("User", foreign_keys=[loss_review_by_user_id])
-    lead = relationship("CrmLead", backref="vob_records")
+    lead = relationship("CRMEnhancement", backref="vob_records")
 
     __table_args__ = (
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
@@ -7160,7 +7416,7 @@ class CRMLeadFile(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
     uploaded_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
 
     file_name = Column(String(500), nullable=False)  # Original filename
@@ -7175,7 +7431,7 @@ class CRMLeadFile(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     uploaded_by = relationship("User", foreign_keys=[uploaded_by_user_id])
-    lead = relationship("CrmLead", backref="files")
+    lead = relationship("CRMEnhancement", backref="files")
     vob_record = relationship("CRMVOBRecord", backref="files")
 
     __table_args__ = (
@@ -7216,7 +7472,7 @@ class CRMAccount(Base):
 class CRMContact(Base):
     """Nurture prospect — long-lived person tracked outside the active lead pipeline.
 
-    Distinct from CrmLead (active leads in pipeline). Contacts are referral
+    Distinct from CRMEnhancement (active leads in pipeline). Contacts are referral
     sources, alumni, families, past inquiries — engaged via activity tracking
     (last_activity_at, next_activity_at) rather than stage progression.
 
@@ -7269,7 +7525,7 @@ class CRMContact(Base):
     activity_count = Column(Integer, default=0, nullable=False)
 
     # Conversion link
-    converted_to_lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='SET NULL'), nullable=True)
+    converted_to_lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True)
     converted_at = Column(DateTime, nullable=True)
 
     # Ownership
@@ -7284,9 +7540,17 @@ class CRMContact(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # Bidirectional SF sync (migration 226). Same semantics as the
+    # matching columns on CRMEnhancement — see those docstrings.
+    salesforce_id = Column(String(18), nullable=True, index=True)
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    salesforce_last_synced_stage = Column(String(64), nullable=True)
+    salesforce_object_type = Column(String(20), nullable=True)  # 'Contact'
+    last_modified_by_sync = Column(Boolean, nullable=False, server_default=sa.text("false"), default=False)
+
     account = relationship("CRMAccount", back_populates="contacts")
     reports_to = relationship("CRMContact", remote_side=[id], backref="direct_reports")
-    converted_lead = relationship("CrmLead", foreign_keys=[converted_to_lead_id])
+    converted_lead = relationship("CRMEnhancement", foreign_keys=[converted_to_lead_id])
 
     __table_args__ = (
         Index("ix_crm_contacts_org_stage", "organization_id", "nurture_stage"),
@@ -7436,7 +7700,7 @@ class CRMLeadFollower(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -7597,12 +7861,12 @@ class CRMLeadChatRoom(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, unique=True)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     room = relationship("ChatRoom")
-    lead = relationship("CrmLead")
+    lead = relationship("CRMEnhancement")
 
 
 class CRMPreScreenRecord(Base):
@@ -7611,7 +7875,7 @@ class CRMPreScreenRecord(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
 
     submitted_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     assigned_clinical_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
@@ -7745,7 +8009,7 @@ class CRMPreScreenRecord(Base):
     submitted_by = relationship("User", foreign_keys=[submitted_by_user_id])
     assigned_clinical = relationship("User", foreign_keys=[assigned_clinical_user_id])
     cleared_by = relationship("User", foreign_keys=[cleared_by_user_id])
-    lead = relationship("CrmLead", backref="pre_screens")
+    lead = relationship("CRMEnhancement", backref="pre_screens")
 
     __table_args__ = (
         Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
@@ -7757,7 +8021,7 @@ class CRMOpportunity(Base):
     """Native CRM Opportunity — first-class object separate from leads.
 
     Populated via the Import Wizard (Salesforce/HubSpot exports) or manual
-    creation. Distinct from crm_leads (active leads in pipeline) and
+    creation. Distinct from crm_enhancement (active leads in pipeline) and
     from organization_salesforce_opportunities (read-only SF sync mirror).
     """
     __tablename__ = "crm_opportunities"
@@ -7766,7 +8030,7 @@ class CRMOpportunity(Base):
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
 
     # Link to a real CRM lead if this opp was converted from one (optional)
-    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='SET NULL'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True, index=True)
     # Link to nurture contact (optional)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='SET NULL'), nullable=True, index=True)
     # Link to account (optional)
@@ -7818,7 +8082,7 @@ class CRMOpportunity(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    lead = relationship("CrmLead", foreign_keys=[lead_id])
+    lead = relationship("CRMEnhancement", foreign_keys=[lead_id])
     contact = relationship("CRMContact", foreign_keys=[contact_id])
     account = relationship("CRMAccount", foreign_keys=[account_id])
 
@@ -8693,3 +8957,80 @@ class ScheduleRotationSlot(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     rotation = relationship("ScheduleRotation", back_populates="slots")
+
+
+# =============================================================================
+# Salesforce ↔ Clarion bidirectional sync (migration 226)
+# =============================================================================
+
+
+class SalesforceStageMapping(Base):
+    """Per-org mapping from Salesforce stage_name → canonical CRM status.
+
+    Seeded for Flagler in migration 226 from the live SF stage distribution
+    (Pending VOB, Approved for Admission, Long Term Follow Up, etc.).
+    Editable via admin UI in a follow-up PR.
+
+    The sync layer ([salesforce_stage_mapper.py](app/services/salesforce_stage_mapper.py))
+    reads from this table with per-org TTL caching. If a SF stage has no
+    mapping, the sync logs a warning and leaves the CRM status untouched
+    (rather than crashing).
+    """
+    __tablename__ = "salesforce_stage_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        String(36), ForeignKey('organizations.id', ondelete='CASCADE'),
+        nullable=False, index=True,
+    )
+    sf_object_type = Column(String(20), nullable=False)  # 'Lead' or 'Opportunity'
+    sf_stage_name = Column(String(128), nullable=False)
+    crm_status = Column(String(64), nullable=False)
+    is_default = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'sf_object_type', 'sf_stage_name',
+            name='uq_sf_stage_mapping',
+        ),
+        Index('ix_sf_stage_mappings_org', 'organization_id', 'sf_object_type'),
+    )
+
+
+class SalesforceSyncState(Base):
+    """Per-org cursor for incremental SF→CRM sync.
+
+    The sync task uses last_*_modified_seen as the high-water mark for the
+    next SF query (`WHERE last_modified_date > last_*_modified_seen`).
+    full_resync_at is set by the daily reconciliation job that ignores
+    cursors and walks the whole mirror table.
+    """
+    __tablename__ = "salesforce_sync_state"
+
+    organization_id = Column(
+        String(36), ForeignKey('organizations.id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+
+    last_opp_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_opp_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    last_lead_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_lead_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    last_contact_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_contact_modified_seen = Column(DateTime(timezone=True), nullable=True)
+    full_resync_at = Column(DateTime(timezone=True), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

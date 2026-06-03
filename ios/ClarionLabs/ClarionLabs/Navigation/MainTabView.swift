@@ -1,26 +1,49 @@
 import SwiftUI
 
-/// Main 5-tab navigation with dark theme styling
+/// Main 5-tab navigation. Pop-to-root and scene-aware polling.
 struct MainTabView: View {
     @Environment(AppState.self) private var appState
     @Environment(APIClient.self) private var apiClient
+    @Environment(FacilityContext.self) private var facilityContext
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Active-tab selection wrapper: a tap on the already-selected tab
+    /// posts a `.tabReselected` notification so child stacks can pop-to-root.
+    private var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { appState.selectedTab },
+            set: { newValue in
+                if appState.selectedTab == newValue {
+                    NotificationCenter.default.post(name: .tabReselected, object: newValue)
+                } else {
+                    appState.selectedTab = newValue
+                }
+            }
+        )
+    }
 
     var body: some View {
-        @Bindable var state = appState
-
         Group {
             if appState.isInternalUser {
-                internalTabView
+                VStack(spacing: 0) {
+                    // Sticky facility picker above the tabs — internal staff
+                    // need to scope data across multiple client facilities.
+                    FacilityPickerBar(context: facilityContext)
+                    internalTabView
+                }
             } else {
                 saasTabView
             }
         }
-        .task {
+        .task(id: scenePhase) {
+            // Restart the poll loop each time we (re)enter the active phase
+            // so backgrounded apps stop hitting the network entirely.
+            guard scenePhase == .active else { return }
             await pollNotifications()
         }
     }
 
-    // MARK: - Notification Polling (30s interval)
+    // MARK: - Notification Polling (60s when foregrounded, suspended otherwise)
 
     private func pollNotifications() async {
         while !Task.isCancelled {
@@ -30,7 +53,11 @@ struct MainTabView: View {
             } catch {
                 // Silently ignore — badge just won't update this cycle
             }
-            try? await Task.sleep(for: .seconds(30))
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                return
+            }
         }
     }
 
@@ -38,8 +65,7 @@ struct MainTabView: View {
 
     @ViewBuilder
     private var saasTabView: some View {
-        @Bindable var state = appState
-        TabView(selection: $state.selectedTab) {
+        TabView(selection: tabSelection) {
             CommandCenterView()
                 .tabItem { Label("Dashboard", systemImage: "chart.bar.fill") }
                 .tag(AppTab.dashboard)
@@ -58,15 +84,13 @@ struct MainTabView: View {
                 .badge(appState.unreadNotificationCount)
         }
         .tint(Color.clCyan)
-        .preferredColorScheme(.dark)
     }
 
     // MARK: - Internal User Tabs (full access, all features)
 
     @ViewBuilder
     private var internalTabView: some View {
-        @Bindable var state = appState
-        TabView(selection: $state.selectedTab) {
+        TabView(selection: tabSelection) {
             InternalDashboardView()
                 .tabItem { Label("Home", systemImage: "house.fill") }
                 .tag(AppTab.dashboard)
@@ -91,8 +115,14 @@ struct MainTabView: View {
                 .badge(appState.unreadNotificationCount)
         }
         .tint(Color.clWarning)
-        .preferredColorScheme(.dark)
     }
+}
+
+extension Notification.Name {
+    /// Posted when the user taps a TabView tab that is already selected.
+    /// Object is the `AppTab` that was tapped. Child stacks should observe
+    /// this and pop to root when the value matches their tab.
+    static let tabReselected = Notification.Name("tabReselected")
 }
 
 // MARK: - Placeholder Views (replaced in later phases)

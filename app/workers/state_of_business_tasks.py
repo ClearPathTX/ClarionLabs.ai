@@ -11,7 +11,7 @@ on cache miss.
 Schedule: every 15 minutes (cache TTL is 20 min — cache misses are rare).
 
 Reads:  meta_ads_insights_daily, campaign_performance,
-        organization_salesforce_leads, crm_leads,
+        organization_salesforce_leads, crm_enhancement,
         organization_salesforce_opportunities,
         organization_meta_ads_accounts, organization_google_ads_accounts.
 Writes: Redis key `state_of_business:{organization_id}` (TTL 20 min).
@@ -406,17 +406,17 @@ def _compute_supplemental_module_metrics(db, org_id: str, now: datetime) -> dict
 
     # B.E.N. — VOBs verified today (vob_verified=true AND ben_is_active=true).
     ben_today = _scalar_int(db, """
-        SELECT COUNT(*) FROM crm_leads
+        SELECT COUNT(*) FROM crm_enhancement
         WHERE organization_id = :org
           AND vob_verified = true
           AND ben_is_active = true
           AND vob_checked_at >= :today_start
     """, {"org": org_id, "today_start": today_start})
 
-    # CRM — open leads in the live CRM pipeline (crm_leads).
+    # CRM — open leads in the live CRM pipeline (crm_enhancement).
     # Exclude soft-deleted records and terminal statuses.
     crm_open = _scalar_int(db, """
-        SELECT COUNT(*) FROM crm_leads
+        SELECT COUNT(*) FROM crm_enhancement
         WHERE organization_id = :org
           AND COALESCE(is_deleted, false) = false
           AND COALESCE(status, '') NOT IN ('admitted', 'disqualified', 'closed_lost')

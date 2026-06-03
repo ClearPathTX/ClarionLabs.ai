@@ -11,7 +11,7 @@ from sqlalchemy import func, Integer
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
-    CrmLead,
+    CRMEnhancement,
     CampaignPerformance,
 )
 
@@ -29,7 +29,7 @@ class AdmissionFetcherMixin:
         """
         Cost-per-admit attribution for Google Ads.
 
-        Joins crm_leads (admits) -> campaign_performance (spend) on campaign_id
+        Joins crm_enhancement (admits) -> campaign_performance (spend) on campaign_id
         to compute per-campaign: admits, spend, cost_per_admit, leads, lead_to_admit_rate.
         """
         try:
@@ -39,29 +39,29 @@ class AdmissionFetcherMixin:
 
             # ---- Per-campaign admit counts from CRM ----
             crm_query = self.db.query(
-                CrmLead.campaign_id,
-                CrmLead.campaign_name,
-                func.count(CrmLead.id).label("total_leads"),
+                CRMEnhancement.campaign_id,
+                CRMEnhancement.campaign_name,
+                func.count(CRMEnhancement.id).label("total_leads"),
                 func.sum(
-                    func.cast(CrmLead.vob_verified, Integer)
+                    func.cast(CRMEnhancement.vob_verified, Integer)
                 ).label("vob_verified"),
                 func.sum(
-                    func.cast(CrmLead.admitted, Integer)
+                    func.cast(CRMEnhancement.admitted, Integer)
                 ).label("admitted"),
             ).filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date,
-                CrmLead.campaign_id.isnot(None),
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date,
+                CRMEnhancement.campaign_id.isnot(None),
             )
 
             if getattr(self, 'organization_id', None):
-                crm_query = crm_query.filter(CrmLead.organization_id == self.organization_id)
+                crm_query = crm_query.filter(CRMEnhancement.organization_id == self.organization_id)
 
             if campaign_ids:
-                crm_query = crm_query.filter(CrmLead.campaign_id.in_(campaign_ids))
+                crm_query = crm_query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
 
             crm_query = crm_query.group_by(
-                CrmLead.campaign_id, CrmLead.campaign_name
+                CRMEnhancement.campaign_id, CRMEnhancement.campaign_name
             )
             crm_rows = crm_query.all()
 
@@ -161,7 +161,7 @@ class AdmissionFetcherMixin:
         """
         Keyword-level admit attribution.
 
-        Joins crm_leads (via ad_group_name or call_level_data keyword)
+        Joins crm_enhancement (via ad_group_name or call_level_data keyword)
         to keyword_performance for cost-per-admit by keyword.
         """
         try:
@@ -192,7 +192,7 @@ class AdmissionFetcherMixin:
                 " COUNT(DISTINCT crm.id) AS total_leads,"
                 " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
                 " COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified"
-                " FROM crm_leads crm"
+                " FROM crm_enhancement crm"
                 " JOIN call_level_data cld ON crm.gclid = cld.gclid"
                 + org_filter_cld +
                 " WHERE crm.lead_created_at >= :start_date"
@@ -236,39 +236,39 @@ class AdmissionFetcherMixin:
         """
         Search-term-level admit attribution.
 
-        Uses crm_leads.search_term (populated by search term attribution)
+        Uses crm_enhancement.search_term (populated by search term attribution)
         to map search terms -> admits.
         """
         try:
             logger.info("Fetching search-term-level admit attribution")
 
             query = self.db.query(
-                CrmLead.search_term,
-                func.count(CrmLead.id).label("total_leads"),
+                CRMEnhancement.search_term,
+                func.count(CRMEnhancement.id).label("total_leads"),
                 func.sum(
-                    func.cast(CrmLead.admitted, Integer)
+                    func.cast(CRMEnhancement.admitted, Integer)
                 ).label("admitted"),
                 func.sum(
-                    func.cast(CrmLead.vob_verified, Integer)
+                    func.cast(CRMEnhancement.vob_verified, Integer)
                 ).label("vob_verified"),
             ).filter(
-                CrmLead.lead_created_at >= start_date,
-                CrmLead.lead_created_at <= end_date,
-                CrmLead.search_term.isnot(None),
-                CrmLead.search_term != '',
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date,
+                CRMEnhancement.search_term.isnot(None),
+                CRMEnhancement.search_term != '',
             )
 
             if getattr(self, 'organization_id', None):
-                query = query.filter(CrmLead.organization_id == self.organization_id)
+                query = query.filter(CRMEnhancement.organization_id == self.organization_id)
 
             if campaign_ids:
-                query = query.filter(CrmLead.campaign_id.in_(campaign_ids))
+                query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
 
-            query = query.group_by(CrmLead.search_term).order_by(
+            query = query.group_by(CRMEnhancement.search_term).order_by(
                 func.sum(
-                    func.cast(CrmLead.admitted, Integer)
+                    func.cast(CRMEnhancement.admitted, Integer)
                 ).desc(),
-                func.count(CrmLead.id).desc(),
+                func.count(CRMEnhancement.id).desc(),
             ).limit(50)
 
             rows = query.all()

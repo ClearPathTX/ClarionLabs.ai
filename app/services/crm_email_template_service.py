@@ -1,7 +1,7 @@
 """
 CRM Email Template Service — render and send per-org, per-facility email templates.
 
-Maps CrmLead (lead) fields to Salesforce-style {{placeholder}} variables.
+Maps CRMEnhancement (lead) fields to Salesforce-style {{placeholder}} variables.
 Templates are stored in crm_email_templates with optional per-facility overrides.
 
 Usage:
@@ -16,10 +16,10 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.models.sqlalchemy_models import CRMEmailTemplate, CrmLead
+from app.models.sqlalchemy_models import CRMEmailTemplate, CRMEnhancement
 
 
-# ─── Salesforce merge field → CrmLead attribute mapping ───────────
+# ─── Salesforce merge field → CRMEnhancement attribute mapping ───────────
 # Keys are the {{placeholder}} names used in templates.  Values are either
 # a direct attribute name or a callable (lead) → str.
 
@@ -67,7 +67,7 @@ def _date_of_birth(lead):
 
 
 FIELD_MAP = {
-    # Patient Info — column names verified against CrmLead model
+    # Patient Info — column names verified against CRMEnhancement model
     "patient_name":          _patient_name,
     "first_name_last_initial": _first_name_last_initial,
     "name":                  _patient_name,
@@ -137,7 +137,7 @@ def _normalize_sf_field(sf_field: str) -> str:
     return name
 
 
-def render_template(template_html: str, lead: CrmLead, extra_vars: Optional[dict] = None) -> str:
+def render_template(template_html: str, lead: CRMEnhancement, extra_vars: Optional[dict] = None) -> str:
     """Replace {{placeholder}} and {!Opportunity.Field__c} with lead data.
 
     extra_vars: additional key/value pairs (e.g. facility_logo_url from org settings)
@@ -171,7 +171,7 @@ def render_template(template_html: str, lead: CrmLead, extra_vars: Optional[dict
     return result
 
 
-def render_subject(subject: str, lead: CrmLead) -> str:
+def render_subject(subject: str, lead: CRMEnhancement) -> str:
     """Replace placeholders in email subject line."""
     return render_template(subject, lead)
 
@@ -208,7 +208,7 @@ def get_template(
 
 def render_and_send_template(
     db: Session,
-    lead: CrmLead,
+    lead: CRMEnhancement,
     template_type: str,
     to_email: Optional[str],
     facility_name: Optional[str] = None,
