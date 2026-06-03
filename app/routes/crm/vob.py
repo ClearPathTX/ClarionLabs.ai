@@ -587,6 +587,38 @@ async def run_vob_check_from_lead(
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
 
+            # Autofill the primary Insurance Information section from the
+            # VOB inputs so the rep doesn't have to type the same payer +
+            # member ID + subscriber details twice. We ONLY fill blanks —
+            # never overwrite a value the rep already entered, since they
+            # may have made manual corrections (e.g. canonical payer name
+            # vs the Stedi-returned alias) we shouldn't stomp on.
+            def _fill_blank(attr: str, value):
+                if value in (None, ""):
+                    return
+                current = getattr(lead, attr, None)
+                if current in (None, ""):
+                    setattr(lead, attr, value)
+
+            _fill_blank("insurance_name", request.payer_name)
+            _fill_blank("member_id", request.member_id)
+            _fill_blank("group_id", request.group_number)
+            _fill_blank("plan_type", db_check.plan_type)
+
+            # Subscriber details: if the modal submitted the patient AS the
+            # subscriber (subscriber_first_name None → relationship='self'),
+            # use the patient name. Otherwise use the separately-entered
+            # subscriber fields.
+            sub_first = request.subscriber_first_name or request.first_name
+            sub_last = request.subscriber_last_name or request.last_name
+            sub_name = f"{sub_first} {sub_last}".strip() if (sub_first or sub_last) else None
+            _fill_blank("subscriber_name", sub_name)
+            _fill_blank(
+                "subscriber_relationship",
+                request.subscriber_relationship or ("self" if not request.subscriber_first_name else None),
+            )
+            _fill_blank("subscriber_dob", request.subscriber_dob)
+
             db.commit()
 
             logger.info(f"VOB check complete for lead {lead_id}: active={db_check.is_active}")
@@ -716,6 +748,35 @@ async def create_vob_from_eligibility_check(
     sync_lead_from_vob_status(lead, derived_status, set_checked_at=True)
     if derived_verified is False:
         lead.vob_verified = False
+
+    # Auto-advance the lead's pipeline stage to "pending_vob" if it's still
+    # at a pre-VOB stage. Mirrors the SF-parity workflow: once a VOB has
+    # been submitted to the queue, the lead is no longer in early funnel.
+    # Skip if the lead is already at or past pending_vob — we don't want
+    # to downgrade leads that are already Approved/Admitted/Closed.
+    # Stage labels follow the FALLBACK_STATUS_TO_LABEL mapping from
+    # commit fd4101b2 (2026-05-28). Everything in the "Needs F/U" and
+    # "Needs Assessment" buckets is pre-VOB.
+    # Stages BEFORE Pending VOB in the canonical pipeline (mirrors
+    # FALLBACK_STATUS_TO_LABEL in opportunities.py — keep these two
+    # lists in sync). Match against `.strip().lower()` so picklist
+    # casing variants and trailing whitespace don't escape the gate.
+    # Includes the legacy "prospect" status from the pre-2026-05-29
+    # intake funnel so older leads still auto-advance correctly.
+    _PRE_VOB_STAGES = {
+        # Needs F/U
+        "new", "open", "needs_followup", "needs follow up",
+        "attempted contact", "added to dialer", "missed call",
+        # Needs Assessment
+        "contacted", "needs_assessment", "needs assessment", "engaged",
+        "working", "working - contacted", "in progress", "qualified",
+        "needs follow up - insurance", "needs follow up - private pay",
+        # Legacy intake status (retired 2026-05-29 — old leads may still have it)
+        "prospect",
+    }
+    current_stage = (lead.status or "").strip().lower()
+    if not current_stage or current_stage in _PRE_VOB_STAGES:
+        lead.status = "pending_vob"
 
     try:
         db.commit()

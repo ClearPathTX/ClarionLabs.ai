@@ -824,6 +824,7 @@ const OrgConfigManager = () => {
     skip_prospect_stage: false,
     disable_lead_delete: false,
     facility_contact_email: '',
+    business_development_email: '',
     quarterly_admit_target: 18,
   })
   const [loading, setLoading] = useState(true)
@@ -836,6 +837,7 @@ const OrgConfigManager = () => {
       skip_prospect_stage: orgCrmConfig?.skip_prospect_stage ?? false,
       disable_lead_delete: orgCrmConfig?.disable_lead_delete ?? false,
       facility_contact_email: (orgCrmConfig as any)?.facility_contact_email || '',
+      business_development_email: (orgCrmConfig as any)?.business_development_email || '',
       quarterly_admit_target: (orgCrmConfig as any)?.quarterly_admit_target || 18,
     })
     setLoading(false)
@@ -849,6 +851,7 @@ const OrgConfigManager = () => {
         skip_prospect_stage: config.skip_prospect_stage,
         disable_lead_delete: config.disable_lead_delete,
         facility_contact_email: config.facility_contact_email || null,
+        business_development_email: config.business_development_email || null,
         quarterly_admit_target: config.quarterly_admit_target,
       })
       setSaved(true)
@@ -920,6 +923,27 @@ const OrgConfigManager = () => {
           <div className="mt-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span>No facility email configured. Admin alert emails on admission will be skipped until this is set.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Business Development Email — automatically notified on every
+          Refer Out so BD can track outgoing referrals without depending
+          on the rep to remember to cc them. */}
+      <div className="py-3 border-b border-(--hairline)">
+        <p className="text-sm font-medium text-(--ink)">Business Development Email</p>
+        <p className="text-xs text-(--ink-mute) mt-0.5 mb-2">Auto-notified with the patient summary PDF every time a lead is referred out from this organization.</p>
+        <input
+          type="email"
+          value={config.business_development_email}
+          onChange={e => setConfig({ ...config, business_development_email: e.target.value })}
+          placeholder="bd@yourorg.com"
+          className={INPUT_CLS}
+        />
+        {!config.business_development_email?.trim() && (
+          <div className="mt-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>No BD email configured. Refer-out events will not auto-notify Business Development until this is set.</span>
           </div>
         )}
       </div>

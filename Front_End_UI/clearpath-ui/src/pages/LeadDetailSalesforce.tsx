@@ -1,15 +1,16 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   User, Phone, MapPin, Building2, Heart, Copy, Mail,
   DollarSign, Plane, AlertCircle, ArrowRightCircle, BarChart3, Settings,
   CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
-  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit
+  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit,
+  Check, Pencil
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { GlobalNav } from '../components/navigation/GlobalNav'
-import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, InternalMessenger } from '../components/crm'
+import { CollapsibleSection, EditableField, EditableFieldPageEditModeContext, FacilityCheckboxGrid, RunVobCheckModal, InternalMessenger } from '../components/crm'
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { crmApi } from '../services/crmApi'
 import { authApi } from '../services/authApi'
@@ -265,6 +266,14 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [showVobModal, setShowVobModal] = useState(false)
   const [vobRecords, setVobRecords] = useState<VobRecord[]>([])
   const [vobRecordsLoading, setVobRecordsLoading] = useState(false)
+
+  // Page-edit-mode: when on, every EditableField on this page renders
+  // its input directly (no click-to-edit tile) and the floating
+  // "Save All" button at the bottom commits everything in one shot.
+  // Per Flagler client feedback 2026-06-03 ("all should be open with
+  // a floating Save all button").
+  const [pageEditMode, setPageEditMode] = useState(false)
+  const [savingAll, setSavingAll] = useState(false)
 
   // Team members for assignment dropdowns
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
@@ -699,6 +708,53 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     loadVobRecords()
   }
 
+  // "Submit to Verify" — always-available action that pushes the most
+  // recent B.E.N. eligibility check into the biller VOB queue and
+  // auto-advances the lead's pipeline stage to Pending VOB (backend
+  // handles the stage flip in vob.py:create_vob_from_eligibility_check).
+  // When no check exists yet, falls back to opening the VOB modal so
+  // the user can run a check first. Per Flagler client feedback
+  // 2026-06-03 ("the button should always exist to submit to verify").
+  const [submitToVerifyState, setSubmitToVerifyState] = useState<'idle' | 'submitting' | 'sent' | 'error'>('idle')
+  const [submitToVerifyError, setSubmitToVerifyError] = useState<string | null>(null)
+  // Ref-based mutex — React state updates batch and a fast double-click
+  // can fire two handlers before the `submitting` state propagates. The
+  // ref flips synchronously so the second call short-circuits even when
+  // the state-based disable hasn't rendered yet. Backend's partial
+  // unique index (migration 196 on ben_eligibility_check_id) is the
+  // final guard, but client-side dedup avoids the wasted round-trip
+  // and the per-org rate-limit cost.
+  const submitToVerifyInFlight = useRef(false)
+  const handleSubmitToVerify = async () => {
+    if (!leadId) return
+    if (submitToVerifyInFlight.current || submitToVerifyState === 'submitting') return
+    // No saved check → can't promote. Open the modal so the user runs
+    // one first; the modal's "Add to VOB Queue" button completes the
+    // flow once Stedi returns.
+    if (!benEligibility?.latest_check_id) {
+      setShowVobModal(true)
+      return
+    }
+    submitToVerifyInFlight.current = true
+    setSubmitToVerifyState('submitting')
+    setSubmitToVerifyError(null)
+    try {
+      await crmApi.addCheckToVobQueue(parseInt(leadId), benEligibility.latest_check_id)
+      setSubmitToVerifyState('sent')
+      // Reload lead (new status=pending_vob), VOB records, and B.E.N.
+      // snapshot. The success indicator resets after 4 seconds so the
+      // button can be clicked again if needed (e.g. after a new check).
+      handleVobCheckSuccess()
+      setTimeout(() => setSubmitToVerifyState('idle'), 4000)
+    } catch (err: any) {
+      setSubmitToVerifyState('error')
+      setSubmitToVerifyError(err?.message || 'Failed to submit to VOB queue')
+      setTimeout(() => setSubmitToVerifyState('idle'), 6000)
+    } finally {
+      submitToVerifyInFlight.current = false
+    }
+  }
+
   const loadVobRecords = async () => {
     if (!leadId) return
     setVobRecordsLoading(true)
@@ -957,7 +1013,34 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         </div>
 
         {activeTab === 'details' && (
+          <EditableFieldPageEditModeContext.Provider value={pageEditMode}>
           <div className="space-y-6">
+            {/* Page-edit-mode toggle. When ON, every EditableField on the
+                page renders open and the floating Save All button at the
+                bottom commits all dirty fields in one shot. When OFF,
+                the classic click-to-edit + tab-auto-save flow is used. */}
+            <div className="flex items-center justify-between p-3 rounded-xl border border-(--hairline-2) bg-(--surface-2)">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPageEditMode(v => !v)}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm font-medium transition-all ${
+                    pageEditMode
+                      ? 'bg-(--accent) text-(--accent-ink) border-(--accent) shadow-md'
+                      : 'bg-(--surface-3) text-(--ink-soft) border-(--hairline) hover:text-(--ink) hover:border-(--accent)/40'
+                  }`}
+                  title={pageEditMode ? 'Exit page edit mode' : 'Open every field for editing at once'}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  {pageEditMode ? 'Editing whole page' : 'Edit whole page'}
+                </button>
+                <span className="text-xs text-(--ink-mute)">
+                  {pageEditMode
+                    ? 'Tab between fields — Save All commits everything. Auto-save still fires on blur.'
+                    : 'Click a field to edit, or Tab through. Fields auto-save on blur.'}
+                </span>
+              </div>
+            </div>
             {/* Section 1: Lead Information — rewritten per Flagler client
                 feedback 2026-05-28 (Issue 7). Salesforce-parity 20-field
                 column-major split. Field order is exact to Michelle's target
@@ -1131,182 +1214,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   <EditableField label="Relationship" value={lead.ec2_relationship} fieldKey="ec2_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                   <EditableField label="Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={handleFieldSave} type="email" />
-                </div>
-              </div>
-            </CollapsibleSection>
-
-            {/* Section 5: Insurance Information — rewritten per Flagler client
-                feedback 2026-05-28 (Issue 10). 6-left/5-right column-major split:
-                  LEFT (Policy):    Insurance Provider · Member ID · Group Number ·
-                                    Insurance Provider Phone · Plan Type · Funding Type
-                  RIGHT (Subscriber): Subscriber Name · Subscriber Relationship ·
-                                      Subscriber Employer · Subscriber DOB · VerifyTX Info
-
-                Semantic fix: the legacy `primary_subscriber` column stored
-                relationship values (self/spouse/parent/other), not a person
-                name. Split into subscriber_name (encrypted) +
-                subscriber_relationship via migration 221. primary_subscriber
-                stays in the DB as a read-through shim — drop once we've
-                verified no other consumers (e.g. vob_records.py L1250) need it.
-
-                Rate removed from this section (belongs in HFA/Finance per
-                parity spec). Policy Number kept pending tester confirmation
-                on whether it's distinct from Member ID. */}
-            <CollapsibleSection title="Insurance Information" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* LEFT — Policy */}
-                <div className="space-y-4">
-                  <EditableField label="Insurance Provider" value={lead.insurance_name} fieldKey="insurance_name" onSave={handleFieldSave} />
-                  <EditableField label="Member ID" value={lead.member_id} fieldKey="member_id" onSave={handleFieldSave} />
-                  <EditableField label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
-                  <EditableField label="Insurance Provider Phone" value={lead.insurance_phone} fieldKey="insurance_phone" onSave={handleFieldSave} type="phone" />
-                  <EditableField label="Plan Type" value={lead.plan_type} fieldKey="plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
-                  <EditableField label="Funding Type" value={lead.funding_type} fieldKey="funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
-                </div>
-                {/* RIGHT — Subscriber */}
-                <div className="space-y-4">
-                  <EditableField label="Subscriber Name" value={lead.subscriber_name} fieldKey="subscriber_name" onSave={handleFieldSave} />
-                  <EditableField label="Subscriber Relationship" value={lead.subscriber_relationship} fieldKey="subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
-                  <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
-                  <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
-                  <EditableField label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
-                </div>
-              </div>
-            </CollapsibleSection>
-
-            {/* Section 5b: Secondary Insurance — rewritten per Flagler client
-                feedback 2026-05-28 (Issue 11). Mirrors Primary's 6-left/5-right
-                column-major split:
-                  LEFT (Policy):    Secondary Insurance Provider · Secondary Member ID ·
-                                    Secondary Group Number · Secondary Insurance Provider Phone ·
-                                    Secondary Plan Type · Secondary Funding Type
-                  RIGHT (Subscriber): Secondary Subscriber Name · Secondary Subscriber Relationship ·
-                                      Secondary Subscriber Employer · Secondary Subscriber DOB ·
-                                      Secondary VerifyTX Info
-
-                Migration 223 converts sec_subscriber_dob String(20) → Date for
-                parity with primary. type="date" inline-edit now works on this
-                card. */}
-            <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* LEFT — Policy */}
-                <div className="space-y-4">
-                  <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
-                  <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
-                  <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
-                  <EditableField label="Secondary Insurance Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} type="phone" />
-                  <EditableField label="Secondary Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
-                  <EditableField label="Secondary Funding Type" value={lead.sec_funding_type} fieldKey="sec_funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
-                </div>
-                {/* RIGHT — Subscriber */}
-                <div className="space-y-4">
-                  <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
-                  <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
-                  <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
-                  <EditableField label="Secondary Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" onSave={handleFieldSave} type="date" />
-                  <EditableField label="Secondary VerifyTX Info" value={lead.sec_verify_tx_link} fieldKey="sec_verify_tx_link" onSave={handleFieldSave} type="url" />
-                </div>
-              </div>
-            </CollapsibleSection>
-
-            {/* Section 5c: Manager — F10 (added 2026-05-27)
-                Lead-level summary of the manager-approval workflow. Backing
-                columns added in migration 220. Picklists vob_approval,
-                pa_approval_status, program, file_priority are seeded via the
-                picklist API; resolveUserName resolves the FK user-id columns
-                to display names. */}
-            <CollapsibleSection title="Manager" icon={<Shield className="w-5 h-5" />} accentColor="purple">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Select VOB approval status" />
-                <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Select PA approval status" />
-                <UserPickerField label="VOB Approved/Denied By" value={lead.vob_approved_denied_by_user_id} fieldKey="vob_approved_denied_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
-                <UserPickerField label="PA Reviewed By" value={lead.pa_reviewed_by_user_id} fieldKey="pa_reviewed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
-                <EditableField label="VOB Denial Reason" value={lead.vob_denial_reason} fieldKey="vob_denial_reason" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Program" value={lead.program} fieldKey="program" onSave={handleFieldSave} type="select" options={programOptions} placeholder="Select program" />
-                <EditableField label="VOB Approved" value={lead.vob_approved} fieldKey="vob_approved" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="PA Approval Notes" value={lead.pa_approval_notes} fieldKey="pa_approval_notes" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Minimum Amount Needed" value={lead.minimum_amount_needed} fieldKey="minimum_amount_needed" onSave={handleFieldSave} type="currency" />
-                <EditableField label="File Priority" value={lead.file_priority} fieldKey="file_priority" onSave={handleFieldSave} type="select" options={filePriorityOptions} placeholder="High / Med / Low" />
-                <EditableField label="Good Payer / Submit to Google" value={lead.submit_to_google} fieldKey="submit_to_google" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Loss QA" value={lead.loss_qa} fieldKey="loss_qa" onSave={handleFieldSave} type="checkbox" />
-                <div className="md:col-span-2">
-                  <EditableField label="VOB Approval Notes" value={lead.vob_approval_notes} fieldKey="vob_approval_notes" onSave={handleFieldSave} type="textarea" />
-                </div>
-                <EditableField label="Loss Review By" value={resolveUserName(lead.loss_review_by_user_id)} fieldKey="loss_review_by_user_id" onSave={handleFieldSave} disabled />
-              </div>
-            </CollapsibleSection>
-
-            {/* Section 6: VOB */}
-            <CollapsibleSection title="VOB" icon={<CheckCircle className="w-5 h-5" />} accentColor="green">
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                  <EditableField label="Rx Bin" value={lead.rx_bin} fieldKey="rx_bin" onSave={handleFieldSave} />
-                  <EditableField label="VOB Priority" value={lead.vob_priority} fieldKey="vob_priority" onSave={handleFieldSave} type="select" options={vobPriorityOptions} placeholder="Select priority" />
-                  <EditableField label="Rx PCN" value={lead.rx_pcn} fieldKey="rx_pcn" onSave={handleFieldSave} />
-                  <EditableField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} type="select" options={vobStatusOptions} placeholder="Select status" />
-                  <EditableField label="Rx Group" value={lead.rx_group} fieldKey="rx_group" onSave={handleFieldSave} />
-                  <EditableField label="VOB Working" value={lead.vob_working} fieldKey="vob_working" onSave={handleFieldSave} type="checkbox" />
-                  <EditableField label="VOB Pulled By" value={resolveUserName(lead.vob_pulled_by_user_id)} fieldKey="vob_pulled_by_user_id" onSave={handleFieldSave} disabled />
-                  <EditableField label="VOB Complete" value={lead.vob_verified} fieldKey="vob_verified" onSave={handleFieldSave} type="checkbox" />
-                  <EditableField label="VOB Pulled Date" value={lead.vob_pulled_date} fieldKey="vob_pulled_date" onSave={handleFieldSave} type="date" />
-                </div>
-                <FacilityCheckboxGrid title="Live VOB by Facility" facilities={vobFacilities} onToggle={handleVobToggle} />
-
-                {/* Inline VOB record list — shows queue items associated with
-                    this lead. Run VOB no longer auto-creates records; the user
-                    promotes a check to a queue item via the modal. */}
-                <div className="space-y-2">
-                  <h4 className="text-xs text-(--ink-soft) uppercase tracking-wider font-semibold">
-                    VOB Records ({vobRecords.length})
-                  </h4>
-                  {vobRecordsLoading ? (
-                    <p className="text-xs text-(--ink-mute)">Loading…</p>
-                  ) : vobRecords.length === 0 ? (
-                    <p className="text-xs text-(--ink-mute)">
-                      No VOB records yet. Run a VOB check and click "Add to VOB Queue" to send it to billers.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {vobRecords.map(v => {
-                        const status = (v.status || '').toLowerCase()
-                        const tone = status === 'approved' || status === 'approved_with_funds'
-                          ? 'text-(--ok) border-(--ok-line) bg-(--ok-soft)'
-                          : status === 'denied' || status === 'expired'
-                          ? 'text-(--crit) border-(--crit-line) bg-(--crit-soft)'
-                          : status === 'pending_approval'
-                          ? 'text-(--accent) border-(--accent-line) bg-(--accent-soft)'
-                          : 'text-(--warn) border-(--warn-line) bg-(--warn-soft)'
-                        return (
-                          <div
-                            key={v.id}
-                            className="flex items-center justify-between p-3 rounded-lg bg-(--surface-2) border border-(--hairline-2)/30"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wide border ${tone}`}>
-                                {v.status.replace(/_/g, ' ')}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="text-sm text-(--ink) truncate">
-                                  {v.insurance_provider || 'Unknown payer'}
-                                  {v.member_id && <span className="text-(--ink-mute)"> · {v.member_id}</span>}
-                                </p>
-                                <p className="text-xs text-(--ink-mute)">
-                                  {new Date(v.created_at).toLocaleDateString()}
-                                  {v.facility_name && ` · ${v.facility_name}`}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => navigate('/vob-dashboard')}
-                              className="text-xs text-(--accent) hover:underline shrink-0"
-                            >
-                              Open
-                            </button>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
                 </div>
               </div>
             </CollapsibleSection>
@@ -1493,11 +1400,30 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center justify-between pt-2 border-t border-(--hairline-2)">
+                  <div className="flex items-center justify-between pt-2 border-t border-(--hairline-2) flex-wrap gap-3">
                     <p className="text-xs text-(--ink-mute)">
                       Data from B.E.N. (Benefits Eligibility Navigator) via Stedi
                     </p>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      {/* "Submit to Verify" — always present so reps can
+                          push the current B.E.N. result to the biller
+                          queue without re-running. Auto-flips stage to
+                          Pending VOB on the backend. */}
+                      <button
+                        onClick={handleSubmitToVerify}
+                        disabled={submitToVerifyState === 'submitting'}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
+                          submitToVerifyState === 'sent'
+                            ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
+                            : submitToVerifyState === 'error'
+                            ? 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
+                            : 'bg-gradient-to-r from-green-500 to-emerald-500 border-(--ok-line) text-(--ink) hover:from-green-400 hover:to-emerald-400 shadow-sm shadow-green-500/25'
+                        }`}
+                        title={submitToVerifyState === 'error' ? (submitToVerifyError || 'Failed') : 'Send this eligibility result to the biller VOB queue and advance stage to Pending VOB'}
+                      >
+                        {submitToVerifyState === 'submitting' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                        {submitToVerifyState === 'sent' ? 'Sent to VOB Queue' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify'}
+                      </button>
                       <button
                         onClick={() => setShowVobModal(true)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20
@@ -1508,7 +1434,17 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                         Re-verify
                       </button>
                       <button
-                        onClick={() => navigate('/ben')}
+                        onClick={() => {
+                          // Deep-link to the specific eligibility check rather than
+                          // dumping the user on the B.E.N. dashboard root with no
+                          // context. The B.E.N. page reads ?check=<id> on mount and
+                          // opens that check's detail panel (BEN.tsx:910).
+                          if (benEligibility?.latest_check_id) {
+                            navigate(`/ben?check=${benEligibility.latest_check_id}`)
+                          } else {
+                            navigate('/ben')
+                          }
+                        }}
                         className="flex items-center gap-1 text-xs text-(--accent) hover:text-(--accent) transition-colors"
                       >
                         View in B.E.N. <ExternalLink className="w-3 h-3" />
@@ -1559,13 +1495,33 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       </div>
                     </div>
                   </div>
-                  <button
-                    onClick={() => setShowVobModal(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all"
-                  >
-                    <Shield className="w-4 h-4" />
-                    Re-run VOB Check
-                  </button>
+                  {/* Even on payer-rejected results, the rep can still
+                      push to the biller queue — billers will manually
+                      verify via portal. Backend still flips lead.status
+                      to Pending VOB. */}
+                  <div className="flex flex-col gap-2">
+                    <button
+                      onClick={handleSubmitToVerify}
+                      disabled={submitToVerifyState === 'submitting'}
+                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold shadow-lg transition-all disabled:opacity-50 ${
+                        submitToVerifyState === 'sent'
+                          ? 'bg-(--ok-soft) border border-(--ok-line) text-(--ok) shadow-none'
+                          : submitToVerifyState === 'error'
+                          ? 'bg-(--crit-soft) border border-(--crit-line) text-(--crit) shadow-none'
+                          : 'bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) shadow-green-500/25'
+                      }`}
+                    >
+                      {submitToVerifyState === 'submitting' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      {submitToVerifyState === 'sent' ? 'Sent to VOB Queue — Stage: Pending VOB' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify (send to biller queue)'}
+                    </button>
+                    <button
+                      onClick={() => setShowVobModal(true)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/70 text-(--ink-soft) hover:text-(--ink) text-sm font-medium rounded-xl border border-(--hairline-2) transition-all"
+                    >
+                      <Shield className="w-4 h-4" />
+                      Re-run VOB Check
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="text-center py-8">
@@ -1576,17 +1532,208 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       ? `Patient: ${benEligibility.patient_name} - No checks yet`
                       : 'Run a VOB check to verify insurance eligibility'}
                   </p>
-                  <button
-                    onClick={() => setShowVobModal(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500
-                      hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold
-                      rounded-xl shadow-lg shadow-green-500/25 transition-all"
-                  >
-                    <Shield className="w-4 h-4" />
-                    Run VOB Check
-                  </button>
+                  <div className="flex items-center justify-center gap-3 flex-wrap">
+                    {/* Even with no eligibility check yet, expose
+                        "Submit to Verify" so the rep can send the
+                        existing Insurance Information section straight
+                        to the biller queue. Without a saved B.E.N.
+                        check, the handler opens the modal first so a
+                        check gets created — then "Add to VOB Queue"
+                        inside the modal completes the submission. */}
+                    <button
+                      onClick={handleSubmitToVerify}
+                      disabled={submitToVerifyState === 'submitting'}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all disabled:opacity-50"
+                    >
+                      {submitToVerifyState === 'submitting' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      Submit to Verify
+                    </button>
+                    <button
+                      onClick={() => setShowVobModal(true)}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/70 text-(--ink-soft) hover:text-(--ink) text-sm font-medium rounded-xl border border-(--hairline-2) transition-all"
+                    >
+                      <Shield className="w-4 h-4" />
+                      Run VOB Check
+                    </button>
+                  </div>
                 </div>
               )}
+            </CollapsibleSection>
+
+            {/* Section 5: Insurance Information — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 10). 6-left/5-right column-major split:
+                  LEFT (Policy):    Insurance Provider · Member ID · Group Number ·
+                                    Insurance Provider Phone · Plan Type · Funding Type
+                  RIGHT (Subscriber): Subscriber Name · Subscriber Relationship ·
+                                      Subscriber Employer · Subscriber DOB · VerifyTX Info
+
+                Semantic fix: the legacy `primary_subscriber` column stored
+                relationship values (self/spouse/parent/other), not a person
+                name. Split into subscriber_name (encrypted) +
+                subscriber_relationship via migration 221. primary_subscriber
+                stays in the DB as a read-through shim — drop once we've
+                verified no other consumers (e.g. vob_records.py L1250) need it.
+
+                Rate removed from this section (belongs in HFA/Finance per
+                parity spec). Policy Number kept pending tester confirmation
+                on whether it's distinct from Member ID. */}
+            <CollapsibleSection title="Insurance Information" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Policy */}
+                <div className="space-y-4">
+                  <EditableField label="Insurance Provider" value={lead.insurance_name} fieldKey="insurance_name" onSave={handleFieldSave} />
+                  <EditableField label="Member ID" value={lead.member_id} fieldKey="member_id" onSave={handleFieldSave} />
+                  <EditableField label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
+                  <EditableField label="Insurance Provider Phone" value={lead.insurance_phone} fieldKey="insurance_phone" onSave={handleFieldSave} type="phone" />
+                  <EditableField label="Plan Type" value={lead.plan_type} fieldKey="plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
+                  <EditableField label="Funding Type" value={lead.funding_type} fieldKey="funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
+                </div>
+                {/* RIGHT — Subscriber */}
+                <div className="space-y-4">
+                  <EditableField label="Subscriber Name" value={lead.subscriber_name} fieldKey="subscriber_name" onSave={handleFieldSave} />
+                  <EditableField label="Subscriber Relationship" value={lead.subscriber_relationship} fieldKey="subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
+                  <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
+                  <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
+                  <EditableField label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Section 5b: Secondary Insurance — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 11). Mirrors Primary's 6-left/5-right
+                column-major split:
+                  LEFT (Policy):    Secondary Insurance Provider · Secondary Member ID ·
+                                    Secondary Group Number · Secondary Insurance Provider Phone ·
+                                    Secondary Plan Type · Secondary Funding Type
+                  RIGHT (Subscriber): Secondary Subscriber Name · Secondary Subscriber Relationship ·
+                                      Secondary Subscriber Employer · Secondary Subscriber DOB ·
+                                      Secondary VerifyTX Info
+
+                Migration 223 converts sec_subscriber_dob String(20) → Date for
+                parity with primary. type="date" inline-edit now works on this
+                card. */}
+            <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Policy */}
+                <div className="space-y-4">
+                  <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Insurance Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} type="phone" />
+                  <EditableField label="Secondary Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
+                  <EditableField label="Secondary Funding Type" value={lead.sec_funding_type} fieldKey="sec_funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
+                </div>
+                {/* RIGHT — Subscriber */}
+                <div className="space-y-4">
+                  <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
+                  <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" onSave={handleFieldSave} type="date" />
+                  <EditableField label="Secondary VerifyTX Info" value={lead.sec_verify_tx_link} fieldKey="sec_verify_tx_link" onSave={handleFieldSave} type="url" />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Section 5c: Manager — F10 (added 2026-05-27)
+                Lead-level summary of the manager-approval workflow. Backing
+                columns added in migration 220. Picklists vob_approval,
+                pa_approval_status, program, file_priority are seeded via the
+                picklist API; resolveUserName resolves the FK user-id columns
+                to display names. */}
+            <CollapsibleSection title="Manager" icon={<Shield className="w-5 h-5" />} accentColor="purple">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Select VOB approval status" />
+                <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Select PA approval status" />
+                <UserPickerField label="VOB Approved/Denied By" value={lead.vob_approved_denied_by_user_id} fieldKey="vob_approved_denied_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                <UserPickerField label="PA Reviewed By" value={lead.pa_reviewed_by_user_id} fieldKey="pa_reviewed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                <EditableField label="VOB Denial Reason" value={lead.vob_denial_reason} fieldKey="vob_denial_reason" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Program" value={lead.program} fieldKey="program" onSave={handleFieldSave} type="select" options={programOptions} placeholder="Select program" />
+                <EditableField label="VOB Approved" value={lead.vob_approved} fieldKey="vob_approved" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="PA Approval Notes" value={lead.pa_approval_notes} fieldKey="pa_approval_notes" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Minimum Amount Needed" value={lead.minimum_amount_needed} fieldKey="minimum_amount_needed" onSave={handleFieldSave} type="currency" />
+                <EditableField label="File Priority" value={lead.file_priority} fieldKey="file_priority" onSave={handleFieldSave} type="select" options={filePriorityOptions} placeholder="High / Med / Low" />
+                <EditableField label="Good Payer / Submit to Google" value={lead.submit_to_google} fieldKey="submit_to_google" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="Loss QA" value={lead.loss_qa} fieldKey="loss_qa" onSave={handleFieldSave} type="checkbox" />
+                <div className="md:col-span-2">
+                  <EditableField label="VOB Approval Notes" value={lead.vob_approval_notes} fieldKey="vob_approval_notes" onSave={handleFieldSave} type="textarea" />
+                </div>
+                <EditableField label="Loss Review By" value={resolveUserName(lead.loss_review_by_user_id)} fieldKey="loss_review_by_user_id" onSave={handleFieldSave} disabled />
+              </div>
+            </CollapsibleSection>
+
+            {/* Section 6: VOB */}
+            <CollapsibleSection title="VOB" icon={<CheckCircle className="w-5 h-5" />} accentColor="green">
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                  <EditableField label="Rx Bin" value={lead.rx_bin} fieldKey="rx_bin" onSave={handleFieldSave} />
+                  <EditableField label="VOB Priority" value={lead.vob_priority} fieldKey="vob_priority" onSave={handleFieldSave} type="select" options={vobPriorityOptions} placeholder="Select priority" />
+                  <EditableField label="Rx PCN" value={lead.rx_pcn} fieldKey="rx_pcn" onSave={handleFieldSave} />
+                  <EditableField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} type="select" options={vobStatusOptions} placeholder="Select status" />
+                  <EditableField label="Rx Group" value={lead.rx_group} fieldKey="rx_group" onSave={handleFieldSave} />
+                  <EditableField label="VOB Working" value={lead.vob_working} fieldKey="vob_working" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="VOB Pulled By" value={resolveUserName(lead.vob_pulled_by_user_id)} fieldKey="vob_pulled_by_user_id" onSave={handleFieldSave} disabled />
+                  <EditableField label="VOB Complete" value={lead.vob_verified} fieldKey="vob_verified" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="VOB Pulled Date" value={lead.vob_pulled_date} fieldKey="vob_pulled_date" onSave={handleFieldSave} type="date" />
+                </div>
+                <FacilityCheckboxGrid title="Live VOB by Facility" facilities={vobFacilities} onToggle={handleVobToggle} />
+
+                {/* Inline VOB record list — shows queue items associated with
+                    this lead. Run VOB no longer auto-creates records; the user
+                    promotes a check to a queue item via the modal. */}
+                <div className="space-y-2">
+                  <h4 className="text-xs text-(--ink-soft) uppercase tracking-wider font-semibold">
+                    VOB Records ({vobRecords.length})
+                  </h4>
+                  {vobRecordsLoading ? (
+                    <p className="text-xs text-(--ink-mute)">Loading…</p>
+                  ) : vobRecords.length === 0 ? (
+                    <p className="text-xs text-(--ink-mute)">
+                      No VOB records yet. Run a VOB check and click "Add to VOB Queue" to send it to billers.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {vobRecords.map(v => {
+                        const status = (v.status || '').toLowerCase()
+                        const tone = status === 'approved' || status === 'approved_with_funds'
+                          ? 'text-(--ok) border-(--ok-line) bg-(--ok-soft)'
+                          : status === 'denied' || status === 'expired'
+                          ? 'text-(--crit) border-(--crit-line) bg-(--crit-soft)'
+                          : status === 'pending_approval'
+                          ? 'text-(--accent) border-(--accent-line) bg-(--accent-soft)'
+                          : 'text-(--warn) border-(--warn-line) bg-(--warn-soft)'
+                        return (
+                          <div
+                            key={v.id}
+                            className="flex items-center justify-between p-3 rounded-lg bg-(--surface-2) border border-(--hairline-2)/30"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wide border ${tone}`}>
+                                {v.status.replace(/_/g, ' ')}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm text-(--ink) truncate">
+                                  {v.insurance_provider || 'Unknown payer'}
+                                  {v.member_id && <span className="text-(--ink-mute)"> · {v.member_id}</span>}
+                                </p>
+                                <p className="text-xs text-(--ink-mute)">
+                                  {new Date(v.created_at).toLocaleDateString()}
+                                  {v.facility_name && ` · ${v.facility_name}`}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => navigate('/vob-dashboard')}
+                              className="text-xs text-(--accent) hover:underline shrink-0"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
             </CollapsibleSection>
 
             {/* Section 7: Financials */}
@@ -1751,6 +1898,58 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
           </div>
+          {/* Floating Save All bar — only visible when page-edit mode is
+              on. Dispatches a window event that every EditableField on
+              the page listens for; each field saves itself if its
+              current input differs from the stored value. After the
+              event fires, we reload the lead so any computed/server-
+              side fields (last_modified_at, dedup_key, etc.) refresh. */}
+          {pageEditMode && (
+            <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl border border-(--accent-line) bg-(--surface-2) shadow-2xl">
+              <span className="text-xs text-(--ink-soft)">
+                {savingAll ? 'Saving every field…' : 'Page edit mode — Save All commits all open fields.'}
+              </span>
+              <button
+                type="button"
+                disabled={savingAll}
+                onClick={async () => {
+                  setSavingAll(true)
+                  try {
+                    // Each EditableField listener pushes its save Promise
+                    // onto this array. We then await all of them before
+                    // reloading the lead — guarantees the GET sees the
+                    // post-save state regardless of how long any
+                    // individual PATCH took. Per-field failures are
+                    // caught inside the field's handler so Promise.all
+                    // resolves rather than aborting on first reject.
+                    const promises: Promise<void>[] = []
+                    window.dispatchEvent(
+                      new CustomEvent('editable-field:save-all', { detail: { promises } })
+                    )
+                    if (promises.length > 0) {
+                      await Promise.all(promises)
+                    }
+                    await loadLeadDetails()
+                  } finally {
+                    setSavingAll(false)
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold shadow-lg shadow-green-500/25 disabled:opacity-50"
+              >
+                <Check className="w-4 h-4" />
+                {savingAll ? 'Saving…' : 'Save All'}
+              </button>
+              <button
+                type="button"
+                disabled={savingAll}
+                onClick={() => setPageEditMode(false)}
+                className="px-3 py-2 rounded-xl text-xs text-(--ink-soft) hover:text-(--ink)"
+              >
+                Done
+              </button>
+            </div>
+          )}
+          </EditableFieldPageEditModeContext.Provider>
         )}
 
         {activeTab === 'pre-screen' && (() => {

@@ -2466,6 +2466,27 @@ class CRMApiService {
     }
   }
 
+  /** Fetch the org's CRM config (settings + role). Mirrors GET /crm/config.
+   *  Modals that need to surface org-level email/contact defaults (e.g.
+   *  ReferOutModal's "BD will be notified at X" hint) call this on mount.
+   *  Returns an empty object on error so callers can use safe defaults. */
+  async getConfig(): Promise<{
+    skip_prospect_stage?: boolean
+    disable_lead_delete?: boolean
+    facility_contact_email?: string
+    business_development_email?: string
+    quarterly_admit_target?: number
+    user_role?: string
+  }> {
+    try {
+      const response = await apiFetch(`${this.baseUrl}/config`, { headers: this.getHeaders() })
+      if (!response.ok) return {}
+      return response.json()
+    } catch {
+      return {}
+    }
+  }
+
   // =========================================================================
   // TEAM MEMBERS
   // =========================================================================
@@ -3285,6 +3306,7 @@ class CRMApiService {
     skip_prospect_stage?: boolean
     disable_lead_delete?: boolean
     facility_contact_email?: string | null
+    business_development_email?: string | null
     quarterly_admit_target?: number
   }): Promise<Record<string, unknown>> {
     const r = await apiFetch(`${this.baseUrl}/settings/org-config`, {
