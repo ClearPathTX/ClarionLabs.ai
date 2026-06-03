@@ -26,6 +26,17 @@ function authedHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+/** Auth headers + an explicit X-Facility-Id when the caller wants to scope a
+ *  single request to a specific facility (e.g. the in-Pulse facility filter)
+ *  WITHOUT changing the global session selection. apiFetch only auto-attaches
+ *  X-Facility-Id when the caller hasn't set it, so an explicit value wins.
+ *  Pass null/undefined to fall back to the global selection. */
+function _facilityHeaders(facilityOverride?: string | null): HeadersInit {
+  const base = authedHeaders()
+  if (!facilityOverride) return base
+  return { ...base, 'X-Facility-Id': facilityOverride }
+}
+
 // ---------------------------------------------------------------------------
 // Types — State of Business ribbon
 // ---------------------------------------------------------------------------
@@ -314,10 +325,13 @@ class CommandCenterApiService {
     return res.json()
   }
 
-  async moduleBriefs(signal?: AbortSignal): Promise<ModuleBriefsResponse> {
+  async moduleBriefs(
+    signal?: AbortSignal,
+    facilityOverride?: string | null,
+  ): Promise<ModuleBriefsPayload> {
     const res = await apiFetch(`${BASE_URL}/module-briefs`, {
       signal,
-      headers: authedHeaders(),
+      headers: _facilityHeaders(facilityOverride),
     })
     if (!res.ok) {
       throw new Error(`module-briefs failed: ${res.status}`)
@@ -325,10 +339,13 @@ class CommandCenterApiService {
     return res.json()
   }
 
-  async liveAnomalies(signal?: AbortSignal): Promise<LiveAnomaliesResponse> {
+  async liveAnomalies(
+    signal?: AbortSignal,
+    facilityOverride?: string | null,
+  ): Promise<LiveAnomaliesResponse> {
     const res = await apiFetch(`${BASE_URL}/anomalies`, {
       signal,
-      headers: authedHeaders(),
+      headers: _facilityHeaders(facilityOverride),
     })
     if (!res.ok) {
       throw new Error(`anomalies failed: ${res.status}`)

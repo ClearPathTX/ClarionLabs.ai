@@ -11,8 +11,10 @@ import { AskClarionButton } from '../clarion/AskClarionButton'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
+  type ModuleBriefsPayload,
   type ModuleBrief,
   type LiveAnomaly,
+  type FacilityScope,
 } from '../../services/commandCenterApi'
 import {
   synthReportApi,
@@ -86,8 +88,30 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   // active facility changes. apiFetch attaches X-Facility-Id; the
   // command-center endpoints scope rows accordingly. The dependency
   // list on the effect below uses facilityId so a switch retriggers.
-  const { currentFacility } = useCurrentFacility()
-  const facilityId = currentFacility?.id ?? null
+  const { currentFacility, currentScope, availableFacilities, isOrgAdmin } =
+    useCurrentFacility()
+
+  // In-Pulse facility filter (local to this view). null = follow the global
+  // selection; otherwise a facility id / 'all' / 'mine' that overrides scope
+  // for Pulse's fetches WITHOUT changing the global session selection.
+  const [pulseFilter, setPulseFilter] = useState<string | null>(null)
+  // The org's active facilities, populated from the briefs/anomalies response
+  // roster. Empty = org-level-only org → no filter shown, no pills.
+  const [facilityRoster, setFacilityRoster] = useState<FacilityScope[]>([])
+
+  // Effective scope id used for fetch override + cache keying. The local
+  // filter wins; else the global selection (id, or 'all'/'mine' sentinel).
+  const effectiveScope = pulseFilter ?? currentScope ?? null
+  // The id passed to apiFetch as X-Facility-Id (null → apiFetch uses global).
+  const fetchOverride = pulseFilter
+  // Cache key dimension — distinguishes scopes (id / 'all' / 'mine' / null).
+  const facilityId = effectiveScope
+
+  // Show the in-Pulse facility filter only when the org is faceted (roster has
+  // >1) AND this user can span more than one facility. Single-facility users
+  // and org-level-only orgs get no filter (their scope is implicit).
+  const showPulseFilter =
+    facilityRoster.length > 1 && (isOrgAdmin || availableFacilities.length > 1)
 
   // 7d default matches the cadence of the upstream weekly takeaway job;
   // 30d refreshes monthly so it can read empty for ~28 days of any given
@@ -103,8 +127,8 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [takeaways7d, setTakeaways7d] = useState<TakeawayMap>(
     () => readCached<TakeawayMap>(cacheKey('7d', facilityId)) ?? {}
   )
-  const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
-    () => readCached<ModuleBriefsResponse>(briefsKey(facilityId))
+  const [briefs, setBriefs] = useState<ModuleBriefsPayload | null>(
+    () => readCached<ModuleBriefsPayload>(briefsKey(facilityId))
   )
   const [anomalies, setAnomalies] = useState<LiveAnomaly[]>(
     () => readCached<LiveAnomaly[]>(anomaliesKey(facilityId)) ?? []
@@ -124,25 +148,27 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     // On a facility switch, immediately swap to the new facility's cached
     // payloads (or empties) so the UI never shows the prior facility's data
     // while the refetch is in flight. The fetches below then refresh them.
-    setBriefs(readCached<ModuleBriefsResponse>(briefsKey(facilityId)) ?? null)
+    setBriefs(readCached<ModuleBriefsPayload>(briefsKey(facilityId)) ?? null)
     setAnomalies(readCached<LiveAnomaly[]>(anomaliesKey(facilityId)) ?? [])
     setTakeaways30d(readCached<TakeawayMap>(cacheKey('30d', facilityId)) ?? {})
     setTakeaways7d(readCached<TakeawayMap>(cacheKey('7d', facilityId)) ?? {})
 
     commandCenterApi
-      .moduleBriefs()
+      .moduleBriefs(undefined, fetchOverride)
       .then((r) => {
         if (cancelled) return
         setBriefs(r)
+        if (r.facilities) setFacilityRoster(r.facilities)
         writeCached(briefsKey(facilityId), r)
       })
       .catch((e) => console.warn('module-briefs fetch failed', e))
 
     commandCenterApi
-      .liveAnomalies()
+      .liveAnomalies(undefined, fetchOverride)
       .then((r) => {
         if (cancelled) return
         setAnomalies(r.anomalies)
+        if (r.facilities) setFacilityRoster(r.facilities)
         writeCached(anomaliesKey(facilityId), r.anomalies)
       })
       .catch((e) => console.warn('anomalies fetch failed', e))
@@ -173,7 +199,7 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [facilityId])
+  }, [facilityId, fetchOverride])
 
   const currentMap = windowSel === '30d' ? takeaways30d : takeaways7d
   const activeData = currentMap[activeSource] ?? null
@@ -234,19 +260,46 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     <section className="mc-pulse" aria-label="Pulse — Clarion's read on the business">
       {/* ── 1. Strip header (full-width — spans both columns) ──── */}
       <div className="pulse-strip">
-        <div className="pulse-section-eyebrow">
-          Pulse · Clarion's read on the business
-          {currentFacility && (
-            <>
-              {' · '}
-              <span
-                className="pulse-facility-chip"
-                title="Pulse is scoped to this facility"
-                data-testid="pulse-facility-chip"
+        <div className="pulse-strip-head">
+          <div className="pulse-section-eyebrow">
+            Pulse · Clarion's read on the business
+            {currentFacility && !pulseFilter && (
+              <>
+                {' · '}
+                <span
+                  className="pulse-facility-chip"
+                  title="Pulse is scoped to this facility"
+                  data-testid="pulse-facility-chip"
+                >
+                  {currentFacility.name}
+                </span>
+              </>
+            )}
+          </div>
+          {/* In-Pulse facility filter — only when the org is faceted AND this
+              user can span >1 facility (admin, or multi-facility assignment).
+              Lets them narrow Pulse to one facility (or back to all/their set)
+              without changing the global session selection. */}
+          {showPulseFilter && (
+            <label className="pulse-facility-filter">
+              <McIcon name="map-pin" size={12} />
+              <select
+                className="pulse-facility-filter-select"
+                aria-label="Filter Pulse by facility"
+                value={pulseFilter ?? '__global__'}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setPulseFilter(v === '__global__' ? null : v)
+                }}
               >
-                {currentFacility.name}
-              </span>
-            </>
+                <option value="__global__">
+                  {isOrgAdmin ? 'All facilities' : 'All my facilities'}
+                </option>
+                {facilityRoster.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
         <h1 className="pulse-section-title">Insights &amp; recommended actions</h1>

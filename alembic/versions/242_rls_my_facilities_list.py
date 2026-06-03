@@ -32,8 +32,14 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+# NOTE: call_level_data is intentionally EXCLUDED. Migration 227 (the Phase 4
+# rearchitect) dropped its facility_id column — call_level_data derives facility
+# at read time from tracking_number → organization_ctm_tracking_numbers.facility_id
+# (code-side), and 227 reverted its RLS policy to org-only on purpose. A facility
+# RLS clause referencing facility_id here would fail ("column does not exist") on
+# any DB at/after 227. So the my-facilities list clause applies ONLY to the three
+# tables that actually carry a facility_id column.
 _FACILITY_RLS_TABLES = (
-    "call_level_data",
     "crm_enhancement",
     "dialer_call_attempts",
     "power_dialer_leads",
