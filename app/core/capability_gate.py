@@ -6,9 +6,10 @@ the effective allow/deny for a (user, org, capability) tuple using the same
 precedence the matrix endpoint exposes, plus per-user-group overrides:
 
   1. `membership.role == 'owner'`              → allow.
-  2. Per-group `UserGroupCapabilityOverride`   → deny-overrides-allow.
-  3. Per-org `RoleCapability` row              → use stored value.
-  4. Fallback to in-code `role_has_capability_default()`.
+  2. Per-user `UserCapabilityOverride`         → explicit grant/deny wins.
+  3. Per-group `UserGroupCapabilityOverride`   → deny-overrides-allow.
+  4. Per-org `RoleCapability` row              → use stored value.
+  5. Fallback to in-code `role_has_capability_default()`.
 
 When a check denies, an audit row is written with action='capability_denied'
 so we can detect surprise lockouts and investigate.
@@ -45,6 +46,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     OrganizationUserGroupMember,
     RoleCapability,
+    UserCapabilityOverride,
     UserGroupCapabilityOverride,
 )
 from app.services.audit_service import log_audit, get_client_ip
@@ -81,6 +83,49 @@ def effective_capability(
     if capability_key not in CAPABILITY_KEYS:
         # Unknown capability — fail closed. A typo in the key should not
         # silently grant access.
+        return False
+
+    # Per-user override: highest-precedence layer below owner. An explicit
+    # grant/deny on the individual wins over group, role, and default — this
+    # is the "edit this person's permissions directly" mechanism.
+    user_override = (
+        db.query(UserCapabilityOverride.allowed)
+        .filter(
+            UserCapabilityOverride.organization_id == org_id,
+            UserCapabilityOverride.user_id == user_id,
+            UserCapabilityOverride.capability_key == capability_key,
+        )
+        .first()
+    )
+    if user_override is not None:
+        return bool(user_override.allowed)
+
+    return baseline_capability(
+        user_id=user_id,
+        org_id=org_id,
+        role=role,
+        capability_key=capability_key,
+        db=db,
+    )
+
+
+def baseline_capability(
+    *,
+    user_id: int,
+    org_id: str,
+    role: str,
+    capability_key: str,
+    db: Session,
+) -> bool:
+    """Resolve a capability IGNORING any per-user override.
+
+    This is the group → per-org role → in-code default chain — i.e. what the
+    user would get from their role and group memberships alone. The Team UI
+    uses it to show the "Default" baseline a per-user override departs from.
+    """
+    if role == "owner":
+        return True
+    if capability_key not in CAPABILITY_KEYS:
         return False
 
     # Per-group overrides: deny wins over allow.

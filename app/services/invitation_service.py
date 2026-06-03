@@ -241,6 +241,39 @@ def revoke_invitation(
     return invitation
 
 
+def resend_invitation(
+    db: Session,
+    invitation_id: str,
+    org_id: str,
+) -> OrganizationInvitation:
+    """
+    Re-issue a pending invitation: rotate the token and reset the expiry
+    window so a fresh email link can be sent. Returns the refreshed row
+    (caller sends the email + commits).
+
+    Raises ValueError if the invitation doesn't exist or is not pending.
+    """
+    invitation = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.id == invitation_id,
+        OrganizationInvitation.organization_id == org_id,
+    ).first()
+
+    if not invitation:
+        raise ValueError("Invitation not found")
+
+    if invitation.status != 'pending':
+        raise ValueError(f"Cannot resend invitation with status '{invitation.status}'")
+
+    # Rotate the token so any previously-sent link is invalidated, and
+    # extend the expiry from now.
+    invitation.token = _generate_token()
+    invitation.expires_at = datetime.utcnow() + timedelta(days=INVITATION_EXPIRY_DAYS)
+    db.flush()
+
+    logger.info(f"Resent invitation {invitation.id}")
+    return invitation
+
+
 def list_invitations(
     db: Session,
     org_id: str,

@@ -20,8 +20,10 @@ from app.models.sqlalchemy_models import (
     Capability,
     RoleCapability,
     UserGroupCapabilityOverride,
+    UserCapabilityOverride,
 )
 from app.core.tenant import TenantContext, get_tenant_context, require_access
+from app.core.capability_gate import effective_capability, baseline_capability
 from app.core.feature_gate import require_admin_role
 from app.services.audit_service import (
     log_audit,
@@ -452,6 +454,41 @@ async def get_capability_catalog(
     return {"capabilities": [_serialize_capability(c) for c in caps]}
 
 
+@router.get("/capabilities/me")
+async def get_my_capabilities(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    The CURRENT user's fully-resolved effective capability set for this org.
+
+    Any authenticated member can read their own. Resolves the complete
+    precedence chain — owner → per-user override → per-group override →
+    per-org role override → in-code default — so the frontend gate matches
+    what the backend will actually enforce (including per-user and per-group
+    grants the role matrix alone can't see).
+
+    Returns the list of allowed capability keys (compact; the UI only needs
+    to know "can I or not").
+    """
+    keys = [k for k in CAPABILITY_KEYS]
+    allowed = [
+        k for k in keys
+        if effective_capability(
+            user_id=ctx.user.id,
+            org_id=ctx.org_id,
+            role=ctx.membership.role,
+            capability_key=k,
+            db=db,
+        )
+    ]
+    return {
+        "role": ctx.membership.role,
+        "is_owner": ctx.membership.role == "owner",
+        "allowed": sorted(allowed),
+    }
+
+
 @router.get(
     "/capabilities/matrix",
     dependencies=[Depends(require_admin_role)],
@@ -636,6 +673,186 @@ async def upsert_group_capability_override(
     db.commit()
     return {
         'group_id': group_id,
+        'capability_key': capability_key,
+        'allowed': body.allowed,
+    }
+
+
+# =============================================================================
+# RBAC — Per-user capability overrides
+# =============================================================================
+# "Edit this person's permissions directly." Highest-precedence layer below
+# owner: a per-user grant/deny wins over group + role + default. Lets an admin
+# give one rep `synth_report.view` without changing their role or spinning up a
+# one-member group.
+
+
+class UserCapabilityOverrideUpdate(BaseModel):
+    # true/false upserts a grant/deny; null clears the override (revert to the
+    # user's normal role/group resolution).
+    allowed: Optional[bool] = None
+
+
+def _active_member_or_404(db: Session, org_id: str, user_id: int) -> OrganizationMember:
+    member = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.user_id == user_id,
+            OrganizationMember.status == 'active',
+        )
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="User is not an active member of this organization")
+    return member
+
+
+@router.get(
+    "/members/{user_id}/capabilities",
+    dependencies=[Depends(require_admin_role)],
+)
+async def get_member_capabilities(
+    user_id: int,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Admin+. Return every capability for one member with: the value resolved
+    WITHOUT the per-user override (the role/group baseline), the per-user
+    override value if any, and the effective value. The UI renders a tri-state
+    per capability (Default / Granted / Denied).
+    """
+    member = _active_member_or_404(db, ctx.org_id, user_id)
+    caps = db.query(Capability).order_by(Capability.category.asc(), Capability.key.asc()).all()
+
+    override_rows = (
+        db.query(UserCapabilityOverride)
+        .filter(
+            UserCapabilityOverride.organization_id == ctx.org_id,
+            UserCapabilityOverride.user_id == user_id,
+        )
+        .all()
+    )
+    overrides = {r.capability_key: r.allowed for r in override_rows}
+
+    items = []
+    for c in caps:
+        override_val = overrides.get(c.key)  # None | True | False
+        baseline = baseline_capability(
+            user_id=user_id,
+            org_id=ctx.org_id,
+            role=member.role,
+            capability_key=c.key,
+            db=db,
+        )
+        effective = baseline if override_val is None else override_val
+        items.append({
+            "key": c.key,
+            "category": c.category,
+            "label": c.label,
+            "description": c.description,
+            "baseline": baseline,            # role/group default
+            "override": override_val,        # None = no per-user override
+            "effective": effective,
+        })
+
+    return {
+        "user_id": user_id,
+        "role": member.role,
+        "is_owner": member.role == 'owner',
+        "capabilities": items,
+    }
+
+
+@router.put(
+    "/members/{user_id}/capabilities/{capability_key}",
+    dependencies=[Depends(require_admin_role)],
+)
+async def upsert_user_capability_override(
+    user_id: int,
+    capability_key: str,
+    body: UserCapabilityOverrideUpdate,
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Admin+. Upsert a per-user override on capability X. `allowed=null` clears
+    it. Owner members can't be edited (they implicitly have everything).
+
+    Anti-escalation: the editor can only GRANT a capability they themselves
+    hold (mirrors the owner-only guard on role toggles) — an admin shouldn't
+    hand out access they don't have.
+    """
+    if capability_key not in CAPABILITY_KEYS:
+        raise HTTPException(status_code=404, detail=f"Unknown capability '{capability_key}'")
+    member = _active_member_or_404(db, ctx.org_id, user_id)
+    if member.role == 'owner':
+        raise HTTPException(status_code=400, detail="Owner permissions can't be overridden")
+
+    # Anti-escalation: granting requires the editor to hold the capability.
+    if body.allowed is True and ctx.membership.role != 'owner':
+        editor_has = effective_capability(
+            user_id=ctx.user.id,
+            org_id=ctx.org_id,
+            role=ctx.membership.role,
+            capability_key=capability_key,
+            db=db,
+        )
+        if not editor_has:
+            raise HTTPException(
+                status_code=403,
+                detail="You can't grant a capability you don't have yourself",
+            )
+
+    existing = (
+        db.query(UserCapabilityOverride)
+        .filter(
+            UserCapabilityOverride.organization_id == ctx.org_id,
+            UserCapabilityOverride.user_id == user_id,
+            UserCapabilityOverride.capability_key == capability_key,
+        )
+        .first()
+    )
+    previous = existing.allowed if existing else None
+
+    if body.allowed is None:
+        if existing:
+            db.delete(existing)
+        changes = {
+            'user_id': user_id, 'capability_key': capability_key,
+            'previous': previous, 'new': None, 'cleared': True,
+        }
+    elif existing:
+        existing.allowed = body.allowed
+        changes = {
+            'user_id': user_id, 'capability_key': capability_key,
+            'previous': previous, 'new': body.allowed,
+        }
+    else:
+        db.add(UserCapabilityOverride(
+            organization_id=ctx.org_id,
+            user_id=user_id,
+            capability_key=capability_key,
+            allowed=body.allowed,
+            created_by_user_id=ctx.user.id,
+        ))
+        changes = {
+            'user_id': user_id, 'capability_key': capability_key,
+            'previous': None, 'new': body.allowed,
+        }
+
+    log_audit(
+        db, ctx.org_id, ctx.user.id, ACTION_UPDATE,
+        resource_type='rbac_user_capability',
+        resource_id=f"{user_id}:{capability_key}",
+        ip_address=get_client_ip(request),
+        changes=changes,
+    )
+    db.commit()
+    return {
+        'user_id': user_id,
         'capability_key': capability_key,
         'allowed': body.allowed,
     }

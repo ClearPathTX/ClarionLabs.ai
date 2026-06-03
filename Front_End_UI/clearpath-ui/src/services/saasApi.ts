@@ -710,6 +710,33 @@ export interface CapabilityMatrixResponse {
   group_overrides: Record<string, Array<{ capability_key: string; allowed: boolean }>>
 }
 
+export interface MemberCapabilityItem {
+  key: string
+  category: string
+  label: string
+  description: string | null
+  /** What the user gets from their role + group memberships (no per-user override). */
+  baseline: boolean
+  /** Per-user override: null = none, true = granted, false = denied. */
+  override: boolean | null
+  /** Net result (override if set, else baseline). */
+  effective: boolean
+}
+
+export interface MemberCapabilitiesResponse {
+  user_id: number
+  role: string
+  is_owner: boolean
+  capabilities: MemberCapabilityItem[]
+}
+
+export interface MyCapabilitiesResponse {
+  role: string
+  is_owner: boolean
+  /** Capability keys the current user is allowed (fully resolved). */
+  allowed: string[]
+}
+
 export interface BAAPostureItem {
   label: string
   value: string
@@ -2029,6 +2056,18 @@ class SaaSApiService {
     return response.json()
   }
 
+  async resendInvitation(invitationId: string): Promise<any> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/invitations/${invitationId}/resend`,
+      { method: 'POST' },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to resend invitation' }))
+      throw new Error(error.detail || 'Failed to resend invitation')
+    }
+    return response.json()
+  }
+
   async acceptInvitation(token: string): Promise<any> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations/accept`, {
       method: 'POST',
@@ -2653,6 +2692,52 @@ class SaaSApiService {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/capabilities/matrix`)
     if (!response.ok) {
       throw new Error('Failed to load capability matrix')
+    }
+    return response.json()
+  }
+
+  /**
+   * The current user's fully-resolved effective capability set (owner →
+   * per-user override → per-group override → role override → default).
+   * Readable by any member — used by the frontend capability gate so it
+   * matches what the backend enforces, including per-user/group grants.
+   */
+  async getMyCapabilities(): Promise<MyCapabilitiesResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/capabilities/me`)
+    if (!response.ok) {
+      throw new Error('Failed to load capabilities')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // RBAC — per-user capability overrides
+  // ===========================================================================
+
+  async getMemberCapabilities(userId: number): Promise<MemberCapabilitiesResponse> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/members/${userId}/capabilities`,
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to load member permissions' }))
+      throw new Error(error.detail || 'Failed to load member permissions')
+    }
+    return response.json()
+  }
+
+  /** Upsert (allowed=true/false) or clear (allowed=null) a per-user override. */
+  async setMemberCapability(
+    userId: number,
+    capabilityKey: string,
+    allowed: boolean | null,
+  ): Promise<{ user_id: number; capability_key: string; allowed: boolean | null }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/members/${userId}/capabilities/${encodeURIComponent(capabilityKey)}`,
+      { method: 'PUT', body: JSON.stringify({ allowed }) },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update permission' }))
+      throw new Error(error.detail || 'Failed to update permission')
     }
     return response.json()
   }

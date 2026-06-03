@@ -8575,6 +8575,47 @@ class UserGroupCapabilityOverride(Base):
     )
 
 
+class UserCapabilityOverride(Base):
+    """
+    Per-individual-user override on top of role + group defaults.
+
+    Highest-precedence layer below owner: when a user has an override for
+    capability X, it wins over their group overrides, the per-org role
+    override, and the in-code role default. This is the "edit this person's
+    permissions directly" mechanism — e.g. grant one rep `synth_report.view`
+    without touching their role or creating a one-person group.
+
+    `allowed=True` grants, `allowed=False` explicitly denies, absent row = no
+    override (resolve normally). Mirrors `UserGroupCapabilityOverride` exactly
+    but scoped to a user instead of a group.
+    """
+    __tablename__ = "user_capability_overrides"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    capability_key = Column(
+        String(80), ForeignKey("capabilities.key", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    allowed = Column(Boolean, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'user_id', 'capability_key',
+            name='uq_user_capability_override',
+        ),
+    )
+
+
 # =============================================================================
 # Schedule module — org-scoped shifts, slots, recurring templates, audit log.
 # Gated by RBAC capabilities `schedule.view` and `schedule.admin`.

@@ -1815,6 +1815,149 @@
   color: var(--ink-mute);
 }
 
+/* ============= PENDING INVITATIONS ============= */
+.settings-shell .team-invites {
+  margin-bottom: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.settings-shell .team-invites-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 16px;
+  font-family: var(--f-display);
+  font-size: 13.5px; font-weight: 600;
+  color: var(--ink);
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .team-invites-count { color: var(--ink-mute); font-weight: 500; }
+.settings-shell .team-invites-list { display: flex; flex-direction: column; }
+.settings-shell .team-invite-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .team-invite-row:last-child { border-bottom: none; }
+.settings-shell .team-invite-main { min-width: 0; }
+.settings-shell .team-invite-email {
+  display: block;
+  font-size: 13.5px; font-weight: 500; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.settings-shell .team-invite-meta {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 12px; color: var(--ink-mute);
+}
+.settings-shell .team-invite-by { color: var(--ink-mute); }
+.settings-shell .team-invite-expiry { color: var(--ink-soft); }
+.settings-shell .team-invite-expiry.is-expired { color: var(--warn); font-weight: 600; }
+.settings-shell .team-invite-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.settings-shell .team-invite-revoke:hover:not(:disabled) { color: var(--crit); }
+
+/* ============= MEMBER PERMISSIONS (per-user overrides) ============= */
+.settings-shell .team-perms {
+  border-top: 1px solid var(--hairline);
+  padding-top: 16px;
+}
+.settings-shell .team-perms-head-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; width: 100%;
+}
+.settings-shell .team-perms-toggle {
+  all: unset; cursor: pointer;
+}
+.settings-shell .team-perms-eye {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--f-mono);
+  font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .team-perms-badge {
+  font-family: var(--f-display);
+  font-size: 10px; letter-spacing: 0; text-transform: none;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.settings-shell .team-perms-sub {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--ink-soft);
+}
+.settings-shell .team-perms-owner-note,
+.settings-shell .team-perms-help {
+  margin: 8px 0 0;
+  font-size: 12.5px; line-height: 1.5;
+  color: var(--ink-soft);
+}
+.settings-shell .team-perms-help b { color: var(--ink); font-weight: 600; }
+.settings-shell .team-perms-loading {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px 0; font-size: 13px; color: var(--ink-soft);
+}
+.settings-shell .team-perms-groups {
+  margin-top: 12px;
+  display: flex; flex-direction: column; gap: 14px;
+  max-height: 320px; overflow-y: auto;
+  padding-right: 4px;
+}
+.settings-shell .team-perms-cat {
+  font-family: var(--f-mono);
+  font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.settings-shell .team-perms-cap {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .team-perms-cap:last-child { border-bottom: none; }
+.settings-shell .team-perms-cap-info { min-width: 0; }
+.settings-shell .team-perms-cap-label {
+  display: block; font-size: 13px; font-weight: 500; color: var(--ink);
+}
+.settings-shell .team-perms-cap-desc {
+  display: block; font-size: 11.5px; color: var(--ink-mute);
+  margin-top: 1px;
+}
+
+/* Tri-state segmented control: Default / Grant / Deny */
+.settings-shell .team-tristate {
+  display: inline-flex; flex: none;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.settings-shell .team-tristate.is-busy { opacity: 0.55; }
+.settings-shell .team-tristate-btn {
+  all: unset; cursor: pointer;
+  padding: 5px 11px;
+  font-family: var(--f-display);
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-mute);
+  border-right: 1px solid var(--hairline);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.settings-shell .team-tristate-btn:last-child { border-right: none; }
+.settings-shell .team-tristate-btn:hover:not(:disabled) { color: var(--ink); }
+.settings-shell .team-tristate-btn.on {
+  color: var(--ink); font-weight: 600;
+  background: var(--surface-3);
+}
+.settings-shell .team-tristate-btn.grant.on {
+  color: var(--ok); background: var(--ok-soft);
+}
+.settings-shell .team-tristate-btn.deny.on {
+  color: var(--crit); background: var(--crit-soft);
+}
+
 /* ============= USER GROUPS ============= */
 .settings-shell .grp-list { display: flex; flex-direction: column; gap: 8px; }
 .settings-shell .grp-row {

@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { Loader2, Trash2, UserPlus } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon } from '../Icon'
-import { saasApi, type TenantFacility } from '../../../services/saasApi'
+import {
+  saasApi,
+  type TenantFacility,
+  type MemberCapabilitiesResponse,
+  type MemberCapabilityItem,
+} from '../../../services/saasApi'
 
 interface MemberRow {
   id: string
@@ -20,7 +25,13 @@ interface MemberRow {
   scope?: 'all' | 'specific'
 }
 interface InvitationRow {
+  id: string
+  email: string
+  role: string
   status?: string
+  expires_at?: string
+  created_at?: string
+  invited_by_name?: string | null
 }
 
 type RosterTab = 'all' | 'owners' | 'admins' | 'managers' | 'reps' | 'billers' | 'inactive'
@@ -89,6 +100,20 @@ function lastActiveLabel(iso?: string | null): { label: string; online: boolean 
   const months = Math.floor(days / 30)
   if (months < 12) return { label: `${months} months ago`, online: false }
   return { label: `${Math.floor(months / 12)} years ago`, online: false }
+}
+
+/** Human "expires in N days" / "expired" label for a pending invite. */
+function expiryLabel(iso?: string): { label: string; expired: boolean } {
+  if (!iso) return { label: 'No expiry', expired: false }
+  const t = new Date(iso).getTime()
+  if (!Number.isFinite(t)) return { label: 'No expiry', expired: false }
+  const diff = t - Date.now()
+  if (diff <= 0) return { label: 'Expired', expired: true }
+  const days = Math.floor(diff / 86_400_000)
+  if (days >= 1) return { label: `Expires in ${days} day${days === 1 ? '' : 's'}`, expired: false }
+  const hours = Math.floor(diff / 3_600_000)
+  if (hours >= 1) return { label: `Expires in ${hours} hour${hours === 1 ? '' : 's'}`, expired: false }
+  return { label: 'Expires soon', expired: false }
 }
 
 /**
@@ -329,6 +354,36 @@ export function TeamPage() {
     }
   }
 
+  // Pending-invite management. `inviteBusy` holds the id of the invite
+  // currently mutating so we can disable just its buttons.
+  const [inviteBusy, setInviteBusy] = useState<string | null>(null)
+
+  const handleRevokeInvite = async (inv: InvitationRow) => {
+    if (!confirm(`Revoke the pending invite for ${inv.email}?`)) return
+    setInviteBusy(inv.id)
+    try {
+      await saasApi.revokeInvitation(inv.id)
+      refresh()
+    } catch (err: any) {
+      alert(err?.message || 'Failed to revoke invitation')
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+
+  const handleResendInvite = async (inv: InvitationRow) => {
+    setInviteBusy(inv.id)
+    try {
+      await saasApi.resendInvitation(inv.id)
+      setInviteMsg({ kind: 'ok', text: `Invitation re-sent to ${inv.email}` })
+      refresh()
+    } catch (err: any) {
+      setInviteMsg({ kind: 'err', text: err?.message || 'Failed to resend invitation' })
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+
   return (
     <>
       <PageBar
@@ -402,6 +457,62 @@ export function TeamPage() {
       {inviteMsg && (
         <div className={`msg ${inviteMsg.kind === 'ok' ? 'success' : 'error'}`} role="alert" style={{ marginTop: -12, marginBottom: 24 }}>
           <Icon name={inviteMsg.kind === 'ok' ? 'check' : 'alert'} size={14} /> {inviteMsg.text}
+        </div>
+      )}
+
+      {/* Pending invitations — sent but not yet accepted. Revoke or resend
+          each. The data was already fetched for the stats tile; here we
+          actually render it so admins can manage outstanding invites. */}
+      {invitations && invitations.length > 0 && (
+        <div className="team-invites">
+          <div className="team-invites-head">
+            <Icon name="mail" size={16} />
+            Pending invitations
+            <span className="team-invites-count">· {invitations.length}</span>
+          </div>
+          <div className="team-invites-list">
+            {invitations.map((inv) => {
+              const expiry = expiryLabel(inv.expires_at)
+              const busy = inviteBusy === inv.id
+              return (
+                <div key={inv.id} className="team-invite-row">
+                  <div className="team-invite-main">
+                    <span className="team-invite-email">{inv.email}</span>
+                    <span className="team-invite-meta">
+                      <span className={`team-role-pill ${inv.role}`}>
+                        {ROLE_LABELS[inv.role] || inv.role}
+                      </span>
+                      {inv.invited_by_name && (
+                        <span className="team-invite-by">invited by {inv.invited_by_name}</span>
+                      )}
+                      <span className={`team-invite-expiry${expiry.expired ? ' is-expired' : ''}`}>
+                        {expiry.label}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="team-invite-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={busy}
+                      onClick={() => handleResendInvite(inv)}
+                    >
+                      {busy ? <Loader2 size={13} className="animate-spin" /> : <Icon name="refresh" size={13} />}
+                      Resend
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm team-invite-revoke"
+                      disabled={busy}
+                      onClick={() => handleRevokeInvite(inv)}
+                    >
+                      <Icon name="x" size={13} /> Revoke
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -993,6 +1104,194 @@ function InviteCard({
   )
 }
 
+// MemberPermissionsEditor — per-user capability overrides on top of the role
+// default. Each capability is tri-state: Default (no override, inherits role),
+// Grant (explicit allow), or Deny (explicit block). Changes auto-save per row
+// (independent of the modal's role/scope Save button).
+function MemberPermissionsEditor({ member }: { member: MemberRow }) {
+  const [data, setData] = useState<MemberCapabilitiesResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  // capability_key currently saving
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  // collapsed-by-default; this is advanced, so don't overwhelm the modal
+  const [expanded, setExpanded] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    saasApi
+      .getMemberCapabilities(member.user_id)
+      .then((d) => { if (!cancelled) setData(d) })
+      .catch((e) => { if (!cancelled) setErr(e?.message || 'Failed to load permissions') })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [member.user_id])
+
+  const setOverride = async (key: string, allowed: boolean | null) => {
+    setBusyKey(key)
+    setErr(null)
+    // optimistic update
+    setData((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        capabilities: prev.capabilities.map((c) =>
+          c.key === key
+            ? { ...c, override: allowed, effective: allowed === null ? c.baseline : allowed }
+            : c,
+        ),
+      }
+    })
+    try {
+      await saasApi.setMemberCapability(member.user_id, key, allowed)
+    } catch (e: any) {
+      setErr(e?.message || 'Failed to update permission')
+      // reload to resync on failure
+      try {
+        const fresh = await saasApi.getMemberCapabilities(member.user_id)
+        setData(fresh)
+      } catch { /* keep optimistic state if reload also fails */ }
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  // Group capabilities by category, preserving first-seen order.
+  const grouped = useMemo(() => {
+    const out: { category: string; items: MemberCapabilityItem[] }[] = []
+    const idx = new Map<string, number>()
+    for (const c of data?.capabilities ?? []) {
+      if (!idx.has(c.category)) {
+        idx.set(c.category, out.length)
+        out.push({ category: c.category, items: [] })
+      }
+      out[idx.get(c.category)!].items.push(c)
+    }
+    return out
+  }, [data])
+
+  const overrideCount = data?.capabilities.filter((c) => c.override !== null).length ?? 0
+
+  if (data?.is_owner) {
+    return (
+      <div className="team-perms">
+        <div className="team-perms-head-row">
+          <span className="team-perms-eye">Permissions</span>
+        </div>
+        <p className="team-perms-owner-note">
+          Owners have every permission. To limit access, change this person's role first.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="team-perms">
+      <button
+        type="button"
+        className="team-perms-head-row team-perms-toggle"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+      >
+        <span className="team-perms-eye">
+          Permissions
+          {overrideCount > 0 && <span className="team-perms-badge">{overrideCount} custom</span>}
+        </span>
+        <span className="team-perms-sub">
+          {expanded ? 'Hide' : 'Customize what this person can access'}
+          <Icon name={expanded ? 'chevron_d' : 'chevron_r'} size={14} />
+        </span>
+      </button>
+
+      {expanded && (
+        <>
+          <p className="team-perms-help">
+            Each feature follows this person's role by default. Switch one to <b>Grant</b> or{' '}
+            <b>Deny</b> to override just for them — for example, give a rep access to SynthReport
+            without changing their role.
+          </p>
+          {loading ? (
+            <div className="team-perms-loading"><Loader2 size={16} className="animate-spin" /> Loading…</div>
+          ) : err && !data ? (
+            <div className="msg error"><Icon name="alert" size={13} /> {err}</div>
+          ) : (
+            <div className="team-perms-groups">
+              {err && <div className="msg error"><Icon name="alert" size={13} /> {err}</div>}
+              {grouped.map((g) => (
+                <div key={g.category} className="team-perms-group">
+                  <div className="team-perms-cat">{g.category}</div>
+                  {g.items.map((c) => (
+                    <div key={c.key} className="team-perms-cap">
+                      <div className="team-perms-cap-info">
+                        <span className="team-perms-cap-label">{c.label}</span>
+                        {c.description && (
+                          <span className="team-perms-cap-desc">{c.description}</span>
+                        )}
+                      </div>
+                      <TriState
+                        baseline={c.baseline}
+                        override={c.override}
+                        busy={busyKey === c.key}
+                        onChange={(val) => void setOverride(c.key, val)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+// TriState — Default / Grant / Deny segmented control for one capability.
+function TriState({
+  baseline,
+  override,
+  busy,
+  onChange,
+}: {
+  baseline: boolean
+  override: boolean | null
+  busy: boolean
+  onChange: (val: boolean | null) => void
+}) {
+  const current: 'default' | 'grant' | 'deny' =
+    override === null ? 'default' : override ? 'grant' : 'deny'
+  return (
+    <div className={`team-tristate${busy ? ' is-busy' : ''}`} role="group">
+      <button
+        type="button"
+        className={`team-tristate-btn${current === 'default' ? ' on' : ''}`}
+        disabled={busy}
+        onClick={() => onChange(null)}
+        title={`Follow role default (${baseline ? 'allowed' : 'blocked'})`}
+      >
+        Default
+      </button>
+      <button
+        type="button"
+        className={`team-tristate-btn grant${current === 'grant' ? ' on' : ''}`}
+        disabled={busy}
+        onClick={() => onChange(true)}
+      >
+        Grant
+      </button>
+      <button
+        type="button"
+        className={`team-tristate-btn deny${current === 'deny' ? ' on' : ''}`}
+        disabled={busy}
+        onClick={() => onChange(false)}
+      >
+        Deny
+      </button>
+    </div>
+  )
+}
+
 function ManageMemberModal({
   member,
   facilities,
@@ -1257,6 +1556,9 @@ function ManageMemberModal({
             </label>
           </div>
         </div>
+
+        {/* Per-user permission overrides — independent auto-save section. */}
+        <MemberPermissionsEditor member={member} />
 
         {err && (
           <div

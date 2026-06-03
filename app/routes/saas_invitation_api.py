@@ -207,6 +207,59 @@ async def revoke_invitation(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post(
+    "/invitations/{invitation_id}/resend",
+    response_model=InvitationResponse,
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def resend_invitation(
+    invitation_id: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+):
+    """
+    Re-send a pending invitation: rotates the token, resets the 7-day expiry,
+    and emails a fresh accept link. Requires admin or owner role.
+    """
+    try:
+        invitation = invitation_service.resend_invitation(
+            db=db,
+            invitation_id=invitation_id,
+            org_id=ctx.organization.id,
+        )
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "invitation",
+                  resource_id=invitation_id, ip_address=get_client_ip(request),
+                  changes={"action": "resend"})
+        db.commit()
+
+        try:
+            from app.core.config import settings
+            accept_url = f"{settings.FRONTEND_URL}/saas/invite/accept?token={invitation.token}"
+            email_service.send_invitation_email(
+                to_email=invitation.email,
+                org_name=ctx.organization.name,
+                inviter_name=ctx.user.first_name or ctx.user.full_name or "A team member",
+                role=invitation.role,
+                accept_url=accept_url,
+            )
+        except Exception as e:
+            from app.core.pii_masking import mask_email
+            logger.error(f"Failed to resend invitation email to {mask_email(invitation.email)}: {e}")
+
+        return InvitationResponse(
+            id=invitation.id,
+            email=invitation.email,
+            role=invitation.role,
+            status=invitation.status,
+            expires_at=invitation.expires_at.isoformat(),
+            created_at=invitation.created_at.isoformat(),
+            invited_by_name=ctx.user.first_name or ctx.user.full_name,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/invitations/preview", response_model=InvitationPreviewResponse)
 async def preview_invitation(token: str, db: Session = Depends(get_db)):
     """Public preview of an invitation. No auth — the token itself is the
