@@ -562,7 +562,13 @@ class SmartPayerService:
             re-corroborated by a 2nd 271 before we route direct to it again.
             (Demote-fast / promote-slow — see the convergence model in the note.)
 
-        Owns its own commit/rollback.
+        Transaction safety: the write runs inside a SAVEPOINT (db.begin_nested) so a
+        learning failure rolls back ONLY this write, never the caller's pending
+        transaction (e.g. the route's uncommitted policy.payer_id). The learning
+        becomes durable when the caller next commits — all three callers
+        (check_eligibility, smart_verify, crm run-vob-check) commit after the
+        run_bcbs_routing pipeline returns. This helper no longer force-commits the
+        shared session.
         """
         prefix = self.extract_bcbs_alpha_prefix(member_id)
         if not prefix:
@@ -584,21 +590,21 @@ class SmartPayerService:
 
             if row is None:
                 # First observation of an unseen prefix → fresh learned row.
-                db.execute(
-                    _sa_text(
-                        """
-                        INSERT INTO bcbs_prefix_mappings
-                            (prefix, home_plan_name, home_plan_state, stedi_payer_id,
-                             source, confidence, first_seen_at, last_seen_at, seen_count)
-                        VALUES
-                            (:prefix, :name, :state, :stedi_id, 'learned', :conf, NOW(), NOW(), 1)
-                        ON CONFLICT (prefix) DO NOTHING
-                        """
-                    ),
-                    {"prefix": prefix, "name": home_plan_name, "state": home_plan_state,
-                     "stedi_id": stedi_payer_id, "conf": _OBSERVED_CONFIDENCE_MIN},
-                )
-                db.commit()
+                with db.begin_nested():
+                    db.execute(
+                        _sa_text(
+                            """
+                            INSERT INTO bcbs_prefix_mappings
+                                (prefix, home_plan_name, home_plan_state, stedi_payer_id,
+                                 source, confidence, first_seen_at, last_seen_at, seen_count)
+                            VALUES
+                                (:prefix, :name, :state, :stedi_id, 'learned', :conf, NOW(), NOW(), 1)
+                            ON CONFLICT (prefix) DO NOTHING
+                            """
+                        ),
+                        {"prefix": prefix, "name": home_plan_name, "state": home_plan_state,
+                         "stedi_id": stedi_payer_id, "conf": _OBSERVED_CONFIDENCE_MIN},
+                    )
                 logger.info(f"Learned new BCBS prefix mapping: {prefix} → {home_plan_name} (seen=1)")
                 return
 
@@ -616,20 +622,20 @@ class SmartPayerService:
                 # stored row lacked one. Source/confidence preserved: a confirmed
                 # 'reference' row stays reference@90; a 'learned' row climbs toward
                 # the trust bar.
-                db.execute(
-                    _sa_text(
-                        """
-                        UPDATE bcbs_prefix_mappings
-                        SET seen_count = seen_count + 1,
-                            stedi_payer_id = COALESCE(stedi_payer_id, :stedi_id),
-                            home_plan_state = COALESCE(home_plan_state, :state),
-                            last_seen_at = NOW()
-                        WHERE prefix = :prefix
-                        """
-                    ),
-                    {"prefix": prefix, "stedi_id": stedi_payer_id, "state": home_plan_state},
-                )
-                db.commit()
+                with db.begin_nested():
+                    db.execute(
+                        _sa_text(
+                            """
+                            UPDATE bcbs_prefix_mappings
+                            SET seen_count = seen_count + 1,
+                                stedi_payer_id = COALESCE(stedi_payer_id, :stedi_id),
+                                home_plan_state = COALESCE(home_plan_state, :state),
+                                last_seen_at = NOW()
+                            WHERE prefix = :prefix
+                            """
+                        ),
+                        {"prefix": prefix, "stedi_id": stedi_payer_id, "state": home_plan_state},
+                    )
                 logger.info(
                     f"Corroborated BCBS prefix mapping: {prefix} → {existing_name} "
                     f"(source={source})"
@@ -639,35 +645,34 @@ class SmartPayerService:
             # Disagreement — the stored plan is wrong for this prefix. Replace it with
             # the observed plan as a fresh learned row (not yet trusted for direct
             # routing until re-corroborated), which immediately stops the wrong route.
-            db.execute(
-                _sa_text(
-                    """
-                    UPDATE bcbs_prefix_mappings
-                    SET home_plan_name = :name,
-                        home_plan_state = COALESCE(:state, home_plan_state),
-                        stedi_payer_id = :stedi_id,
-                        source = 'learned',
-                        confidence = :conf,
-                        seen_count = 1,
-                        last_seen_at = NOW()
-                    WHERE prefix = :prefix
-                    """
-                ),
-                {"prefix": prefix, "name": home_plan_name, "state": home_plan_state,
-                 "stedi_id": stedi_payer_id, "conf": _OBSERVED_CONFIDENCE_MIN},
-            )
-            db.commit()
+            with db.begin_nested():
+                db.execute(
+                    _sa_text(
+                        """
+                        UPDATE bcbs_prefix_mappings
+                        SET home_plan_name = :name,
+                            home_plan_state = COALESCE(:state, home_plan_state),
+                            stedi_payer_id = :stedi_id,
+                            source = 'learned',
+                            confidence = :conf,
+                            seen_count = 1,
+                            last_seen_at = NOW()
+                        WHERE prefix = :prefix
+                        """
+                    ),
+                    {"prefix": prefix, "name": home_plan_name, "state": home_plan_state,
+                     "stedi_id": stedi_payer_id, "conf": _OBSERVED_CONFIDENCE_MIN},
+                )
             logger.info(
                 f"Corrected BCBS prefix mapping from live 271: {prefix} "
                 f"'{existing_name}' (was source={source}) → '{home_plan_name}' "
                 f"(now learned, seen=1, needs re-corroboration to route direct)"
             )
         except Exception as e:
+            # The SAVEPOINT already rolled back the failed write; nothing else of
+            # ours is pending. Do NOT db.rollback() here — that would discard the
+            # caller's uncommitted transaction (e.g. the route's policy.payer_id).
             logger.warning(f"Failed to record learned BCBS prefix mapping '{prefix}': {e}")
-            try:
-                db.rollback()
-            except Exception:
-                pass
 
     async def search_payers_async(
         self,

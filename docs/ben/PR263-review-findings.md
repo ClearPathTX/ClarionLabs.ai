@@ -18,7 +18,15 @@ the worker, and the migration.
 - 🟡 #2 — **RESOLVED by removal**: `check_expiring_coverage` retired at the team's
   request. Task function + both beat entries (celery_app.py, task_manager.py) +
   sync-monitor entry + tests deleted. Null-guard moot.
-- 🟢 #3, #4 — left as notes (low severity).
+- 🟢 #3 — **FIXED**: `record_learned_mapping` write now runs in a SAVEPOINT
+  (`db.begin_nested`) and no longer force-commits or session-rolls-back the shared
+  session. Tests `test_write_runs_in_savepoint_without_session_commit` +
+  `test_write_failure_rolls_back_savepoint_not_session` (latter verified red against
+  the old `db.rollback()` behavior).
+- 🟢 #4 — **FIXED**: removed the misleading no-op `get_db()` wrapper in
+  `ben_eligibility_tasks.py`; `refresh_bcbs_prefix_mappings` calls
+  `get_unscoped_session()` directly. Module docstring corrected (was "coverage-lapse
+  detection only").
 
 ---
 
@@ -96,7 +104,7 @@ ever wanted again, rebuild it with null-safe patient/policy handling.
 
 ---
 
-## 🟢 3. `record_learned_mapping` rollback can drop the route's pending `policy.payer_id`
+## 🟢 3. `record_learned_mapping` rollback can drop the route's pending `policy.payer_id`  [FIXED]
 
 **File:** `app/services/smart_payer_service.py:665-669`
 
@@ -109,7 +117,7 @@ document that callers must not hold uncommitted state across the call.
 
 ---
 
-## 🟢 4. `ben_eligibility_tasks.get_db()` is a misleading no-op wrapper
+## 🟢 4. `ben_eligibility_tasks.get_db()` is a misleading no-op wrapper  [FIXED]
 
 **File:** `app/workers/ben_eligibility_tasks.py:42-49`
 

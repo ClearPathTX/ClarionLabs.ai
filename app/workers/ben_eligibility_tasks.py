@@ -1,7 +1,8 @@
 """
 B.E.N. Eligibility Tasks
 
-Celery tasks for B.E.N. — currently scoped to coverage-lapse detection only.
+Celery tasks for B.E.N. — currently scoped to quarterly BCBS alpha-prefix
+maintenance only (read-mostly; never re-runs 270/271 against Stedi).
 
 HISTORY: 2026-05-26 — removed `auto_reverify_census`, `send_coverage_lapse_alerts`,
 and `process_batch_eligibility`. Those tasks re-ran 270/271 against Stedi
@@ -12,6 +13,9 @@ the task functions themselves ensures it cannot be turned back on by editing
 only a schedule file. If automated re-verification is genuinely needed in the
 future, add it back behind an explicit per-org opt-in flag, with rate limits
 and rep-attribution. Do NOT just restore from git history.
+
+2026-06-04 — removed `check_expiring_coverage` (weekly coverage-lapse alert) at
+the team's request.
 """
 
 from typing import List, Dict, Any
@@ -25,16 +29,6 @@ from app.db.session import get_unscoped_session
 # routing trust floor in smart_payer_service so "trusted for routing" and
 # "ready for review" stay aligned.
 _PROMOTION_SEEN_MIN = 2
-
-
-def get_db():
-    """Get database session for Celery tasks."""
-    db = get_unscoped_session()
-    try:
-        return db
-    except Exception:
-        db.close()
-        raise
 
 
 # check_expiring_coverage REMOVED 2026-06-04 — the weekly coverage-lapse alert
@@ -84,7 +78,7 @@ def refresh_bcbs_prefix_mappings():
     from sqlalchemy import text
 
     logger.info("BCBS prefix refresh: starting quarterly maintenance")
-    db = get_db()
+    db = get_unscoped_session()
     try:
         from app.services.smart_payer_service import (
             seed_canonical_prefixes,

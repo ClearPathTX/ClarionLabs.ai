@@ -4062,23 +4062,46 @@ class TestPrefixTrustTiersPhaseB:
 class _SelfHealFakeDB:
     # Returns a preset 5-tuple row for the SELECT, then captures INSERT/UPDATE
     # statements. existing_row = (source, home_plan_name, stedi_payer_id, confidence, seen_count) or None
-    def __init__(self, existing_row):
+    # fail_on_write: when True, execute() raises on the INSERT/UPDATE to exercise
+    # the SAVEPOINT rollback path.
+    def __init__(self, existing_row, fail_on_write=False):
         self._existing = existing_row
+        self._fail_on_write = fail_on_write
         self.executed = []
         self.commits = 0
         self.rollbacks = 0
+        self.savepoints = 0          # count of begin_nested() entries
+        self.savepoint_rollbacks = 0  # savepoint exits that rolled back
 
     def execute(self, statement, params=None):
         sql = str(statement)
+        is_select = sql.strip().upper().startswith("SELECT")
+        if self._fail_on_write and not is_select:
+            raise RuntimeError("simulated write failure")
         self.executed.append((sql, params or {}))
         outer = self
-        is_select = sql.strip().upper().startswith("SELECT")
 
         class _Res:
             def first(self_inner):
                 return outer._existing if is_select else None
 
         return _Res()
+
+    def begin_nested(self):
+        # SAVEPOINT context manager: rolls the savepoint back if the body raised.
+        outer = self
+        outer.savepoints += 1
+
+        class _SP:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, exc_type, exc, tb):
+                if exc_type is not None:
+                    outer.savepoint_rollbacks += 1
+                return False  # never suppress — record_learned_mapping's outer try handles it
+
+        return _SP()
 
     def commit(self):
         self.commits += 1
@@ -4134,6 +4157,28 @@ class TestRecordLearnedMappingSelfHeal:
         db = _SelfHealFakeDB(("manual", "Florida Blue", "ULXRI", 100, 1))
         svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
         assert db.writes() == []  # SELECT only, no write
+
+    def test_write_runs_in_savepoint_without_session_commit(self):
+        # Transaction safety: the learning write must run inside a SAVEPOINT and must
+        # NOT force-commit the shared session (the caller commits after the pipeline).
+        svc = SmartPayerService()
+        db = _SelfHealFakeDB(None)
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        assert db.savepoints == 1          # write wrapped in begin_nested()
+        assert db.commits == 0             # never force-commits the request session
+        assert db.savepoint_rollbacks == 0  # clean write → savepoint released
+
+    def test_write_failure_rolls_back_savepoint_not_session(self):
+        # On a write failure the SAVEPOINT rolls back, but the session-level
+        # rollback() must NOT fire — otherwise the caller's uncommitted state
+        # (e.g. the route's policy.payer_id) would be discarded.
+        svc = SmartPayerService()
+        db = _SelfHealFakeDB(None, fail_on_write=True)
+        svc.record_learned_mapping(db, "ZZ9123456", "Anthem BCBS of Wisconsin", "WI", "VLFZU")
+        assert db.savepoints == 1
+        assert db.savepoint_rollbacks == 1  # the savepoint absorbed the failure
+        assert db.rollbacks == 0            # session transaction left intact
+        assert db.commits == 0
 
 
 # =============================================================================
