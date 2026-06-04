@@ -194,59 +194,62 @@ class DialerConfig(BaseModel):
 
     # Local Presence - map area codes to caller IDs
     # Format: {"239": "+19541234567", "954": "+19541234567", ...}
-    # One number per state (49 states covered - Alaska & New Hampshire unavailable)
+    # One number per state. Source: DID activation batch 06.03.2026 (48 new
+    # numbers). DC retains its prior number — the 06.03.2026 batch had no
+    # resting number for DC/AK/NH, and only DC had a pre-existing number to
+    # keep. AK/NH remain uncovered (fall back to default).
     area_code_numbers: Dict[str, str] = {
-        "202": "+12027308995",  # Washington DC
-        "207": "+12073877853",  # Maine
-        "208": "+12087429521",  # Idaho
-        "217": "+12176724835",  # Illinois
-        "218": "+12185229566",  # Minnesota
-        "231": "+12316672317",  # Michigan
-        "240": "+12406232030",  # Maryland
-        "270": "+12709006069",  # Kentucky
-        "302": "+13027512517",  # Delaware
-        "307": "+13073439067",  # Wyoming
-        "308": "+13083376165",  # Nebraska
-        "315": "+13153558852",  # New York
-        "318": "+13187144256",  # Louisiana
-        "361": "+13613043212",  # Texas
-        "385": "+13854215388",  # Utah
-        "401": "+14015357339",  # Rhode Island
-        "405": "+14055542504",  # Oklahoma
-        "406": "+14065004797",  # Montana
-        "417": "+14176689052",  # Missouri
-        "419": "+14198699768",  # Ohio
-        "425": "+14253577354",  # Washington
-        "475": "+14752424139",  # Connecticut
-        "478": "+14784198529",  # Georgia
-        "540": "+15407302945",  # Virginia
-        "541": "+15419816420",  # Oregon
-        "570": "+15707154636",  # Pennsylvania
-        "575": "+15753439555",  # New Mexico
-        "605": "+16053075666",  # South Dakota
-        "620": "+16204624179",  # Kansas
-        "629": "+16295295597",  # Tennessee
-        "641": "+16413819289",  # Iowa
-        "659": "+16592125170",  # Alabama
-        "662": "+16627299158",  # Mississippi
-        "681": "+16814122114",  # West Virginia
-        "701": "+17015993883",  # North Dakota
-        "707": "+17077026936",  # California
-        "715": "+17156528657",  # Wisconsin
-        "775": "+17752350830",  # Nevada
-        "802": "+18024813396",  # Vermont
-        "808": "+18085566517",  # Hawaii
-        "812": "+18125346207",  # Indiana
-        "854": "+18542392687",  # South Carolina
-        "862": "+18622074896",  # New Jersey
-        "870": "+18705683751",  # Arkansas
-        "910": "+19105972737",  # North Carolina
-        "928": "+19283783113",  # Arizona
-        "954": "+19543028437",  # Florida
-        "970": "+19707139623",  # Colorado
-        "978": "+19784401970",  # Massachusetts
+        "202": "+12027308995",  # Washington DC (retained — not in 06.03.2026 batch)
+        "207": "+12073832404",  # Maine
+        "208": "+12083661885",  # Idaho
+        "210": "+12107968817",  # Texas
+        "213": "+12133486983",  # California
+        "239": "+12399771968",  # Florida
+        "240": "+12402554332",  # Maryland
+        "262": "+12628465951",  # Wisconsin
+        "267": "+12675524475",  # Pennsylvania
+        "302": "+13026919944",  # Delaware
+        "304": "+13048739364",  # West Virginia
+        "307": "+13074077051",  # Wyoming
+        "313": "+13132176450",  # Michigan
+        "316": "+13164022836",  # Kansas
+        "319": "+13192813318",  # Iowa
+        "332": "+13323012699",  # New York
+        "385": "+13853794452",  # Utah
+        "401": "+14012891259",  # Rhode Island
+        "402": "+14022566562",  # Nebraska
+        "406": "+14065054459",  # Montana
+        "425": "+14256502207",  # Washington
+        "440": "+14405175454",  # Ohio
+        "463": "+14633005022",  # Indiana
+        "470": "+14702292094",  # Georgia
+        "475": "+14752706444",  # Connecticut
+        "479": "+14793091975",  # Arkansas
+        "502": "+15025127956",  # Kentucky
+        "504": "+15047323045",  # Louisiana
+        "520": "+15204228671",  # Arizona
+        "571": "+15713390883",  # Virginia
+        "572": "+15722204003",  # Oklahoma
+        "575": "+15755197609",  # New Mexico
+        "601": "+16017076295",  # Mississippi
+        "605": "+16056747144",  # South Dakota
+        "612": "+16123516128",  # Minnesota
+        "629": "+16292843198",  # Tennessee
+        "659": "+16593480887",  # Alabama
+        "701": "+17015430205",  # North Dakota
+        "720": "+17206059667",  # Colorado
+        "725": "+17254851964",  # Nevada
+        "773": "+17738976024",  # Illinois
+        "802": "+18025513340",  # Vermont
+        "808": "+18087463509",  # Hawaii
+        "816": "+18168157814",  # Missouri
+        "854": "+18542209728",  # South Carolina
+        "856": "+18563475182",  # New Jersey
+        "857": "+18572401103",  # Massachusetts
+        "971": "+19713860383",  # Oregon
+        "980": "+19806553651",  # North Carolina
     }
-    default_from_number: str = "+19543028437"  # Default if no area code match
+    default_from_number: str = "+12399771968"  # Default if no area code match (FL)
     enable_local_presence: bool = True  # Enable area code matching
 
     # Retry Cadence Settings (per the spec)
