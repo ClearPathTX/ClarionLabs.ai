@@ -40,35 +40,25 @@ EASTERN_TZ = ZoneInfo("America/New_York")
 # Time-aware welcome message templates
 # ---------------------------------------------------------------------------
 TEMPLATE_BUSINESS_HOURS = (
-    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
-    "You're not alone in this, and we can help today. "
-    "A live representative will be calling you shortly. "
-    "If texting is easier right now, just reply here."
+    "Hi {first_name}, it’s Sarah at {facility_name}. Got your message 🤍 "
+    "You don’t have to figure this out alone — I can have a specialist call you "
+    "in the next few minutes. Is now a good time? Reply YES, or tell me a better time. "
+    "(STOP to opt out)"
 )
 
 TEMPLATE_AFTER_HOURS_WEEKDAY = (
-    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
-    "You're not alone in this, and we can help.\n\n"
-    "We're outside of calling hours right now, but I'll be giving you a call "
-    "tomorrow to talk through your options and answer any questions.\n\n"
-    "What would be the best time to call you? (Morning, Afternoon, Evening)\n\n"
-    "If texting is easier right now, just reply here."
+    "Hi {first_name}, this is Sarah with {facility_name}. I just saw your message come through 🤍 "
+    "Our team is off the phones right now, but we are available to text. "
+    "What time tomorrow is easiest — reply 1 (morning), 2 (afternoon), or 3 (evening)? "
+    "And if anything’s weighing on you tonight, you can text me right here. (STOP to opt out)"
 )
 
-TEMPLATE_FRIDAY_WEEKEND = (
-    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
-    "You're not alone in this, and we can help.\n\n"
-    "We're outside of office hours for the weekend, but I'll be calling you on "
-    "Monday to go over your options and help you figure out next steps.\n\n"
-    "What time on Monday would be best for a quick call — morning, afternoon, or evening?\n\n"
-    "If texting is easier right now, just reply here."
-)
-
-# Map template_type values to hardcoded fallback strings
+# Map template_type values to hardcoded fallback strings.
+# Operating 7 days a week: business hours 9 AM–11 PM ET, after hours otherwise.
+# The legacy 'friday_weekend' type was retired (no weekend distinction anymore).
 _TEMPLATE_FALLBACKS = {
     "business_hours": TEMPLATE_BUSINESS_HOURS,
     "after_hours_weekday": TEMPLATE_AFTER_HOURS_WEEKDAY,
-    "friday_weekend": TEMPLATE_FRIDAY_WEEKEND,
 }
 
 
@@ -76,19 +66,15 @@ def get_welcome_template_type() -> str:
     """
     Determine which welcome template to use based on current Eastern time.
 
-    Returns one of: 'business_hours', 'after_hours_weekday', 'friday_weekend'
+    Operating 7 days a week. Business hours are 9 AM–11 PM ET (hours 9–22
+    inclusive); 11 PM onward is treated as after hours.
+
+    Returns one of: 'business_hours', 'after_hours_weekday'
     """
     now = datetime.now(EASTERN_TZ)
-    weekday = now.weekday()  # 0=Mon, 4=Fri, 5=Sat, 6=Sun
     hour = now.hour
 
-    is_friday_after = (weekday == 4 and hour >= 18)
-    is_saturday = (weekday == 5)
-    is_sunday = (weekday == 6)
-
-    if is_friday_after or is_saturday or is_sunday:
-        return "friday_weekend"
-    elif (0 <= weekday <= 4) and (10 <= hour < 18):
+    if 9 <= hour < 23:
         return "business_hours"
     else:
         return "after_hours_weekday"

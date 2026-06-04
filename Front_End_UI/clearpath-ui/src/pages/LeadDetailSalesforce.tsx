@@ -439,7 +439,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [editingPreScreen, setEditingPreScreen] = useState<PreScreenRecord | null>(null)
   const [preScreenForm, setPreScreenForm] = useState<Record<string, any>>({})
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
-  const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
 
 
   useEffect(() => {
@@ -1405,25 +1404,35 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       Data from B.E.N. (Benefits Eligibility Navigator) via Stedi
                     </p>
                     <div className="flex items-center gap-3 flex-wrap">
-                      {/* "Submit to Verify" — always present so reps can
-                          push the current B.E.N. result to the biller
-                          queue without re-running. Auto-flips stage to
-                          Pending VOB on the backend. */}
-                      <button
-                        onClick={handleSubmitToVerify}
-                        disabled={submitToVerifyState === 'submitting'}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
-                          submitToVerifyState === 'sent'
-                            ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
-                            : submitToVerifyState === 'error'
-                            ? 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
-                            : 'bg-gradient-to-r from-green-500 to-emerald-500 border-(--ok-line) text-(--ink) hover:from-green-400 hover:to-emerald-400 shadow-sm shadow-green-500/25'
-                        }`}
-                        title={submitToVerifyState === 'error' ? (submitToVerifyError || 'Failed') : 'Send this eligibility result to the biller VOB queue and advance stage to Pending VOB'}
-                      >
-                        {submitToVerifyState === 'submitting' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                        {submitToVerifyState === 'sent' ? 'Sent to VOB Queue' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify'}
-                      </button>
+                      {/* "Submit to Verify" — pushes the current B.E.N. result to
+                          the biller queue and auto-flips stage to Pending VOB on
+                          the backend. Once the LATEST check is already queued, swap
+                          to a persistent "In VOB Queue" badge (idempotency signal,
+                          from the original B.E.N. panel UX) so reps don't re-submit
+                          the same check; a freshly-run check (new latest_check_id)
+                          surfaces the button again. */}
+                      {benEligibility?.latest_check_id &&
+                       vobRecords.some(v => v.ben_eligibility_check_id === benEligibility.latest_check_id) ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-(--ok)">
+                          <CheckCircle className="w-3 h-3" /> In VOB Queue
+                        </span>
+                      ) : (
+                        <button
+                          onClick={handleSubmitToVerify}
+                          disabled={submitToVerifyState === 'submitting'}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
+                            submitToVerifyState === 'sent'
+                              ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
+                              : submitToVerifyState === 'error'
+                              ? 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
+                              : 'bg-gradient-to-r from-green-500 to-emerald-500 border-(--ok-line) text-(--ink) hover:from-green-400 hover:to-emerald-400 shadow-sm shadow-green-500/25'
+                          }`}
+                          title={submitToVerifyState === 'error' ? (submitToVerifyError || 'Failed') : 'Send this eligibility result to the biller VOB queue and advance stage to Pending VOB'}
+                        >
+                          {submitToVerifyState === 'submitting' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                          {submitToVerifyState === 'sent' ? 'Sent to VOB Queue' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify'}
+                        </button>
+                      )}
                       <button
                         onClick={() => setShowVobModal(true)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20
@@ -1439,11 +1448,15 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                           // dumping the user on the B.E.N. dashboard root with no
                           // context. The B.E.N. page reads ?check=<id> on mount and
                           // opens that check's detail panel (BEN.tsx:910).
-                          if (benEligibility?.latest_check_id) {
-                            navigate(`/ben?check=${benEligibility.latest_check_id}`)
-                          } else {
-                            navigate('/ben')
-                          }
+                          // SaaS users access B.E.N. at /saas/ben (the /ben route
+                          // is internal-only and bounces SaaS users to the
+                          // dashboard). Mirror the crmBase pattern above.
+                          const benBase = authApi.isSaaS() ? '/saas/ben' : '/ben'
+                          navigate(
+                            benEligibility?.latest_check_id
+                              ? `${benBase}?check=${benEligibility.latest_check_id}`
+                              : benBase
+                          )
                         }}
                         className="flex items-center gap-1 text-xs text-(--accent) hover:text-(--accent) transition-colors"
                       >
@@ -1955,6 +1968,14 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         {activeTab === 'pre-screen' && (() => {
           const RISK_COLORS: Record<string, string> = { none: 'bg-gray-500/20 text-(--ink-soft)', low: 'bg-(--ok-soft) text-(--ok)', moderate: 'bg-(--warn-soft) text-(--warn)', high: 'bg-(--accent-2-soft) text-(--accent-2)' }
           const PS_STATUS_COLORS: Record<string, string> = { draft: 'bg-gray-500/20 text-(--ink-soft)', submitted: 'bg-(--accent-soft) text-(--accent)', in_review: 'bg-(--warn-soft) text-(--warn)', cleared: 'bg-(--ok-soft) text-(--ok)', rejected: 'bg-(--accent-2-soft) text-(--accent-2)' }
+          // Use the canonical org-membership role for the clinical-approver gate.
+          // authApi.isAdmin() uses the legacy User.role column which is unreliable
+          // for SaaS tenants (defaults to 'client'); membership.role is the
+          // capability axis. Backend enforces the same check via is_admin_user
+          // in clear_pre_screen — frontend just hides the button to avoid a
+          // silent 403 on click.
+          const _u = authApi.getUser() as { membership?: { role?: string } } | null
+          const isOrgAdmin = _u?.membership?.role === 'admin' || _u?.membership?.role === 'owner'
           const resetPSForm = () => setPreScreenForm({})
           const handleCreatePS = async () => {
             if (!leadId) return
@@ -1965,8 +1986,16 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             try { const ps = await crmApi.updateLeadPreScreen(Number(leadId), editingPreScreen.id, preScreenForm); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setEditingPreScreen(null); resetPSForm() } catch (e) { console.error('Pre-screen update failed:', e) }
           }
           const handleSendToClinical = async () => {
-            if (!leadId || !sendToClinicalId || !selectedClinicalUserId) return
-            try { const ps = await crmApi.sendPreScreenToClinical(Number(leadId), sendToClinicalId, selectedClinicalUserId); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setSendToClinicalId(null); setSelectedClinicalUserId(null) } catch (e) { console.error('Send-to-clinical failed:', e) }
+            // No reviewer picker — backend notifies all admins/owners. Any admin
+            // can then approve via "Mark Cleared".
+            if (!leadId || !sendToClinicalId) return
+            try {
+              const ps = await crmApi.sendPreScreenToClinical(Number(leadId), sendToClinicalId)
+              setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p))
+              setSendToClinicalId(null)
+            } catch (e) {
+              console.error('Send-to-clinical failed:', e)
+            }
           }
           const handleClearPS = async (id: string) => {
             if (!leadId) return
@@ -1989,30 +2018,49 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </button>
             </div>
 
-            {/* Create / Edit form */}
-            {(showNewPreScreen || editingPreScreen) && (
-              <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-5 space-y-3">
-                <p className="text-sm font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
-                <PreScreenForm form={preScreenForm} onChange={setPreScreenForm} />
-                <div className="flex gap-2 pt-2">
-                  <button onClick={editingPreScreen ? handleUpdatePS : handleCreatePS} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
-                  <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPSForm() }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+            {/* Create / Edit / View form */}
+            {(showNewPreScreen || editingPreScreen) && (() => {
+              const isReadOnly = editingPreScreen
+                ? (editingPreScreen.status === 'cleared' || editingPreScreen.status === 'rejected')
+                : false
+              const formTitle = !editingPreScreen
+                ? 'New Pre-Screen'
+                : isReadOnly
+                  ? `Pre-Screen Details (${editingPreScreen.status.replace('_', ' ')})`
+                  : 'Edit Pre-Screen'
+              return (
+                <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-5 space-y-3">
+                  <p className="text-sm font-semibold text-(--ink)">{formTitle}</p>
+                  {isReadOnly && (
+                    <p className="text-xs text-(--ink-soft) bg-(--surface-2) px-3 py-2 rounded-md border border-(--hairline)">
+                      This pre-screen is finalized. Showing the captured answers in read-only view.
+                    </p>
+                  )}
+                  <PreScreenForm form={preScreenForm} onChange={setPreScreenForm} />
+                  <div className="flex gap-2 pt-2">
+                    {!isReadOnly && (
+                      <button onClick={editingPreScreen ? handleUpdatePS : handleCreatePS} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">
+                        {editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}
+                      </button>
+                    )}
+                    <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPSForm() }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">
+                      {isReadOnly ? 'Close' : 'Cancel'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )
+            })()}
 
-            {/* Send to Clinical */}
+            {/* Submit for Clinical Review — admins are the reviewers, no picker needed. */}
             {sendToClinicalId && (
-              <div className="rounded-xl border border-(--warn-line) bg-(--surface) p-4 space-y-3">
-                <p className="text-sm font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
-                <select value={selectedClinicalUserId || ''} onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
-                  className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--warn-line)">
-                  <option value="">— Select team member —</option>
-                  {teamMembers.map(m => { const nm = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email; return <option key={m.user_id} value={String(m.user_id)}>{nm}</option> })}
-                </select>
+              <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-4 space-y-3">
+                <p className="text-sm font-semibold text-(--ink)">Submit for Clinical Review</p>
+                <p className="text-xs text-(--ink-soft)">
+                  All admins will be notified by email and in-app. Any admin can review and approve this pre-screen.
+                </p>
                 <div className="flex gap-2">
-                  <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-4 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-sm font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40">Send to Clinical</button>
-                  <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+                  <button onClick={handleSendToClinical} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">Submit for Clinical Review</button>
+                  <button onClick={() => setSendToClinicalId(null)} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
                 </div>
               </div>
             )}
@@ -2035,11 +2083,18 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     <span className="text-[10px] text-(--ink-mute)">{new Date(ps.created_at).toLocaleDateString()}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    {ps.status !== 'cleared' && ps.status !== 'rejected' && (<>
-                      <button onClick={() => openEditPS(ps)} className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)" title="Edit"><Edit className="w-4 h-4" /></button>
+                    {/* Edit / View — always shown so cleared & rejected pre-screens
+                        remain inspectable. The form's Save button is hidden when
+                        the pre-screen is finalized, so this is read-only there. */}
+                    <button
+                      onClick={() => openEditPS(ps)}
+                      className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)"
+                      title={ps.status === 'cleared' || ps.status === 'rejected' ? 'View Details' : 'Edit'}
+                    ><Edit className="w-4 h-4" /></button>
+                    {ps.status !== 'cleared' && ps.status !== 'rejected' && (
                       <button onClick={() => setSendToClinicalId(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--warn) transition-colors rounded-md hover:bg-(--surface-3)" title="Send to Clinical"><UserPlus className="w-4 h-4" /></button>
-                    </>)}
-                    {(ps.status === 'in_review' || ps.status === 'submitted') && (
+                    )}
+                    {(ps.status === 'in_review' || ps.status === 'submitted') && isOrgAdmin && (
                       <button onClick={() => handleClearPS(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--ok) transition-colors rounded-md hover:bg-(--surface-3)" title="Mark Cleared"><CheckCircle2 className="w-4 h-4" /></button>
                     )}
                   </div>

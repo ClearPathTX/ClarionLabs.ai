@@ -703,7 +703,6 @@ _BEAT_TASK_META = {
     "extract-change-learnings": ("Daily 4 AM", "ml", 24 * 3600),
     "measure-manual-actions": ("Daily 4 AM", "ml", 24 * 3600),
     "ben-auto-reverify-census": ("Daily 8 AM", "sync", 24 * 3600),
-    "ben-check-expiring-coverage": ("Weekly Mon 9 AM", "sync", 7 * 24 * 3600),
     "daily-visual-analysis-and-grading": ("Daily 1 AM", "ml", 24 * 3600),
     "activity-cleanup-old": ("Weekly Sun 3 AM", "activity", 7 * 24 * 3600),
     "activity-cleanup-security-events": ("Monthly 1st 4 AM", "activity", 30 * 24 * 3600),

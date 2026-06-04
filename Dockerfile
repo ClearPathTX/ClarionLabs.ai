@@ -59,6 +59,10 @@ COPY ./scripts ./scripts
 RUN sed -i 's/\r$//' scripts/*.sh
 COPY ./migrations ./migrations
 COPY ./area_code_to_state_mapping.py ./area_code_to_state_mapping.py
+# BCBS alpha-prefix reference CSV — imported into bcbs_prefix_mappings on deploy
+# via scripts/import_bcbs_prefix_reference.py. docs/ is not otherwise in the image,
+# so bake in just this data file (the script + runbook default to this path).
+COPY ./docs/ben/BCBS_ALPHA_PREFIX_MAPPING.csv ./docs/ben/BCBS_ALPHA_PREFIX_MAPPING.csv
 
 # Create directory for logs
 RUN mkdir -p /app/logs

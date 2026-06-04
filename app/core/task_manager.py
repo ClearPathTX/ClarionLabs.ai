@@ -300,12 +300,8 @@ celery_app.conf.beat_schedule = {
     # against Stedi for stale patients without rep authorization, causing
     # support tickets and unnecessary payer load. Task code deleted entirely
     # so it can't be re-enabled by accident.
-    'ben-check-expiring-coverage': {
-        'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
-        'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
-        'kwargs': {'days_ahead': 30},
-        'options': {'expires': 3600}
-    },
+    # ben-check-expiring-coverage REMOVED 2026-06-04 — weekly coverage-lapse
+    # alert retired at the team's request; task function deleted too.
     # =========================================================================
     # ACTIVITY MONITORING TASKS
     # =========================================================================

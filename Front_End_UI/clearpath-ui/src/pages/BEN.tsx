@@ -813,7 +813,8 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
   const [currentPage, setCurrentPage] = useState(1)
   const [showFilters, setShowFilters] = useState(false)
-  const itemsPerPage = 10
+  const [totalCount, setTotalCount] = useState(0)
+  const itemsPerPage = 50
 
   // Advanced filter state
   const [filterOptions, setFilterOptions] = useState<FilterOptions | null>(null)
@@ -890,13 +891,20 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     zip_code: '',
   })
 
-  // Load initial data
+  // Load initial data (one-shot, page-static)
   useEffect(() => {
     loadPayers()
-    loadRecentChecks()
     loadFacilityServices()
     loadFilterOptions()
   }, [])
+
+  // Reload the checks list whenever filters, search, or page changes.
+  // Debounced so typing in the search box doesn't fire a request per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => { loadRecentChecks() }, 250)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listSearch, statusFilter, payerFilter, facilityFilter, planTypeFilter, userFilter, dateFrom, dateTo, currentPage])
 
   // Deep-link from the BEN slideout: if `?check=<id>` is in the URL,
   // jump straight to that check's detail view once the recent-checks
@@ -1218,69 +1226,39 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
   const loadRecentChecks = async () => {
     try {
-      const res = await fetch(`${API_BASE}/ben/eligibility/checks?page_size=100`, {
+      const params = new URLSearchParams()
+      params.set('page', String(currentPage))
+      params.set('page_size', String(itemsPerPage))
+      if (listSearch.trim()) params.set('q', listSearch.trim())
+      if (statusFilter === 'active') { params.set('status', 'success'); params.set('coverage_status', 'active') }
+      else if (statusFilter === 'inactive') { params.set('status', 'success'); params.set('coverage_status', 'inactive') }
+      else if (statusFilter === 'error') { params.set('status', 'error') }
+      else if (statusFilter === 'aso') { params.set('is_aso', 'true') }
+      if (payerFilter) params.set('payer_name', payerFilter)
+      if (facilityFilter) params.set('facility_name', facilityFilter)
+      if (planTypeFilter) params.set('plan_type', planTypeFilter)
+      if (userFilter) params.set('verified_by', userFilter)
+      if (dateFrom) params.set('date_from', dateFrom)
+      if (dateTo) params.set('date_to', dateTo)
+
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks?${params.toString()}`, {
         headers: getAuthHeaders(),
       })
       const data = await res.json()
       setRecentChecks(data.checks || [])
+      setTotalCount(typeof data.total === 'number' ? data.total : (data.checks?.length || 0))
     } catch (err) {
       console.error('Failed to load checks:', err)
     }
   }
 
-  // Filter and sort checks
-  const getFilteredChecks = () => {
-    let filtered = [...recentChecks]
-
-    // Search filter
-    if (listSearch) {
-      const search = listSearch.toLowerCase()
-      filtered = filtered.filter(c =>
-        c.patient_name?.toLowerCase().includes(search) ||
-        c.member_id?.toLowerCase().includes(search) ||
-        c.payer_name?.toLowerCase().includes(search) ||
-        c.facility_name?.toLowerCase().includes(search) ||
-        c.verified_by_name?.toLowerCase().includes(search)
-      )
-    }
-
-    // Status filter
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter(c => {
-        if (statusFilter === 'active') return c.status === 'success' && c.is_active
-        if (statusFilter === 'inactive') return c.status === 'success' && !c.is_active
-        if (statusFilter === 'error') return c.status === 'error'
-        if (statusFilter === 'aso') return c.is_aso === true
-        return true
-      })
-    }
-
-    // Advanced filters
-    if (payerFilter) {
-      filtered = filtered.filter(c => c.payer_name === payerFilter)
-    }
-    if (facilityFilter) {
-      filtered = filtered.filter(c => c.facility_name === facilityFilter)
-    }
-    if (planTypeFilter) {
-      filtered = filtered.filter(c => c.plan_type === planTypeFilter)
-    }
-    if (userFilter) {
-      filtered = filtered.filter(c => c.verified_by_id === userFilter)
-    }
-
-    // Date filter
-    if (dateFrom) {
-      filtered = filtered.filter(c => new Date(c.created_at) >= new Date(dateFrom))
-    }
-    if (dateTo) {
-      const toDate = new Date(dateTo)
-      toDate.setHours(23, 59, 59, 999)
-      filtered = filtered.filter(c => new Date(c.created_at) <= toDate)
-    }
-
-    // Sort
-    filtered.sort((a, b) => {
+  // Filter + paginate is server-side now (see loadRecentChecks). Sort runs
+  // client-side over the current page only — encrypted patient_name can't be
+  // sorted in SQL, and within a single page of 50 rows the limitation is
+  // mostly invisible. Default sort = date desc, which matches the server.
+  const getSortedChecks = () => {
+    const sorted = [...recentChecks]
+    sorted.sort((a, b) => {
       let comparison = 0
       if (sortBy === 'date') {
         comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
@@ -1298,14 +1276,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       }
       return sortOrder === 'desc' ? -comparison : comparison
     })
-
-    return filtered
+    return sorted
   }
 
-  const filteredChecks = getFilteredChecks()
-  const totalCount = recentChecks.length
-  const totalPages = Math.ceil(filteredChecks.length / itemsPerPage)
-  const paginatedChecks = filteredChecks.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
+  const filteredChecks = getSortedChecks()
+  const totalPages = Math.max(1, Math.ceil(totalCount / itemsPerPage))
+  const paginatedChecks = filteredChecks
 
   // Time ago helper
   const timeAgo = (dateStr: string) => {
@@ -1323,7 +1299,9 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     return formatDate(dateStr)
   }
 
-  // Export to CSV
+  // Export to CSV. NOTE: exports the current page only (server-paginated).
+  // For full-history export, hit /ben/eligibility/checks with a large page_size
+  // (capped at 200) or build a dedicated bulk-export endpoint.
   const exportToCSV = () => {
     const headers = ['Patient Name', 'Payer', 'Member ID', 'Plan Type', 'Facility', 'Status', 'Coverage', 'Verified By', 'Date']
     const rows = filteredChecks.map(c => [
@@ -1752,6 +1730,15 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           throw new Error(errData.detail || 'Eligibility check failed')
         }
         check = await checkRes.json()
+      }
+
+      // The eligibility check resolves the payer authoritatively from the 271 —
+      // including BCBS BlueCard administered-by correction (the hub may respond as
+      // BCBS-TX while the real home plan is BCBS-IL). Prefer that over the
+      // pre-verification client-side guess in formData (auto-filled from the member
+      // ID prefix) so the result card matches the saved record + list/detail views.
+      if (check?.payer_name_from_response) {
+        resolvedPayerName = check.payer_name_from_response
       }
 
       // Extend check with patient/policy info for display
@@ -3505,15 +3492,15 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="ben-subbar-left">
             <div>
               <div className="ben-eyebrow"><span className="ben-live-dot" />Live · last sync 14s ago</div>
-              <h1 className="ben-h1">Recent verifications</h1>
+              <h1 className="ben-h1">Verifications</h1>
             </div>
           </div>
           <div className="ben-subbar-meta">
             <span><b>{totalCount.toLocaleString()}</b> total</span>
             <span style={{ color: 'var(--accent)' }}>•</span>
-            <span><b>{totalCount > 0 ? ((recentChecks.filter(c => c.status === 'success').length / totalCount) * 100).toFixed(1) : '0'}%</b> success</span>
+            <span><b>{recentChecks.length > 0 ? ((recentChecks.filter(c => c.status === 'success').length / recentChecks.length) * 100).toFixed(1) : '0'}%</b> success (this page)</span>
             <span style={{ color: 'var(--accent-2)' }}>•</span>
-            <span><b>{recentChecks.filter(c => c.status === 'error').length}</b> needs follow-up</span>
+            <span><b>{recentChecks.filter(c => c.status === 'error').length}</b> need follow-up (this page)</span>
           </div>
         </div>
       </div>
@@ -3544,7 +3531,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="ben-search">
             {I.search}
             <input
-              placeholder="Search patient, member ID, payer, facility, or rep..."
+              placeholder="Search payer/facility (partial) or full patient name / member ID..."
               value={listSearch}
               onChange={(e) => { setListSearch(e.target.value); setCurrentPage(1) }}
             />
@@ -3746,9 +3733,9 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="ben-tfoot">
               <div>
                 Showing <span className="ben-num" style={{ color: 'var(--ink)' }}>
-                  {((currentPage - 1) * itemsPerPage) + 1}–{Math.min(currentPage * itemsPerPage, filteredChecks.length)}
+                  {totalCount === 0 ? 0 : ((currentPage - 1) * itemsPerPage) + 1}–{Math.min(currentPage * itemsPerPage, totalCount)}
                 </span> of{' '}
-                <span className="ben-num" style={{ color: 'var(--ink)' }}>{filteredChecks.length.toLocaleString()}</span>
+                <span className="ben-num" style={{ color: 'var(--ink)' }}>{totalCount.toLocaleString()}</span>
               </div>
               <div className="ben-pager">
                 <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}>{I.chevL}</button>
@@ -6263,11 +6250,11 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             {/* Top Bar - Navigation and Actions */}
             <div className="flex items-center justify-between py-3 border-b border-(--hairline)">
               <div className="flex items-center gap-3">
-                {saas ? (
-                  <button onClick={homeAction} className="p-2 rounded-lg hover:bg-(--surface-2) transition-colors">
-                    <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
-                  </button>
-                ) : (
+                {/* Internal users keep the ClarionMark home button; SaaS users
+                    get the single context-aware back arrow below. The SaaS wrapper
+                    used to add its OWN dashboard arrow here, which doubled up with
+                    the back-to-list arrow → two arrows on the detail view. */}
+                {!saas && (
                   <button onClick={homeAction} className="relative group">
                     <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
                     <span className="relative inline-flex"><ClarionMark size={40} /></span>
@@ -6275,8 +6262,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 )}
                 <button
                   onClick={() => {
-                    setView('list')
-                    setCurrentCheck(null)
+                    // On a verification detail (results) view, go back to the list.
+                    // Otherwise SaaS exits to the dashboard; internal stays on the
+                    // list (its ClarionMark handles /home).
+                    if (view === 'results') {
+                      setView('list')
+                      setCurrentCheck(null)
+                    } else if (saas) {
+                      homeAction()
+                    } else {
+                      setView('list')
+                      setCurrentCheck(null)
+                    }
                   }}
                   className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
                 >

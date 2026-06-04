@@ -21,7 +21,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, is_admin_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import CRMPreScreenRecord, CRMEnhancement as CRMLead, CRMLeadNote as CRMNote, User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
@@ -197,7 +197,11 @@ class PreScreenUpdate(PreScreenCreate):
 
 
 class SendToClinicalRequest(BaseModel):
-    assigned_clinical_user_id: int
+    # Optional now: admins ARE the clinical reviewers, so the UI sends an empty
+    # body. The field is preserved (a) for callers that still want to designate
+    # a primary reviewer for task assignment, and (b) so legacy clients keep
+    # working.
+    assigned_clinical_user_id: Optional[int] = None
 
 
 class PreScreenResponse(BaseModel):
@@ -548,27 +552,33 @@ async def send_to_clinical(
     if ps.status in ('cleared', 'rejected'):
         raise HTTPException(status_code=400, detail="Cannot send a finalized pre-screen to clinical")
 
-    ps.assigned_clinical_user_id = data.assigned_clinical_user_id
+    # Only record the picked reviewer if one was provided (legacy callers).
+    # New UX: admins are notified via notify_managers; no individual assignment.
+    if data.assigned_clinical_user_id:
+        ps.assigned_clinical_user_id = data.assigned_clinical_user_id
     ps.status = 'in_review'
     ps.updated_at = datetime.utcnow()
 
-    # Create high-priority task for the clinical reviewer
-    try:
-        from app.models.sqlalchemy_models import Task
-        lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
-        task = Task(
-            organization_id=lead.organization_id,
-            lead_id=lead_id,
-            user_id=user.id if user else None,
-            task_text=f"Clinical review pre-screen for {lead_name}",
-            status='active',
-            priority='high',
-            assignee_id=data.assigned_clinical_user_id,
-            source='automation',
-        )
-        db.add(task)
-    except Exception as e:
-        logger.warning(f"Failed to create clinical task: {e}")
+    # Create high-priority task for the clinical reviewer — only if a specific
+    # reviewer was assigned. When admins are the reviewers, the email + in-app
+    # notification is the handoff (no task queue noise for every admin).
+    if data.assigned_clinical_user_id:
+        try:
+            from app.models.sqlalchemy_models import Task
+            lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
+            task = Task(
+                organization_id=lead.organization_id,
+                lead_id=lead_id,
+                user_id=user.id if user else None,
+                task_text=f"Clinical review pre-screen for {lead_name}",
+                status='active',
+                priority='high',
+                assignee_id=data.assigned_clinical_user_id,
+                source='automation',
+            )
+            db.add(task)
+        except Exception as e:
+            logger.warning(f"Failed to create clinical task: {e}")
 
     # System note
     note = CRMNote(
@@ -581,15 +591,44 @@ async def send_to_clinical(
     )
     db.add(note)
 
-    # Notification
+    # Notification — admins ARE the clinical reviewers per product spec.
+    # All org admins/owners receive the clinical_review email (force_email so
+    # they're alerted regardless of their per-user pref). The user picked in
+    # the "Send to Clinical" dropdown still gets the high-priority task above
+    # for queue tracking; if they're not also an admin, send them a personal
+    # notification too so they know to action it.
     try:
-        from app.services.crm_notification_service import notify_crm_event
-        notify_crm_event(
-            db, org_id, "clinical_review", data.assigned_clinical_user_id,
-            title="Clinical Review Requested",
-            message=f"Pre-screen for {lead.contact_name or f'Lead #{lead.id}'} needs clinical review",
-            extra_data={"lead_id": lead_id, "prescreen_id": ps.id},
+        from app.services.crm_notification_service import notify_crm_event, notify_managers
+        from app.models.sqlalchemy_models import OrganizationMember
+        lead_name_for_notify = lead.contact_name or f'Lead #{lead.id}'
+        notify_title = "Clinical Review Requested"
+        notify_message = f"Pre-screen for {lead_name_for_notify} needs clinical review"
+        notify_extra = {"lead_id": lead_id, "prescreen_id": ps.id}
+
+        notify_managers(
+            db, org_id, "clinical_review",
+            title=notify_title,
+            message=notify_message,
+            extra_data=notify_extra,
+            force_email=True,
         )
+
+        if data.assigned_clinical_user_id:
+            manager_ids = {
+                row.user_id
+                for row in db.query(OrganizationMember.user_id).filter(
+                    OrganizationMember.organization_id == org_id,
+                    OrganizationMember.status == "active",
+                    OrganizationMember.role.in_(["admin", "owner"]),
+                ).all()
+            }
+            if data.assigned_clinical_user_id not in manager_ids:
+                notify_crm_event(
+                    db, org_id, "clinical_review", data.assigned_clinical_user_id,
+                    title=notify_title,
+                    message=notify_message,
+                    extra_data=notify_extra,
+                )
     except Exception as e:
         logger.warning(f"Clinical review notification failed: {e}")
 
@@ -616,9 +655,19 @@ async def clear_pre_screen(
     """
     Clinical marks pre-screen as cleared.
     Updates assessment_status on the lead, fires clinical_cleared notification to assigned user.
+
+    Per product spec: only org admins/owners (and platform staff) may clear
+    pre-screens — admins ARE the clinical approvers in this org model.
     """
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+
+    if not is_admin_user(user, app_db):
+        raise HTTPException(
+            status_code=403,
+            detail="Only admin or owner users can clear pre-screens",
+        )
+
     ps = _get_prescreen_or_404(db, prescreen_id, lead_id, org_id)
 
     if ps.status == 'cleared':
@@ -645,19 +694,44 @@ async def clear_pre_screen(
     )
     db.add(note)
 
-    # Notify the closer / assigned user
-    target_user = lead.assigned_to_user_id or lead.closer_user_id
-    if target_user:
-        try:
-            from app.services.crm_notification_service import notify_crm_event
-            notify_crm_event(
-                db, org_id, "clinical_cleared", target_user,
-                title="Pre-Screen Cleared",
-                message=f"Clinical cleared pre-screen for {lead.contact_name or f'Lead #{lead.id}'}",
-                extra_data={"lead_id": lead_id, "prescreen_id": ps.id},
-            )
-        except Exception as e:
-            logger.warning(f"Clinical cleared notification failed: {e}")
+    # Notify admins (force_email so they always see the approval) and the
+    # closer / assigned user (so the rep working the lead can act on it).
+    # Dedup so an admin who's also the assigned rep doesn't get two copies.
+    try:
+        from app.services.crm_notification_service import notify_crm_event, notify_managers
+        from app.models.sqlalchemy_models import OrganizationMember as _OM
+        lead_name_clr = lead.contact_name or f"Lead #{lead.id}"
+        clr_title = "Pre-Screen Cleared"
+        clr_message = f"Clinical cleared pre-screen for {lead_name_clr}"
+        clr_extra = {"lead_id": lead_id, "prescreen_id": ps.id}
+
+        notify_managers(
+            db, org_id, "clinical_cleared",
+            title=clr_title,
+            message=clr_message,
+            extra_data=clr_extra,
+            force_email=True,
+        )
+
+        target_user = lead.assigned_to_user_id or lead.closer_user_id
+        if target_user:
+            manager_ids = {
+                row.user_id
+                for row in db.query(_OM.user_id).filter(
+                    _OM.organization_id == org_id,
+                    _OM.status == "active",
+                    _OM.role.in_(["admin", "owner"]),
+                ).all()
+            }
+            if target_user not in manager_ids:
+                notify_crm_event(
+                    db, org_id, "clinical_cleared", target_user,
+                    title=clr_title,
+                    message=clr_message,
+                    extra_data=clr_extra,
+                )
+    except Exception as e:
+        logger.warning(f"Clinical cleared notification failed: {e}")
 
     log_audit(db, org_id, user.id if user else None,
               ACTION_UPDATE, "pre_screen", resource_id=ps.id,

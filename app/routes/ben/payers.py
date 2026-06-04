@@ -113,14 +113,18 @@ async def search_payers(
                 # We know which plan this member belongs to — find it in the results
                 # or search for it specifically
                 derived_state = prefix_info.get("state")
-                derived_name = prefix_info["name"]
+                derived_name = prefix_info.get("name")
                 # 1) Name match in current results — normalize spaces so
-                # "Blue Cross Blue Shield" matches "BlueCross BlueShield"
-                derived_name_norm = derived_name.lower().replace(" ", "").split("(")[0].strip()
-                match = next(
-                    (p for p in payers if derived_name_norm in p.name.lower().replace(" ", "")),
-                    None,
-                )
+                # "Blue Cross Blue Shield" matches "BlueCross BlueShield".
+                # An unknown prefix returns name=None (home plan not yet
+                # identified) — skip name-based matching rather than crash on it.
+                match = None
+                if derived_name:
+                    derived_name_norm = derived_name.lower().replace(" ", "").split("(")[0].strip()
+                    match = next(
+                        (p for p in payers if derived_name_norm in p.name.lower().replace(" ", "")),
+                        None,
+                    )
                 # 2) State-exclusive plan (only operates in that state)
                 if not match and derived_state:
                     match = next(
@@ -133,7 +137,7 @@ async def search_payers(
                     if specific:
                         match = specific[0]
                 # 4) Last resort: fetch by full name (no state filter) — catches renamed payers
-                if not match:
+                if not match and derived_name:
                     specific = service.search_payers(derived_name, limit=5)
                     if specific:
                         match = specific[0]

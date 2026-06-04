@@ -117,6 +117,21 @@ _EXACT_MAP: dict[str, Tuple[Optional[str], Optional[str], Optional[str], Optiona
     "blue cross blue shield of south carolina": ("Blue Cross Blue Shield of South Carolina", "NYNYD", "blue cross south carolina", "SC", True),
     "peba bcbs state plan":               ("Blue Cross Blue Shield of South Carolina", "NYNYD", "blue cross south carolina", "SC", True),
     "blue cross blue shield of north carolina": ("Blue Cross Blue Shield of North Carolina", "UPICO", "blue cross north carolina", "NC", True),
+    # Full spelled form (Stedi 271s often emit this, not the "bcbs of ms" abbrev)
+    "blue cross blue shield of mississippi": ("Blue Cross Blue Shield of Mississippi", "AGBDX", "blue cross mississippi", "MS", True),
+    # North Dakota — AWBDZ confirmed in prod ben_payers; not previously mapped
+    "blue cross blue shield of north dakota": ("Blue Cross Blue Shield of North Dakota", "AWBDZ", "blue cross north dakota", "ND", True),
+    "bcbs of north dakota":               ("Blue Cross Blue Shield of North Dakota", "AWBDZ", "blue cross north dakota", "ND", True),
+    "bcbs of nd":                         ("Blue Cross Blue Shield of North Dakota", "AWBDZ", "blue cross north dakota", "ND", True),
+    # Empire (NY) — OLQXL; the bare "Empire ..." forms (no "of new york") collapsed
+    "empire blue cross blue shield":      ("Empire BlueCross BlueShield (New York)", "OLQXL", "empire blue cross new york", "NY", True),
+    "empire bcbs":                        ("Empire BlueCross BlueShield (New York)", "OLQXL", "empire blue cross new york", "NY", True),
+    # Blue KC — distinct MO-based plan; name-only (self-heals, no premature route)
+    "blue cross blue shield of kansas city": ("Blue Cross Blue Shield of Kansas City", None, "blue cross blue shield kansas city", "MO", True),
+    "bcbs of kansas city":                ("Blue Cross Blue Shield of Kansas City", None, "blue cross blue shield kansas city", "MO", True),
+    # Excellus — upstate NY; "excellus" has no state token to derive from
+    "excellus bcbs":                      ("Excellus BlueCross BlueShield", None, "excellus new york", "NY", True),
+    "excellus blue cross blue shield":    ("Excellus BlueCross BlueShield", None, "excellus new york", "NY", True),
     "blue cross blue shield of massachusetts": ("Blue Cross Blue Shield of Massachusetts", "EWDCI", "blue cross massachusetts", "MA", True),
     "bcbs of ma":                         ("Blue Cross Blue Shield of Massachusetts", "EWDCI", "blue cross massachusetts", "MA", True),
     "bcbs of massachusetts":              ("Blue Cross Blue Shield of Massachusetts", "EWDCI", "blue cross massachusetts", "MA", True),
@@ -230,6 +245,86 @@ _EXACT_MAP: dict[str, Tuple[Optional[str], Optional[str], Optional[str], Optiona
 }
 
 
+# The bare, state-less BCBS keys. They are valid EXACT matches (step 1) and the
+# final catch-all (step 4), but must NOT win the prefix/substring passes (steps
+# 2-3): otherwise a specific state plan like "blue cross blue shield of minnesota"
+# is collapsed to generic by the "blue cross blue shield" key before the catch-all
+# can derive the state. See _derive_bcbs_state_plan.
+_GENERIC_BCBS_KEYS = frozenset({
+    "blue cross blue shield", "bcbs", "bluecross blueshield", "blue cross",
+})
+
+# US states (lowercase name -> 2-letter). Used to DERIVE a specific
+# "Blue Cross Blue Shield of <State>" name from an otherwise-unmatched BlueCard
+# string so the prefix can still self-heal: the promote/learn gate in
+# eligibility.py fires only on a SPECIFIC canonical name, and a stable
+# state-qualified name is enough — a Stedi id is a bonus, not a requirement.
+_US_STATES: dict[str, str] = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR",
+    "california": "CA", "colorado": "CO", "connecticut": "CT", "delaware": "DE",
+    "florida": "FL", "georgia": "GA", "hawaii": "HI", "idaho": "ID",
+    "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS",
+    "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+    "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS",
+    "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV",
+    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY",
+    "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK",
+    "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI",
+    "south carolina": "SC", "south dakota": "SD", "tennessee": "TN", "texas": "TX",
+    "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
+    "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+    "puerto rico": "PR", "district of columbia": "DC",
+}
+# longest-name-first so "west virginia" beats "virginia", "north dakota" wins, etc.
+_STATES_BY_LEN = sorted(_US_STATES, key=len, reverse=True)
+_STATE_ABBREVS = {ab.lower(): name for name, ab in _US_STATES.items()}
+
+
+def _contains_word_bounded(text: str, key: str) -> bool:
+    """True if `key` appears in `text` on whitespace/edge boundaries.
+
+    Prevents "bcbs of montana" from matching the Missouri key "bcbs of mo"
+    (the match must not run into an adjacent word).
+    """
+    start = 0
+    n, k = len(text), len(key)
+    while True:
+        i = text.find(key, start)
+        if i == -1:
+            return False
+        before_ok = i == 0 or text[i - 1] == " "
+        after_ok = i + k == n or text[i + k] == " "
+        if before_ok and after_ok:
+            return True
+        start = i + 1
+
+
+def _derive_bcbs_state_plan(normalized_key: str) -> Optional[Tuple[str, str]]:
+    """Derive ("Blue Cross Blue Shield of <State>", "<ST>") from an unmatched
+    BlueCard name by extracting a US state, else None.
+
+    Opens the self-heal loop for the long tail of state plans we don't enumerate
+    in _EXACT_MAP: a stable, state-qualified name passes the promote/learn gate so
+    the prefix can converge from live 271s. No Stedi id is returned — we only have
+    the name, and a guessed id would risk a premature wrong direct route.
+    """
+    for state_name in _STATES_BY_LEN:
+        if not _contains_word_bounded(normalized_key, state_name):
+            continue
+        end = normalized_key.find(state_name) + len(state_name)
+        # Skip sub-regional "<state> city" plans (e.g. BCBS of Kansas City is its
+        # own MO-based plan, not BCBS of Kansas).
+        if normalized_key[end:].lstrip().startswith("city"):
+            continue
+        return (f"Blue Cross Blue Shield of {state_name.title()}", _US_STATES[state_name])
+    # Trailing 2-letter state abbreviation ("bcbs of sc", "bcbs co")
+    tokens = normalized_key.split()
+    if len(tokens) >= 2 and tokens[-1] in _STATE_ABBREVS:
+        name = _STATE_ABBREVS[tokens[-1]]
+        return (f"Blue Cross Blue Shield of {name.title()}", _US_STATES[name])
+    return None
+
+
 def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> NormalizedPayer:
     """
     Normalize a free-text insurance name to a canonical payer + Stedi ID.
@@ -252,6 +347,14 @@ def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> Norm
         )
 
     normalized_key = raw_name.strip().lower()
+
+    # Split concatenated "BlueCross"/"BlueShield" (no space) so they match the
+    # spaced _EXACT_MAP keys. Stedi's 271 entity names sometimes arrive as
+    # "BlueCross BlueShield of South Carolina" (one word each), which otherwise
+    # misses the state-specific key "blue cross blue shield of south carolina"
+    # and collapses to the generic "Blue Cross Blue Shield" — losing the plan
+    # identity and its direct Stedi ID. Same failure class as the "and" fold below.
+    normalized_key = re.sub(r"blue\s*(cross|shield)", r"blue \1", normalized_key)
 
     # Collapse "and" / "&" connectors so payer names normalize consistently
     # regardless of which form the source used. Stedi's 271 returns
@@ -279,9 +382,21 @@ def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> Norm
             confidence=100,
         )
 
-    # 2. Prefix match for long strings that contain extra words
+    # 2. Prefix/suffix match for strings that carry extra words. Require a word
+    #    boundary so "bcbs of montana" can't match the Missouri key "bcbs of mo",
+    #    and skip the bare generic keys so a specific state plan isn't pre-empted
+    #    (it falls through to the catch-all's state derivation instead).
     for key, (canonical, stedi_id, search_q, detected_state, is_commercial) in _EXACT_MAP.items():
-        if len(key) >= 4 and (normalized_key.startswith(key) or normalized_key.endswith(key)):
+        if len(key) < 4 or key in _GENERIC_BCBS_KEYS:
+            continue
+        klen = len(key)
+        starts = normalized_key.startswith(key) and (
+            len(normalized_key) == klen or normalized_key[klen] == " "
+        )
+        ends = normalized_key.endswith(key) and (
+            len(normalized_key) == klen or normalized_key[-klen - 1] == " "
+        )
+        if starts or ends:
             resolved_state = detected_state or state_hint
             logger.debug(f"Insurance prefix/suffix match: '{raw_name}' → '{canonical}'")
             return NormalizedPayer(
@@ -293,11 +408,14 @@ def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> Norm
                 confidence=85,
             )
 
-    # 3. Substring match — find longest matching key inside the input
+    # 3. Substring match — longest word-bounded key inside the input (same
+    #    boundary + generic-skip rules as step 2).
     best_key = None
     best_len = 0
     for key in _EXACT_MAP:
-        if len(key) >= 4 and key in normalized_key and len(key) > best_len:
+        if len(key) < 4 or key in _GENERIC_BCBS_KEYS:
+            continue
+        if len(key) > best_len and _contains_word_bounded(normalized_key, key):
             best_key = key
             best_len = len(key)
 
@@ -317,14 +435,29 @@ def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> Norm
     # 4. BCBS keyword catch-all
     bcbs_keywords = ("blue cross", "bcbs", "bluecross", "blue shield", "anthem blue")
     if any(kw in normalized_key for kw in bcbs_keywords):
-        # Try to extract state from name
-        detected_state = state_hint
+        # Prefer a state-qualified name over bare generic. We don't have a verified
+        # Stedi id for these, but a SPECIFIC name opens the prefix self-heal loop
+        # (the promote/learn gate rejects only the bare generic) and gives a better
+        # display. The 271's home-plan name resolves here consistently, so seed and
+        # observation agree/disagree reliably for convergence.
+        derived = _derive_bcbs_state_plan(normalized_key)
+        if derived:
+            canonical, st = derived
+            logger.debug(f"Insurance BCBS state-derived: '{raw_name}' → '{canonical}'")
+            return NormalizedPayer(
+                canonical_name=canonical,
+                stedi_payer_id=None,
+                search_query="blue cross blue shield",
+                state_hint=st or state_hint,
+                is_commercial=True,
+                confidence=75,
+            )
         logger.debug(f"Insurance BCBS fallback: '{raw_name}' → generic BCBS search")
         return NormalizedPayer(
             canonical_name="Blue Cross Blue Shield",
             stedi_payer_id=None,
             search_query="blue cross blue shield",
-            state_hint=detected_state,
+            state_hint=state_hint,
             is_commercial=True,
             confidence=60,
         )

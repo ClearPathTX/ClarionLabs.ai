@@ -1535,6 +1535,16 @@ async def update_lead_status(
         # Auto-log significant changes BEFORE applying updates (captures old values)
         _create_system_notes(db, lead, update_data, user)
 
+        # Capture old VOB-side values BEFORE applying updates so the post-commit
+        # notification block can detect transitions to terminal states (approved/
+        # denied/expired) triggered via lead-detail field edits (the "VOB Approved"
+        # checkbox, "PA Approval Status" dropdown, and lead-level vob_status field).
+        # These bypass dispatch_vob_status_change_notifications because they write
+        # to crm_enhancement, not crm_vob_records.
+        _old_vob_status = (lead.vob_status or "").lower() if getattr(lead, "vob_status", None) else None
+        _old_vob_approved = bool(getattr(lead, "vob_approved", False))
+        _old_pa_approval_status = getattr(lead, "pa_approval_status", None)
+
         # Update original fields if provided
         if update_data.status is not None:
             lead.status = update_data.status
@@ -1665,6 +1675,75 @@ async def update_lead_status(
                     title=_status_title,
                     message=_status_message,
                     extra_data=_status_extra,
+                    force_email=True,
+                )
+
+            # VOB-side field changes via lead detail (path c).
+            # When the rep toggles "VOB Approved" / sets "PA Approval Status" /
+            # writes lead.vob_status directly, those don't go through
+            # dispatch_vob_status_change_notifications (which only fires on
+            # CRMVOBRecord.status writes). Mirror the admin notification here so
+            # admins are alerted regardless of which surface was used.
+            from app.services.crm_notification_service import notify_managers as _notify_managers_vob
+            _vob_event_fired = False  # dedup across the three fields below
+
+            # Lead-level vob_status transitions to a terminal state
+            _new_vob_status = (
+                (update_data.vob_status or "").lower()
+                if getattr(update_data, "vob_status", None)
+                else None
+            )
+            if (
+                _new_vob_status
+                and _new_vob_status != _old_vob_status
+                and _new_vob_status in ("approved", "approved_with_funds", "denied", "expired")
+            ):
+                _vob_label = {
+                    "approved": "Approved",
+                    "approved_with_funds": "Approved with Funds",
+                    "denied": "Denied",
+                    "expired": "Expired",
+                }[_new_vob_status]
+                _vob_event = {
+                    "approved": "vob_approved",
+                    "approved_with_funds": "vob_approved",
+                    "denied": "vob_denied",
+                    "expired": "vob_expired",
+                }[_new_vob_status]
+                _notify_managers_vob(
+                    db, org_id, _vob_event,
+                    title=f"VOB {_vob_label}: {lead_name}",
+                    message=f"VOB for {lead_name} marked {_vob_label.lower()}",
+                    extra_data={"lead_id": lead.id, "vob_status": _new_vob_status},
+                    force_email=True,
+                )
+                _vob_event_fired = True
+
+            # vob_approved boolean toggle (independent of vob_status; some clients
+            # use the checkbox without setting the canonical vob_status)
+            if (
+                not _vob_event_fired
+                and getattr(update_data, "vob_approved", None) is True
+                and not _old_vob_approved
+            ):
+                _notify_managers_vob(
+                    db, org_id, "vob_approved",
+                    title=f"VOB Approved: {lead_name}",
+                    message=f"VOB for {lead_name} marked approved",
+                    extra_data={"lead_id": lead.id, "via": "vob_approved_checkbox"},
+                    force_email=True,
+                )
+                _vob_event_fired = True
+
+            # PA Approval Status change — fires under workflow_action so it
+            # doesn't double-count as a VOB approval.
+            _new_pa_status = getattr(update_data, "pa_approval_status", None)
+            if _new_pa_status is not None and _new_pa_status != _old_pa_approval_status:
+                _notify_managers_vob(
+                    db, org_id, "workflow_action",
+                    title=f"PA Approval Status: {lead_name}",
+                    message=f"{lead_name} PA approval status set to {_new_pa_status}",
+                    extra_data={"lead_id": lead.id, "pa_approval_status": _new_pa_status},
                     force_email=True,
                 )
 
