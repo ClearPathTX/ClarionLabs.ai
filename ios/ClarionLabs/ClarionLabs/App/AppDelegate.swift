@@ -31,7 +31,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         _ application: UIApplication,
         didFailToRegisterForRemoteNotificationsWithError error: Error
     ) {
-        print("[APNs] Registration failed: \(error.localizedDescription)")
+        DebugLog.write("Registration failed: \(error.localizedDescription)", tag: "APNS")
     }
 
     // MARK: - Foreground Notification Display

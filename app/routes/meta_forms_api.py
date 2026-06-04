@@ -12,21 +12,30 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.encryption import encrypt_token
 from app.core.security import get_current_clearpath_admin
 from app.db.session import SessionLocal, get_db
 from app.models.sqlalchemy_models import (
     CtmFormReactor,
     MetaLeadForm,
+    OrganizationCtmAccount,
     OrganizationMetaPage,
     PowerDialerLead,
     User,
 )
-from app.services.ctm_service import list_ctm_tracking_sources, search_calls_by_phone
+from app.services.ctm_service import (
+    CtmCredentials,
+    discover_ctm_accounts,
+    list_ctm_tracking_sources,
+    resolve_ctm_credentials,
+    search_calls_by_phone,
+    validate_and_list_reactors,
+)
 from app.services.org_resolver import CLEARPATH_ORG_ID
 from app.workers.ctm_forward_tasks import (
     BULK_RESYNC_MAX_DAYS,
@@ -38,7 +47,11 @@ from app.workers.ctm_forward_tasks import (
     forward_lead_to_ctm,
     release_bulk_resync_lock,
 )
-from app.workers.ctm_form_reactors_sync_tasks import sync_ctm_form_reactors
+from app.workers.ctm_form_reactors_sync_tasks import (
+    _normalize_reactor,
+    _upsert_reactor,
+    sync_ctm_form_reactors,
+)
 from app.workers.meta_forms_discovery_tasks import (
     META_GRAPH_API_URL,
     discover_meta_lead_forms,
@@ -153,6 +166,65 @@ class AdsResponse(BaseModel):
     ads: List[Dict[str, Any]]
 
 
+# ----- CTM account schemas (multi-account support) ---------------------------
+
+
+class OrgCtmAccountOut(BaseModel):
+    id: str  # integer PK serialized as string for a stable API contract
+    ctm_account_id: str
+    name: Optional[str] = None  # maps to the table's account_name
+    is_default: bool
+    is_active: bool
+    has_custom_credentials: bool  # never expose the keys themselves
+    selected_ctm_reactor_ids: Optional[List[str]] = None
+    last_sync_at: Optional[datetime] = None
+    reactor_count: int = 0
+
+
+class CtmAccountReactor(BaseModel):
+    """A reactor returned by the validate step (not yet persisted)."""
+    ctm_reactor_id: str
+    name: Optional[str] = None
+    tracking_source: Optional[str] = None
+    receiver_url: Optional[str] = None
+
+
+class CtmAccountValidateRequest(BaseModel):
+    access_key: str
+    secret_key: str
+
+
+class DiscoveredCtmAccount(BaseModel):
+    ctm_account_id: str
+    name: Optional[str] = None
+
+
+class CtmAccountValidateResponse(BaseModel):
+    valid: bool
+    # The account id(s) the keys can access, derived from CTM. Usually one.
+    ctm_account_id: Optional[str] = None
+    accounts: List[DiscoveredCtmAccount] = Field(default_factory=list)
+    reactors: List[CtmAccountReactor] = Field(default_factory=list)
+
+
+class CtmAccountCreateRequest(BaseModel):
+    name: Optional[str] = None
+    access_key: str
+    secret_key: str
+    # Optional: only needed to disambiguate when the keys access >1 account.
+    ctm_account_id: Optional[str] = None
+    selected_ctm_reactor_ids: List[str] = Field(default_factory=list)
+
+
+class CtmAccountReactorsUpdate(BaseModel):
+    selected_ctm_reactor_ids: List[str]
+
+
+class CtmAccountDeleteResponse(BaseModel):
+    deleted: bool
+    affected_forms: int
+
+
 # =============================================================================
 # Helpers
 # =============================================================================
@@ -193,6 +265,79 @@ def _validate_ctm_url(url: str) -> str:
     return url
 
 
+def _get_default_ctm_account(db: Session) -> Optional[OrganizationCtmAccount]:
+    return (
+        db.query(OrganizationCtmAccount)
+        .filter(
+            OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID,
+            OrganizationCtmAccount.is_default.is_(True),
+        )
+        .first()
+    )
+
+
+def _coerce_account_id(ctm_account_id: Optional[str]) -> Optional[int]:
+    """The account PK is an integer; the API passes it as a string. Coerce, or
+    404 on a non-numeric value."""
+    if ctm_account_id is None or ctm_account_id == "":
+        return None
+    try:
+        return int(ctm_account_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=404, detail="CTM account not found")
+
+
+def _resolve_account_filter(
+    db: Session, ctm_account_id: Optional[str]
+) -> Optional[OrganizationCtmAccount]:
+    """
+    Resolve the CTM account a list endpoint should scope to.
+
+    Given an explicit id, return that account (404 if not found). Otherwise
+    return the org's default account. Returns None only if no default row exists
+    yet (pre-migration / fresh env) — callers treat None as "default account,
+    unscoped" to preserve legacy behavior.
+    """
+    int_id = _coerce_account_id(ctm_account_id)
+    if int_id is not None:
+        row = (
+            db.query(OrganizationCtmAccount)
+            .filter(
+                OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID,
+                OrganizationCtmAccount.id == int_id,
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="CTM account not found")
+        return row
+    return _get_default_ctm_account(db)
+
+
+def _account_reactor_count(db: Session, account_id: int) -> int:
+    from sqlalchemy import func
+    return int(
+        db.query(func.count(CtmFormReactor.id))
+        .filter(CtmFormReactor.organization_ctm_account_id == account_id)
+        .scalar()
+        or 0
+    )
+
+
+def _serialize_account(db: Session, account: OrganizationCtmAccount) -> OrgCtmAccountOut:
+    return OrgCtmAccountOut(
+        id=str(account.id),
+        ctm_account_id=account.ctm_account_id,
+        name=account.account_name,
+        is_default=bool(account.is_default),
+        is_active=bool(account.is_active),
+        has_custom_credentials=bool(account.encrypted_access_key),
+        selected_ctm_reactor_ids=account.selected_ctm_reactor_ids,
+        last_sync_at=account.last_sync_at,
+        reactor_count=_account_reactor_count(db, account.id),
+    )
+
+
 def _page_token_for_form(db: Session, form: MetaLeadForm) -> Optional[str]:
     if form.page_id_ref:
         page = db.query(OrganizationMetaPage).filter(OrganizationMetaPage.id == form.page_id_ref).first()
@@ -226,17 +371,51 @@ def _page_token_for_form(db: Session, form: MetaLeadForm) -> Optional[str]:
 
 @router.get("/", response_model=List[MetaFormOut])
 async def list_meta_forms(
+    ctm_account_id: Optional[str] = Query(default=None),
+    all_accounts: bool = Query(default=False, alias="all"),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
-    """List every Meta lead form known for the ClearPath org."""
+    """
+    List Meta lead forms for the ClearPath org.
+
+    Scoped to a CTM account: forms inherit their account through the linked
+    reactor. The default-account view also includes unlinked forms (forms with
+    no reactor yet belong to no account). When ctm_account_id is omitted, the
+    default account is used.
+
+    Pass ``all=true`` to return EVERY form for the org regardless of CTM
+    account. Meta forms are org-wide — they aren't owned by a CTM account; the
+    account scoping above is only a per-account *view*. The "Add forms to
+    reactor" picker needs the full pool so any form can be assigned to a reactor
+    on a newly-connected (non-default) account, so it passes all=true.
+    """
     org_id = CLEARPATH_ORG_ID
-    forms = (
-        db.query(MetaLeadForm)
-        .filter(MetaLeadForm.organization_id == org_id)
-        .order_by(MetaLeadForm.last_seen_at.desc())
-        .all()
-    )
+    account = None if all_accounts else _resolve_account_filter(db, ctm_account_id)
+
+    query = db.query(MetaLeadForm).filter(MetaLeadForm.organization_id == org_id)
+    if account is not None:
+        # reactor ids belonging to this account. Querying a single column
+        # yields 1-tuples of the id VALUE — unpack the value directly (do NOT
+        # treat it as an ORM object with a .id attribute).
+        account_reactor_ids = [
+            rid
+            for (rid,) in db.query(CtmFormReactor.id)
+            .filter(CtmFormReactor.organization_ctm_account_id == account.id)
+            .all()
+        ]
+        if account.is_default:
+            # default view: forms linked to a default-account reactor OR unlinked
+            cond = MetaLeadForm.ctm_form_reactor_id.is_(None)
+            if account_reactor_ids:
+                cond = cond | MetaLeadForm.ctm_form_reactor_id.in_(account_reactor_ids)
+            query = query.filter(cond)
+        else:
+            if not account_reactor_ids:
+                return []
+            query = query.filter(MetaLeadForm.ctm_form_reactor_id.in_(account_reactor_ids))
+
+    forms = query.order_by(MetaLeadForm.last_seen_at.desc()).all()
 
     page_names: Dict[str, str] = {}
     if forms:
@@ -497,16 +676,22 @@ def _serialize_reactor(reactor: CtmFormReactor, linked_count: int) -> CtmReactor
 
 @router.get("/ctm-reactors", response_model=List[CtmReactorOut])
 async def list_ctm_reactors(
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
-    """List every cached CTM FormReactor for the ClearPath org."""
-    reactors = (
-        db.query(CtmFormReactor)
-        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
-        .order_by(CtmFormReactor.is_active.desc(), CtmFormReactor.name)
-        .all()
+    """List cached CTM FormReactors for one CTM account (default if omitted)."""
+    account = _resolve_account_filter(db, ctm_account_id)
+    reactor_q = db.query(CtmFormReactor).filter(
+        CtmFormReactor.organization_id == CLEARPATH_ORG_ID
     )
+    if account is not None:
+        reactor_q = reactor_q.filter(
+            CtmFormReactor.organization_ctm_account_id == account.id
+        )
+    reactors = reactor_q.order_by(
+        CtmFormReactor.is_active.desc(), CtmFormReactor.name
+    ).all()
 
     # One query for all linked form counts, grouped by reactor id
     from sqlalchemy import func
@@ -598,11 +783,324 @@ async def update_ctm_reactor(
 
 @router.post("/ctm-reactors/refresh", response_model=RefreshResponse)
 async def refresh_ctm_reactors(
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
 ):
-    """Enqueue a CTM FormReactor sync for the ClearPath org."""
-    async_result = sync_ctm_form_reactors.delay(organization_id=CLEARPATH_ORG_ID)
+    """
+    Enqueue a CTM FormReactor sync. With ctm_account_id, syncs just that
+    account; otherwise syncs every active CTM account for the org.
+    """
+    async_result = sync_ctm_form_reactors.delay(
+        organization_id=CLEARPATH_ORG_ID,
+        ctm_account_id=ctm_account_id,
+    )
     return RefreshResponse(queued=True, task_id=getattr(async_result, "id", None))
+
+
+# =============================================================================
+# CTM account connections (multi-account support)
+# =============================================================================
+
+
+def _transient_credentials(ctm_account_id: str, access_key: str, secret_key: str) -> CtmCredentials:
+    """Build CtmCredentials from raw keys (connect/validate flow, not persisted)."""
+    import base64 as _b64
+
+    token = _b64.b64encode(f"{access_key}:{secret_key}".encode()).decode()
+    return CtmCredentials(account_id=ctm_account_id, auth_token=token)
+
+
+@router.get("/ctm-accounts", response_model=List[OrgCtmAccountOut])
+async def list_ctm_accounts(
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """List connected CTM accounts for the org (default pinned first)."""
+    accounts = (
+        db.query(OrganizationCtmAccount)
+        .filter(OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID)
+        .order_by(OrganizationCtmAccount.is_default.desc(), OrganizationCtmAccount.account_name)
+        .all()
+    )
+    return [_serialize_account(db, a) for a in accounts]
+
+
+@router.post("/ctm-accounts/validate", response_model=CtmAccountValidateResponse)
+async def validate_ctm_account(
+    payload: CtmAccountValidateRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+):
+    """
+    Validate CTM keys and return the account's form reactors so the user can
+    pick which to sync. The account id is DERIVED from the keys (via CTM's
+    /accounts.json) — the user never types it. Persists nothing. 400 if the
+    keys are invalid.
+
+    If the keys can access more than one CTM account, returns the list under
+    `accounts` with no reactors so the caller can disambiguate.
+    """
+    ok, accounts = await discover_ctm_accounts(payload.access_key, payload.secret_key)
+    if not ok or not accounts:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not connect to CTM with those keys. Check the access key and secret key.",
+        )
+
+    discovered = [
+        DiscoveredCtmAccount(ctm_account_id=a["id"], name=a.get("name")) for a in accounts
+    ]
+
+    # If the keys span multiple accounts, let the caller pick one first.
+    if len(accounts) > 1:
+        return CtmAccountValidateResponse(valid=True, accounts=discovered, reactors=[])
+
+    account_id = accounts[0]["id"]
+    creds = _transient_credentials(account_id, payload.access_key, payload.secret_key)
+    valid, raw_reactors = await validate_and_list_reactors(creds)
+    if not valid:
+        raise HTTPException(
+            status_code=400,
+            detail="Keys validated but the account's form reactors could not be loaded.",
+        )
+
+    reactors: List[CtmAccountReactor] = []
+    for raw in raw_reactors:
+        normalized = _normalize_reactor(raw)
+        if not normalized:
+            continue
+        reactors.append(
+            CtmAccountReactor(
+                ctm_reactor_id=normalized["ctm_reactor_id"],
+                name=normalized.get("name"),
+                tracking_source=normalized.get("tracking_source"),
+                receiver_url=normalized.get("receiver_url"),
+            )
+        )
+    return CtmAccountValidateResponse(
+        valid=True,
+        ctm_account_id=account_id,
+        accounts=discovered,
+        reactors=reactors,
+    )
+
+
+@router.post("/ctm-accounts", response_model=OrgCtmAccountOut)
+async def create_ctm_account(
+    payload: CtmAccountCreateRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Connect a new CTM account: derive the account id from the keys (or use the
+    one the caller chose when the keys span multiple accounts), re-validate,
+    store the keys encrypted, persist the selected reactor subset, and create
+    rows for the selected reactors under the new account.
+    """
+    # Derive the account id from the keys. The user doesn't type it.
+    ok, accounts = await discover_ctm_accounts(payload.access_key, payload.secret_key)
+    if not ok or not accounts:
+        raise HTTPException(status_code=400, detail="Invalid CTM credentials")
+
+    account_ids = {a["id"] for a in accounts}
+    if payload.ctm_account_id:
+        # Caller disambiguated a multi-account key set.
+        if payload.ctm_account_id not in account_ids:
+            raise HTTPException(status_code=400, detail="Those keys cannot access that CTM account")
+        ctm_account_id = payload.ctm_account_id
+    elif len(accounts) == 1:
+        ctm_account_id = accounts[0]["id"]
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="These keys access multiple CTM accounts — specify which one to connect.",
+        )
+
+    discovered_name = next((a.get("name") for a in accounts if a["id"] == ctm_account_id), None)
+
+    # Reject duplicate account id for the org.
+    existing = (
+        db.query(OrganizationCtmAccount)
+        .filter(
+            OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID,
+            OrganizationCtmAccount.ctm_account_id == ctm_account_id,
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="That CTM account is already connected")
+
+    creds = _transient_credentials(
+        ctm_account_id, payload.access_key, payload.secret_key
+    )
+    valid, raw_reactors = await validate_and_list_reactors(creds)
+    if not valid:
+        raise HTTPException(status_code=400, detail="Invalid CTM credentials")
+
+    now = datetime.utcnow()
+    account = OrganizationCtmAccount(
+        organization_id=CLEARPATH_ORG_ID,
+        ctm_account_id=ctm_account_id,
+        account_name=payload.name or discovered_name or f"CTM {ctm_account_id}",
+        encrypted_access_key=encrypt_token(payload.access_key),
+        encrypted_secret_key=encrypt_token(payload.secret_key),
+        selected_ctm_reactor_ids=list(payload.selected_ctm_reactor_ids),
+        is_default=False,
+        # sync_enabled=False so CPTS's CTM dispatchers do NOT pull call data for
+        # this account — it exists here only for Meta→CTM lead forwarding.
+        # status='active' keeps it active for OUR feature (see is_active).
+        sync_enabled=False,
+        status="active",
+    )
+    db.add(account)
+    db.flush()  # assign account.id for the reactor rows
+
+    # Create rows for the selected reactors using the freshly fetched data.
+    selected = set(payload.selected_ctm_reactor_ids)
+    for raw in raw_reactors:
+        normalized = _normalize_reactor(raw)
+        if not normalized or normalized["ctm_reactor_id"] not in selected:
+            continue
+        _upsert_reactor(
+            db, CLEARPATH_ORG_ID, account.id, normalized, create_if_missing=True
+        )
+
+    account.last_sync_at = now
+    db.commit()
+    db.refresh(account)
+
+    logger.info(
+        f"[meta-forms] user={current_user.id} connected ctm_account={account.id} "
+        f"ctm_account_id={account.ctm_account_id} reactors={len(selected)}"
+    )
+    return _serialize_account(db, account)
+
+
+@router.patch("/ctm-accounts/{account_id}/reactors", response_model=OrgCtmAccountOut)
+async def update_ctm_account_reactors(
+    account_id: str,
+    payload: CtmAccountReactorsUpdate,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Change which reactors are synced for a connected account. Re-fetches live
+    reactors so newly-selected ones get a row; deselected reactors are
+    deactivated (rows kept so linked forms don't lose their FK).
+    """
+    account = (
+        db.query(OrganizationCtmAccount)
+        .filter(
+            OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID,
+            OrganizationCtmAccount.id == _coerce_account_id(account_id),
+        )
+        .first()
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="CTM account not found")
+    if account.is_default:
+        raise HTTPException(
+            status_code=400,
+            detail="The default account syncs all reactors and cannot have a selection.",
+        )
+
+    selected = set(payload.selected_ctm_reactor_ids)
+    creds = resolve_ctm_credentials(account)
+    if not creds:
+        raise HTTPException(status_code=400, detail="Account credentials are unavailable")
+
+    valid, raw_reactors = await validate_and_list_reactors(creds)
+    if not valid:
+        raise HTTPException(status_code=400, detail="Could not reach CTM for this account")
+
+    # Create/refresh rows for newly selected reactors.
+    for raw in raw_reactors:
+        normalized = _normalize_reactor(raw)
+        if not normalized or normalized["ctm_reactor_id"] not in selected:
+            continue
+        _upsert_reactor(
+            db, CLEARPATH_ORG_ID, account.id, normalized, create_if_missing=True
+        )
+
+    # Deactivate rows for reactors no longer selected.
+    now = datetime.utcnow()
+    existing_rows = (
+        db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_ctm_account_id == account.id)
+        .all()
+    )
+    for row in existing_rows:
+        active = row.ctm_reactor_id in selected
+        if row.is_active != active:
+            row.is_active = active
+            row.updated_at = now
+
+    account.selected_ctm_reactor_ids = list(selected)
+    account.last_sync_at = now
+    db.commit()
+    db.refresh(account)
+    return _serialize_account(db, account)
+
+
+@router.delete("/ctm-accounts/{account_id}", response_model=CtmAccountDeleteResponse)
+async def delete_ctm_account(
+    account_id: str,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Disconnect a CTM account. Refuses the default account. The account's reactor
+    rows CASCADE-delete; Meta forms linked to those reactors have their
+    ctm_form_reactor_id set to NULL (existing FK ondelete) and forwarding
+    disabled so they don't keep posting to a stale URL.
+    """
+    account = (
+        db.query(OrganizationCtmAccount)
+        .filter(
+            OrganizationCtmAccount.organization_id == CLEARPATH_ORG_ID,
+            OrganizationCtmAccount.id == _coerce_account_id(account_id),
+        )
+        .first()
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="CTM account not found")
+    if account.is_default:
+        raise HTTPException(status_code=400, detail="The default CTM account cannot be disconnected")
+
+    # Forms linked to this account's reactors — disable forwarding before the
+    # FK gets nulled, so a stale receiver_url doesn't keep being used.
+    # Single-column query yields 1-tuples of the id value.
+    reactor_ids = [
+        rid
+        for (rid,) in db.query(CtmFormReactor.id)
+        .filter(CtmFormReactor.organization_ctm_account_id == account.id)
+        .all()
+    ]
+    affected = 0
+    if reactor_ids:
+        linked_forms = (
+            db.query(MetaLeadForm)
+            .filter(
+                MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+                MetaLeadForm.ctm_form_reactor_id.in_(reactor_ids),
+            )
+            .all()
+        )
+        now = datetime.utcnow()
+        for form in linked_forms:
+            form.ctm_form_reactor_id = None
+            form.ctm_receiver_url = None
+            form.forwarding_enabled = False
+            form.updated_at = now
+            affected += 1
+
+    db.delete(account)  # CASCADE removes its ctm_form_reactors rows
+    db.commit()
+
+    logger.info(
+        f"[meta-forms] user={current_user.id} disconnected ctm_account={account_id} "
+        f"affected_forms={affected}"
+    )
+    return CtmAccountDeleteResponse(deleted=True, affected_forms=affected)
 
 
 # =============================================================================
@@ -1074,17 +1572,46 @@ async def manual_sync_form(
 
 @router.get("/monitoring/overview", response_model=MonitoringOverview)
 async def get_monitoring_overview(
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
-    """System-wide CTM forwarding health snapshot, grouped by FormReactor."""
+    """
+    CTM forwarding health snapshot grouped by FormReactor, scoped to one CTM
+    account (default if omitted). Reactors are filtered to the account; forms
+    are those linked to those reactors, plus unlinked forms in the default view.
+    """
     from sqlalchemy import func as sa_func
 
-    forms = (
-        db.query(MetaLeadForm)
-        .filter(MetaLeadForm.organization_id == CLEARPATH_ORG_ID)
-        .all()
+    account = _resolve_account_filter(db, ctm_account_id)
+
+    reactor_q = db.query(CtmFormReactor).filter(
+        CtmFormReactor.organization_id == CLEARPATH_ORG_ID
     )
+    if account is not None:
+        reactor_q = reactor_q.filter(
+            CtmFormReactor.organization_ctm_account_id == account.id
+        )
+    reactors = reactor_q.all()
+    reactor_by_id: Dict[str, CtmFormReactor] = {r.id: r for r in reactors}
+
+    forms_q = db.query(MetaLeadForm).filter(
+        MetaLeadForm.organization_id == CLEARPATH_ORG_ID
+    )
+    if account is not None:
+        account_reactor_ids = list(reactor_by_id.keys())
+        if account.is_default:
+            cond = MetaLeadForm.ctm_form_reactor_id.is_(None)
+            if account_reactor_ids:
+                cond = cond | MetaLeadForm.ctm_form_reactor_id.in_(account_reactor_ids)
+            forms_q = forms_q.filter(cond)
+        elif account_reactor_ids:
+            forms_q = forms_q.filter(
+                MetaLeadForm.ctm_form_reactor_id.in_(account_reactor_ids)
+            )
+        else:
+            forms_q = forms_q.filter(sa_func.coalesce(MetaLeadForm.id, "") == "__none__")
+    forms = forms_q.all()
 
     page_names: Dict[str, str] = {}
     if forms:
@@ -1099,13 +1626,6 @@ async def get_monitoring_overview(
                 .all()
             )
             page_names = {p.page_id: (p.page_name or "") for p in pages}
-
-    reactors = (
-        db.query(CtmFormReactor)
-        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
-        .all()
-    )
-    reactor_by_id: Dict[str, CtmFormReactor] = {r.id: r for r in reactors}
 
     cutoff_24h = datetime.utcnow() - timedelta(hours=24)
 
@@ -1468,6 +1988,7 @@ def _activity_timestamp(activity: Dict[str, Any]) -> Optional[datetime]:
 @router.post("/leads/check-ctm-presence", response_model=CheckCtmPresenceResponse)
 async def check_ctm_presence(
     payload: CheckCtmPresenceRequest,
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
@@ -1485,6 +2006,9 @@ async def check_ctm_presence(
 
     Cached in Redis by (phone, source_id) for 5 minutes to bound CTM spend.
     """
+    account = _resolve_account_filter(db, ctm_account_id)
+    ctm_creds = resolve_ctm_credentials(account)
+
     leads = (
         db.query(PowerDialerLead)
         .filter(
@@ -1568,7 +2092,7 @@ async def check_ctm_presence(
     phones_to_fetch = list({p for (p, _s) in pairs_to_fetch})
     activities_by_phone: Dict[str, List[Dict[str, Any]]] = {}
     for phone in phones_to_fetch:
-        activities_by_phone[phone] = await search_calls_by_phone(phone)
+        activities_by_phone[phone] = await search_calls_by_phone(phone, ctm_creds)
 
     for pair in pairs_to_fetch:
         phone, expected_source_id = pair
@@ -1636,11 +2160,14 @@ class CtmTrackingSourceOut(BaseModel):
     response_model=List[CtmTrackingSourceOut],
 )
 async def list_tracking_sources(
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
 ):
-    """Return all CTM tracking sources for the picker. Cached short-term in
-    a private dict to avoid re-hitting CTM for every modal open."""
-    sources = await list_ctm_tracking_sources()
+    """Return all CTM tracking sources for the picker (scoped to one account)."""
+    account = _resolve_account_filter(db, ctm_account_id)
+    creds = resolve_ctm_credentials(account)
+    sources = await list_ctm_tracking_sources(creds)
     out: List[CtmTrackingSourceOut] = []
     for s in sources:
         sid = s.get("id")
@@ -1687,6 +2214,7 @@ def _normalize_source_name(name: str) -> str:
 )
 async def backfill_tracking_sources(
     overwrite: bool = False,
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
@@ -1703,8 +2231,12 @@ async def backfill_tracking_sources(
     `overwrite=true` re-links already-linked reactors. Default false: existing
     links are preserved so a one-off CTM-side rename doesn't blow away a
     correct manual link.
+
+    Scoped to one CTM account (default if omitted).
     """
-    sources = await list_ctm_tracking_sources()
+    account = _resolve_account_filter(db, ctm_account_id)
+    creds = resolve_ctm_credentials(account)
+    sources = await list_ctm_tracking_sources(creds)
 
     # Build name -> source lookup. Prefer exact-name match; keep a normalized
     # index as fallback.
@@ -1717,11 +2249,14 @@ async def backfill_tracking_sources(
         by_exact.setdefault(name.strip(), s)
         by_normalized.setdefault(_normalize_source_name(name), s)
 
-    reactors = (
-        db.query(CtmFormReactor)
-        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
-        .all()
+    reactor_q = db.query(CtmFormReactor).filter(
+        CtmFormReactor.organization_id == CLEARPATH_ORG_ID
     )
+    if account is not None:
+        reactor_q = reactor_q.filter(
+            CtmFormReactor.organization_ctm_account_id == account.id
+        )
+    reactors = reactor_q.all()
 
     rows: List[TrackingSourceLinkRow] = []
     linked = 0
@@ -1830,6 +2365,7 @@ async def auto_discover_tracking_sources(
     apply: bool = True,
     overwrite: bool = False,
     max_leads_per_reactor: int = 5,
+    ctm_account_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
@@ -1844,12 +2380,21 @@ async def auto_discover_tracking_sources(
     (same reactor → multiple source_ids = conflict, we won't guess).
 
     Designed to be idempotent: re-runnable, only touches reactors that need it.
+
+    Scoped to one CTM account (default if omitted) — CTM lookups use that
+    account's credentials.
     """
-    reactors = (
-        db.query(CtmFormReactor)
-        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
-        .all()
+    account = _resolve_account_filter(db, ctm_account_id)
+    ctm_creds = resolve_ctm_credentials(account)
+
+    reactor_q = db.query(CtmFormReactor).filter(
+        CtmFormReactor.organization_id == CLEARPATH_ORG_ID
     )
+    if account is not None:
+        reactor_q = reactor_q.filter(
+            CtmFormReactor.organization_ctm_account_id == account.id
+        )
+    reactors = reactor_q.all()
 
     # Pre-index forms by reactor_id so we can locate sample leads cheaply.
     forms_by_reactor: Dict[str, List[str]] = {}
@@ -1933,7 +2478,7 @@ async def auto_discover_tracking_sources(
             if not phone:
                 continue
             try:
-                activities = await search_calls_by_phone(phone)
+                activities = await search_calls_by_phone(phone, ctm_creds)
             except Exception as e:
                 logger.warning(f"[auto-discover] CTM lookup failed for lead={lead.id}: {e}")
                 continue

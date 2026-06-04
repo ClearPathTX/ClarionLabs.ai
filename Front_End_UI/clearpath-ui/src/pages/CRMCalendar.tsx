@@ -219,7 +219,12 @@ export const CRMCalendar = () => {
                       return (
                         <li
                           key={t.id}
-                          onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                          // Deep-link to the Tasks tab on the prospect detail
+                          // page. LeadDetailSalesforce reads ?tab= on mount
+                          // (Bundle 6.18) and switches tabs accordingly, so
+                          // the user lands on the task list instead of the
+                          // default Details tab. Addresses QA report 3.13.
+                          onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}?tab=tasks`) : undefined}
                           className={`px-3 py-2.5 rounded-lg border text-xs ${
                             t.status === 'done'
                               ? 'border-(--ok-line) bg-(--ok-soft)'

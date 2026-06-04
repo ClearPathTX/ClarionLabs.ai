@@ -87,7 +87,7 @@ router.include_router(audit_history_router, dependencies=_no_biller)
 router.include_router(picklists_router, dependencies=_no_biller)
 router.include_router(lead_files_router, dependencies=_no_biller)
 router.include_router(workflows_router, dependencies=_no_biller)
-router.include_router(ctm_lead_sync_router, dependencies=_no_biller)
+router.include_router(ctm_lead_sync_router)  # webhook — authenticates via verify_ctm_webhook_hmac, must NOT be wrapped in _no_biller (which requires user JWT)
 router.include_router(team_groups_router, dependencies=_no_biller)
 router.include_router(pre_screen_router, dependencies=_no_biller)
 router.include_router(prospects_router, dependencies=_no_biller)
@@ -96,6 +96,237 @@ router.include_router(followers_router, dependencies=_no_biller)
 router.include_router(lead_messenger_router, dependencies=_no_biller)
 router.include_router(my_facilities_router, dependencies=_no_biller)
 router.include_router(settings_router, dependencies=_no_biller)
+
+
+# ── Home bundle endpoint (perf Win 4) ───────────────────────────────
+# Collapse the 8 parallel API calls CRM Home's first useEffect fires
+# (analytics x2, my-tasks, task-stats, contact-stats, my-leads, conversion
+# timeseries, opportunities-by-stage) into a single round trip. Browsers
+# cap at 6 concurrent connections per host, so the original waterfall
+# took 2 waves + per-request HTTPS overhead even when each query was
+# fast. The bundle saves ~250-500ms of fixed cost regardless of caching.
+#
+# Implementation note: each sub-call runs against the same DB session and
+# each individual failure is caught + returned as None so a problem in
+# one widget doesn't blow up the whole CRM Home render. The wrapped
+# Pydantic models are serialized via .model_dump() so the response is a
+# plain dict the frontend already knows how to consume.
+
+@router.get("/home/bundle")
+async def get_crm_home_bundle(
+    quarter_start: Optional[str] = None,
+    today: Optional[str] = None,
+    spark_from: Optional[str] = None,
+    spark_interval: str = "day",
+    my_tasks_page_size: int = 200,
+    my_leads_page_size: int = 50,
+    user=Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Aggregate the 8 mount-time fetches CRM Home needs into one response.
+
+    Query params let the caller pass through date windows that previously
+    each sub-endpoint took as its own params. All are optional with safe
+    defaults; the frontend passes them so the server uses the rep's
+    timezone-aware quarter / day calculations.
+
+    The handler tolerates per-widget failures — every sub-result is
+    wrapped in try/except and returned as `None` if the call errored,
+    matching the `.catch(() => null)` shape of the original frontend
+    waterfall.
+    """
+    from datetime import datetime as _dt, date as _date, timedelta as _td
+
+    org_id = get_org_id_for_user(user, db)
+    today_d: Optional[_date] = None
+    quarter_d: Optional[_date] = None
+    spark_d: Optional[_date] = None
+    try:
+        today_d = _dt.fromisoformat(today).date() if today else _dt.utcnow().date()
+        quarter_d = _dt.fromisoformat(quarter_start).date() if quarter_start else None
+        spark_d = _dt.fromisoformat(spark_from).date() if spark_from else (today_d - _td(days=7))
+    except Exception:
+        # Bad date strings — fall back to defaults. The widgets that depend
+        # on them just won't see a date filter; analytics returns its
+        # all-time numbers in that case.
+        today_d = _dt.utcnow().date()
+        spark_d = today_d - _td(days=7)
+        quarter_d = None
+
+    out: dict = {}
+
+    # ── 1. Overall analytics (all-time)
+    out["analytics_overall"] = await _safe_bundle_call(
+        "analytics_overall",
+        lambda: _bundle_get_analytics(db, user, date_from=None, date_to=None),
+    )
+
+    # ── 2. Quarter-to-date analytics
+    if quarter_d:
+        out["analytics_quarter"] = await _safe_bundle_call(
+            "analytics_quarter",
+            lambda: _bundle_get_analytics(
+                db, user,
+                date_from=_dt.combine(quarter_d, _dt.min.time()),
+                date_to=_dt.combine(today_d, _dt.max.time()),
+            ),
+        )
+    else:
+        out["analytics_quarter"] = None
+
+    # ── 3. My tasks (200)
+    out["my_tasks"] = await _safe_bundle_call(
+        "my_tasks",
+        lambda: _bundle_get_my_tasks(db, user, page_size=my_tasks_page_size),
+    )
+
+    # ── 4. Task stats
+    out["task_stats"] = await _safe_bundle_call(
+        "task_stats",
+        lambda: _bundle_get_task_stats(db, user, org_id),
+    )
+
+    # ── 5. Contact stats
+    out["contact_stats"] = await _safe_bundle_call(
+        "contact_stats",
+        lambda: _bundle_get_contact_stats(db, user, org_id),
+    )
+
+    # ── 6. My leads (50)
+    out["my_leads"] = await _safe_bundle_call(
+        "my_leads",
+        lambda: _bundle_get_my_leads(db, user, page_size=my_leads_page_size),
+    )
+
+    # ── 7. Conversion timeseries (7d sparkline)
+    out["conversion_spark7"] = await _safe_bundle_call(
+        "conversion_spark7",
+        lambda: _bundle_get_conversion_ts(
+            db, user,
+            date_from=_dt.combine(spark_d, _dt.min.time()) if spark_d else None,
+            date_to=_dt.combine(today_d, _dt.max.time()) if today_d else None,
+            interval=spark_interval,
+        ),
+    )
+
+    # ── 8. Opportunities by stage
+    out["opps_by_stage"] = await _safe_bundle_call(
+        "opps_by_stage",
+        lambda: _bundle_get_opps_by_stage(db, user),
+    )
+
+    return out
+
+
+async def _safe_bundle_call(name: str, coro_factory):
+    """Run a sub-call, swallow + log any error, return None on failure.
+
+    The factory pattern (callable that returns a coroutine) lets us
+    catch errors raised even before the coroutine begins executing.
+    """
+    try:
+        return await coro_factory()
+    except Exception as exc:
+        # Don't log at error level — many sub-calls legitimately return
+        # nothing for orgs that don't have data yet, and we don't want
+        # to spam CloudWatch with non-actionable warnings.
+        from loguru import logger as _log
+        _log.debug(f"[crm_home_bundle] sub-call '{name}' failed: {exc}")
+        return None
+
+
+# Per-widget composition helpers. Each calls the actual handler function
+# with stub Request/auth objects so the existing logic + caching paths
+# fire just as if the frontend had called each endpoint directly.
+async def _bundle_get_analytics(db, user, date_from, date_to):
+    from app.routes.crm.analytics import get_crm_analytics
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.client = MagicMock(host="bundle")
+    result = await get_crm_analytics(
+        request=req,
+        date_from=date_from,
+        date_to=date_to,
+        app_db=db,
+        db=db,
+        user=user,
+    )
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+async def _bundle_get_my_tasks(db, user, page_size):
+    from app.routes.crm.tasks import get_my_tasks
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.client = MagicMock(host="bundle")
+    result = await get_my_tasks(
+        request=req,
+        status=None,
+        bucket=None,
+        include_done=False,
+        overdue_only=False,
+        page=1,
+        page_size=page_size,
+        app_db=db,
+        db=db,
+        user=user,
+    )
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+async def _bundle_get_task_stats(db, user, org_id):
+    from app.routes.crm.tasks import get_task_stats
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.client = MagicMock(host="bundle")
+    result = await get_task_stats(request=req, app_db=db, db=db, user=user)
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+async def _bundle_get_contact_stats(db, user, org_id):
+    from app.routes.crm.contacts import get_contact_stats
+    result = await get_contact_stats(app_db=db, db=db, user=user)
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+async def _bundle_get_my_leads(db, user, page_size):
+    from app.routes.crm.leads import get_my_leads
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.client = MagicMock(host="bundle")
+    # get_my_leads has many optional filter params; pass page_size and
+    # accept its defaults for everything else.
+    return await get_my_leads(
+        request=req,
+        page=1,
+        page_size=page_size,
+        owner="all",
+        created="all",
+        app_db=db,
+        db=db,
+        user=user,
+    )
+
+
+async def _bundle_get_conversion_ts(db, user, date_from, date_to, interval):
+    from app.routes.crm.analytics import get_conversion_timeseries
+    result = await get_conversion_timeseries(
+        date_from=date_from,
+        date_to=date_to,
+        interval=interval,
+        app_db=db,
+        db=db,
+        user=user,
+    )
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+async def _bundle_get_opps_by_stage(db, user):
+    from app.routes.crm.opportunities import opportunities_by_stage
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.client = MagicMock(host="bundle")
+    return await opportunities_by_stage(request=req, db=db, auth=user)
 
 
 # ── Lightweight org CRM config endpoint ─────────────────────────────
@@ -118,6 +349,10 @@ async def get_crm_config(
         "skip_prospect_stage": crm_settings.get("skip_prospect_stage", False),
         "disable_lead_delete": crm_settings.get("disable_lead_delete", False),
         "facility_contact_email": crm_settings.get("facility_contact_email", ""),
+        # Business Development inbox — emailed automatically on every
+        # Refer Out so BD can track outgoing referrals without depending
+        # on the rep to remember to cc them.
+        "business_development_email": crm_settings.get("business_development_email", ""),
         "quarterly_admit_target": crm_settings.get("quarterly_admit_target", 18),
         "user_role": role,
     }

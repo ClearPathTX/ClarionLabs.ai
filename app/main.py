@@ -148,6 +148,29 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 
+# Catch-all so unhandled exceptions return a JSONResponse INSIDE the user
+# middleware stack (CORS wraps it on the way out). Without this, Starlette's
+# ServerErrorMiddleware — which sits OUTSIDE the user stack — returns a bare
+# 500 with no Access-Control-Allow-Origin, and the browser reports a CORS
+# error that masks the real failure. CRM testers were seeing exactly this
+# on the pre-screen endpoint (issue 3.2 in the remediation plan).
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    # HTTPException flows through FastAPI's built-in handler and reaches CORS
+    # correctly on its own — don't intercept it here.
+    from fastapi import HTTPException
+    if isinstance(exc, HTTPException):
+        raise exc
+
+    logger.exception(
+        f"=== UNHANDLED EXCEPTION === {request.method} {request.url.path}"
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
+
+
 # Include routers
 app.include_router(auth_api.router)  # Authentication (public routes)
 app.include_router(ml_api.router)
@@ -269,6 +292,18 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
     app.include_router(internal_metrics_api.router)
     from app.routes import prometheus_metrics_api
     app.include_router(prometheus_metrics_api.router)
+
+
+@app.on_event("startup")
+async def startup_salesforce_writeback_listeners():
+    """Attach SQLAlchemy event listeners that enqueue CRM→SF writeback
+    tasks on CRMEnhancement updates. See app/models/sqlalchemy_models_events.py
+    for the listener implementations and the conflict-loop guard."""
+    try:
+        from app.models.sqlalchemy_models_events import attach_listeners
+        attach_listeners()
+    except Exception as e:
+        logger.warning(f"[STARTUP] SF writeback listener attach failed (non-fatal): {e}")
 
 
 @app.on_event("startup")

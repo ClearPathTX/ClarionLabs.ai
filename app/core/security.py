@@ -331,28 +331,39 @@ async def get_current_user(
     user.last_login = datetime.utcnow()
     db.commit()
 
-    # Sliding-window renewal for SaaS tokens. Only flagged AFTER all auth
-    # checks pass (revocation, tokens_invalidated_at, is_active), so a
-    # compromised or logged-out token cannot be swapped for a fresh one.
-    # Enforces an absolute session cap via the auth_time claim.
-    if payload.get("type") == "saas_access":
-        _maybe_flag_saas_renewal(request, payload, user)
+    # Sliding-window renewal. Only flagged AFTER all auth checks pass
+    # (revocation, tokens_invalidated_at, is_active), so a compromised or
+    # logged-out token cannot be swapped for a fresh one. Enforces an
+    # absolute session cap via the auth_time claim. Applies to both SaaS
+    # tokens and internal CRM tokens — internal tokens previously had no
+    # refresh path, which caused the cascading "Could not validate
+    # credentials" failures after the 2h TTL elapsed mid-session.
+    _maybe_flag_renewal(request, payload, user)
 
     logger.debug(f"Authentication successful for user ID: {user.id} (type: {user.user_type})")
     return user
 
 
 # Absolute session cap — sliding-window renewal cannot extend a session
-# beyond this horizon from the original login.
-_SAAS_ABSOLUTE_SESSION_SECONDS = 24 * 60 * 60  # 24 hours
+# beyond this horizon from the original login. Applies to both SaaS and
+# internal CRM tokens; the per-token lifetime differs (30m for SaaS, 2h
+# for internal) but both share the same 24h hard ceiling.
+_ABSOLUTE_SESSION_SECONDS = 24 * 60 * 60  # 24 hours
+
+# Backwards-compatible alias — referenced by older code paths.
+_SAAS_ABSOLUTE_SESSION_SECONDS = _ABSOLUTE_SESSION_SECONDS
 
 
-def _maybe_flag_saas_renewal(request: Request, payload: dict, user: User) -> None:
-    """Flag the request for sliding-window renewal if the SaaS token is past
-    50% of its lifetime and still within the absolute session cap.
+def _maybe_flag_renewal(request: Request, payload: dict, user: User) -> None:
+    """Flag the request for sliding-window renewal if the token is past 50%
+    of its lifetime and still within the absolute session cap.
 
-    The AuthStateMiddleware reads request.state.renew_saas_token after the
-    response is built and attaches X-New-Access-Token accordingly.
+    Handles both SaaS tokens (``type=saas_access``) and internal CRM tokens
+    (no ``type`` claim). The AuthStateMiddleware reads
+    ``request.state.renew_saas_token`` after the response is built and
+    attaches ``X-New-Access-Token`` accordingly. The flag name is kept for
+    backwards compatibility with the middleware contract; the value is
+    semantically "any renewable token type."
     """
     try:
         iat = payload.get("iat")
@@ -371,24 +382,81 @@ def _maybe_flag_saas_renewal(request: Request, payload: dict, user: User) -> Non
         # added fall back to iat, so legacy tokens get a single 24h window
         # from first renewal.
         auth_time = payload.get("auth_time") or iat
-        if (now_ts - auth_time) >= _SAAS_ABSOLUTE_SESSION_SECONDS:
+        if (now_ts - auth_time) >= _ABSOLUTE_SESSION_SECONDS:
             logger.info(
-                f"SaaS session cap reached for user {user.id} — no renewal"
+                f"Session cap reached for user {user.id} "
+                f"(type={payload.get('type', 'internal')}) — no renewal"
             )
             return
 
-        from app.core.saas_security import create_saas_access_token
-        new_token = create_saas_access_token(
-            user_id=payload.get("sub"),
-            email=payload.get("email", ""),
-            extra_claims={"auth_time": int(auth_time)},
-        )
+        token_type = payload.get("type")
+        if token_type == "saas_access":
+            from app.core.saas_security import create_saas_access_token
+            new_token = create_saas_access_token(
+                user_id=payload.get("sub"),
+                email=payload.get("email", ""),
+                extra_claims={"auth_time": int(auth_time)},
+            )
+        else:
+            # Internal CRM token — mint a fresh one via create_access_token.
+            #
+            # Forward every non-runtime claim from the original payload so
+            # downstream consumers see the same shape after renewal as they
+            # did before. Strip the JWT-managed lifecycle claims (exp/iat/
+            # jti) — create_access_token sets fresh ones — but keep `sub`,
+            # `email`, and anything else the issuer originally embedded.
+            # Without this, the renewed token loses `email` (set at login
+            # in auth_api.py) and any future claim a caller adds, which
+            # would silently break any code path that reads payload.email.
+            _STRIPPED = {"exp", "iat", "jti"}
+            forwarded = {k: v for k, v in payload.items() if k not in _STRIPPED}
+            forwarded["sub"] = payload.get("sub")  # belt-and-suspenders
+            forwarded["auth_time"] = int(auth_time)  # absolute session cap
+
+            # Match the original token's lifetime so a mid-session renewal
+            # doesn't silently downgrade a 7-day login token to the 2-hour
+            # ACCESS_TOKEN_EXPIRE_MINUTES default. exp/iat are already
+            # epoch-seconds in the payload; their delta is the original
+            # `expires_delta` the issuer chose.
+            try:
+                original_lifetime = int(exp) - int(payload.get("iat") or now_ts)
+                if original_lifetime > 0:
+                    expires_delta = timedelta(seconds=original_lifetime)
+                else:
+                    expires_delta = None  # fall back to module default
+            except (TypeError, ValueError):
+                expires_delta = None
+
+            new_token = create_access_token(forwarded, expires_delta=expires_delta)
+
         request.state.renew_saas_token = True
         request.state.renew_saas_new_token = new_token
-        request.state.renew_saas_expires_in = int(exp - now_ts)
+        # Report the new token's full lifetime, not leftover seconds on
+        # the old one. SaaS uses its own constant; internal uses whatever
+        # delta we just applied to the mint above (falls back to the
+        # 2-hour module default if we couldn't reconstruct it).
+        if token_type == "saas_access":
+            from app.core.saas_security import (
+                ACCESS_TOKEN_EXPIRE_MINUTES as _SAAS_TTL_MIN,
+            )
+            request.state.renew_saas_expires_in = _SAAS_TTL_MIN * 60
+        else:
+            if expires_delta is not None:
+                request.state.renew_saas_expires_in = int(
+                    expires_delta.total_seconds()
+                )
+            else:
+                request.state.renew_saas_expires_in = (
+                    ACCESS_TOKEN_EXPIRE_MINUTES * 60
+                )
     except Exception as e:
         # Never block requests because of a renewal failure.
-        logger.debug(f"SaaS renewal skipped: {e}")
+        logger.debug(f"Token renewal skipped: {e}")
+
+
+# Backwards-compatible alias for any external caller that imported the old
+# name. New code should use _maybe_flag_renewal.
+_maybe_flag_saas_renewal = _maybe_flag_renewal
 
 
 async def get_current_active_user(

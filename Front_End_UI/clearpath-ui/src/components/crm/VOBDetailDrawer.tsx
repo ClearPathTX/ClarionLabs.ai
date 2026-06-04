@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch,
+  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch, ExternalLink,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
+import { getCrmBase } from './CRMLayout'
 import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
 import { PolicyDetailsBlocks, hasPolicyData } from './PolicyDetailsSection'
 import { VOBFilesList } from './VOBFilesList'
@@ -248,6 +250,7 @@ function StediSection({ ben }: { ben: BenEligibilitySummary }) {
 export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBDetailDrawerProps) {
   const { orgCrmConfig } = useCRM()
   const isBiller = orgCrmConfig.user_role === 'biller'
+  const navigate = useNavigate()
 
   const [detail, setDetail] = useState<VOBDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -511,6 +514,20 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {detail?.lead_id && (
+              <button
+                onClick={() => {
+                  const id = detail.lead_id
+                  onClose()
+                  navigate(`${getCrmBase()}/leads/${id}`)
+                }}
+                title="Open lead"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-(--accent-soft) hover:bg-(--accent)/30 text-(--accent) border border-(--accent-line) transition-colors text-xs font-medium"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Open Lead</span>
+              </button>
+            )}
             {detail && (
               <button
                 onClick={handleDownloadPdf}

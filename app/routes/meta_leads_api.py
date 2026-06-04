@@ -50,6 +50,11 @@ _CACHE_TTL_SECONDS = 1800  # 30 minutes
 _BLOCKED_FORM_IDS: set[str] = {
     "824036880225290",      # "Home team A-copy" on Flagler Health & Wellness page
     "26604675215866121",    # "Home team A-copy-copy" on Flagler Health & Wellness page
+    # FHW CALL CENTER forms — these leads must never enter the power dialer
+    # (Flagler call-center forms; handled outside the dialer). Blocked at the
+    # sync + backfill chokepoints so no PowerDialerLead is ever created.
+    "1708414197274869",     # "4.22.26 | 11QCL | PQ | W/MP | FHW CALL CENTER"
+    "1780203946665096",     # "4.22.26 | 11QCL | PQ | No MP | FHW CALL CENTER"
 }
 
 
@@ -498,10 +503,7 @@ async def bulk_sync_all_leads(
                                       "phone_number", "phone", "city", "state", "zip",
                                       "zip_code", "country", "street_address"}
                     form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                    # Determine keep_in_dialer: False by default, True if Ambetter/Oscar insurance
                     lead_form_responses = form_responses if form_responses else None
-                    auto_queue = has_auto_queue_insurance(lead_form_responses)
 
                     # Create lead
                     from app.core.pii_encryption import compute_pii_hash
@@ -530,7 +532,7 @@ async def bulk_sync_all_leads(
                         max_attempts=5,
                         form_responses=lead_form_responses,
                         is_duplicate=False,
-                        keep_in_dialer=auto_queue,
+                        keep_in_dialer=True,
                         phone_number_hash=compute_pii_hash(phone, "phone"),
                         phone_raw_hash=compute_pii_hash(raw_phone, "phone") if raw_phone else None,
                     )

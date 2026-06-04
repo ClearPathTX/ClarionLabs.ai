@@ -12,7 +12,8 @@
  * When the user types `@`, a dropdown appears with matching users and team groups.
  * Selecting an item inserts `@Name` into the text.
  */
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { AtSign, Users, User } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { TeamMember, TeamGroup } from '../../services/crmApi'
@@ -53,12 +54,29 @@ export default function MentionAutocomplete({
   const [cursorPos, setCursorPos] = useState(0)
   const [mentionStart, setMentionStart] = useState(-1)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // Portal positioning — dropdown renders at document.body level (escapes
+  // overflow:hidden parents like modals and rounded cards), so we have to
+  // compute absolute screen coordinates from the textarea's bounding rect.
+  // Re-measured on every show because the textarea may have grown or the
+  // page may have scrolled since the previous render.
+  const [dropdownRect, setDropdownRect] = useState<{ left: number; top: number; width: number } | null>(null)
 
   // Load users and groups once
   useEffect(() => {
     crmApi.getTeamMembers().then(setUsers).catch(() => {})
     crmApi.getTeamGroups().then(setGroups).catch(() => {})
   }, [])
+
+  // Measure the textarea position when the dropdown opens. useLayoutEffect
+  // so the portal renders at the right spot on its first frame (no flash).
+  useLayoutEffect(() => {
+    if (!showDropdown || !textareaRef.current) {
+      setDropdownRect(null)
+      return
+    }
+    const r = textareaRef.current.getBoundingClientRect()
+    setDropdownRect({ left: r.left, top: r.bottom + 4, width: r.width })
+  }, [showDropdown, options.length])
 
   // Filter options based on query
   useEffect(() => {
@@ -180,8 +198,21 @@ export default function MentionAutocomplete({
         className={`w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-2 focus:ring-(--accent)/50 transition-all resize-none ${className}`}
       />
 
-      {showDropdown && options.length > 0 && (
-        <div className="absolute z-50 left-0 right-0 mt-1 max-h-64 rounded-lg border border-(--hairline-2) bg-(--surface-2)/95 shadow-xl overflow-y-auto">
+      {/* Portal-rendered so the dropdown escapes any parent overflow:hidden
+          (modal frames, rounded cards, scroll containers). Without this,
+          QA reported the dropdown getting clipped flush at the parent edge
+          and unreachable from the mouse. z-index 1000 sits above modals. */}
+      {showDropdown && options.length > 0 && dropdownRect && createPortal(
+        <div
+          className="max-h-64 rounded-lg border border-(--hairline-2) bg-(--surface-2)/95 shadow-xl overflow-y-auto"
+          style={{
+            position: 'fixed',
+            left: dropdownRect.left,
+            top: dropdownRect.top,
+            width: dropdownRect.width,
+            zIndex: 1000,
+          }}
+        >
           {options.map((opt, i) => (
             <button
               key={`${opt.type}-${opt.id}`}
@@ -214,7 +245,8 @@ export default function MentionAutocomplete({
               <AtSign className="w-3 h-3 text-(--ink-mute) shrink-0" />
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

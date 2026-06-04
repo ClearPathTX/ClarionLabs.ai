@@ -681,14 +681,16 @@ class TestPitchNotes:
 class TestProspectIntakeOrgSettings:
     """Validate that prospect intake respects org's skip_prospect_stage setting."""
 
-    def test_default_status_is_prospect(self, db_session, seed_orgs):
-        """Product default (skip_prospect_stage=False) routes new leads to 'prospect'."""
+    def test_default_status_is_new(self, db_session, seed_orgs):
+        """All intake lands at 'new' (2026-06-01). The legacy prospect-inbox
+        workflow + skip_prospect_stage branching was retired; _get_initial_status
+        now returns a flat 'new' default regardless of org setting."""
         from app.services.crm_prospect_intake import _get_initial_status
         status = _get_initial_status(db_session, ORG_A_ID)
-        assert status == "prospect"
+        assert status == "new"
 
-    def test_status_is_new_when_skip_true(self, db_session, seed_orgs):
-        """When the org opts in (skip_prospect_stage=True), bypass the Prospects inbox."""
+    def test_status_is_new_regardless_of_skip_setting(self, db_session, seed_orgs):
+        """skip_prospect_stage is no longer consulted — still 'new' either way."""
         from app.services.crm_prospect_intake import _get_initial_status
         org = db_session.query(Organization).filter(Organization.id == ORG_A_ID).first()
         org.settings = {"crm": {"skip_prospect_stage": True}}
@@ -696,11 +698,12 @@ class TestProspectIntakeOrgSettings:
         status = _get_initial_status(db_session, ORG_A_ID)
         assert status == "new"
 
-    def test_create_prospect_uses_org_setting(self, db_session, seed_orgs):
-        """Full integration: create_prospect_from_source respects skip_prospect_stage."""
+    def test_create_prospect_lands_at_new(self, db_session, seed_orgs):
+        """Full integration: create_prospect_from_source lands leads at 'new'
+        (2026-06-01 unified intake default), regardless of skip_prospect_stage
+        which is no longer consulted."""
         from app.services.crm_prospect_intake import create_prospect_from_source
 
-        # Default behavior — lead lands in the Prospects inbox.
         lead, action = create_prospect_from_source(
             db=db_session,
             org_id=ORG_A_ID,
@@ -709,10 +712,10 @@ class TestProspectIntakeOrgSettings:
             lead_source="CTM Inbound Call",
             attribution_channel="ctm",
         )
-        assert lead.status == "prospect"
+        assert lead.status == "new"
         assert action == "created"
 
-        # Opt-in path — same source, different org setting → 'new'.
+        # Same result with the (now-ignored) opt-in setting flipped.
         org = db_session.query(Organization).filter(Organization.id == ORG_A_ID).first()
         org.settings = {"crm": {"skip_prospect_stage": True}}
         db_session.commit()

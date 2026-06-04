@@ -31,6 +31,7 @@ CRM_EVENT_TYPES = [
     "vob_in_progress",
     "vob_pending_approval",
     "vob_approved",
+    "vob_expired",
     # Messaging / Chatter
     "mention",
     # Admin Alerts / Admit Process
@@ -81,6 +82,8 @@ DEFAULT_PREFS = {
     "refer_out": {"in_app": True, "email": True},
     # Admit alert — bell only; welcome letter + admin alert emails sent via templates
     "admit_alert": {"in_app": True, "email": False},
+    # VOB expired — managers-only terminal state
+    "vob_expired": {"in_app": True, "email": True},
 }
 
 
@@ -125,32 +128,56 @@ def notify_crm_event(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    *,
+    force_email: bool = False,
 ):
     """
     Send a CRM notification to a user, respecting their preferences.
 
     Creates an in-app Notification row and optionally queues an email.
+
+    force_email overrides the user's email pref. Used for manager-targeted
+    system events (VOB status changes, lead stage changes) where the recipient
+    is included by virtue of their role, not their personal opt-in.
     """
     if not target_user_id:
         return
 
     prefs = get_user_crm_pref(db, target_user_id, event_type)
+    email_enabled = prefs["email"] or force_email
 
     if prefs["in_app"]:
-        notification = Notification(
-            organization_id=org_id,
-            user_id=target_user_id,
-            title=title,
-            message=message,
-            notification_type=f"crm_{event_type}",
-            severity="info",
-            extra_data=extra_data or {},
-        )
-        db.add(notification)
-        db.flush()
-        logger.debug(f"CRM notification created: {event_type} for user {target_user_id}")
+        # Why: db.flush() inside the outer caller's transaction can blow up the
+        # WHOLE transaction if this INSERT errors (FK violation on a stale
+        # user_id, RLS rejection, etc.). The caller's try/except then catches
+        # the exception — but SQLAlchemy leaves the Session in a pending-rollback
+        # state and the next db.commit() in the route handler raises
+        # PendingRollbackError, returning a 500 OUTSIDE the FastAPI exception
+        # handler chain — which means the response misses CORS headers and the
+        # browser shows "Failed to fetch". Run the INSERT inside a SAVEPOINT so
+        # a failure here only rolls back the notification, not the caller's tx.
+        # How to apply: any in-band side-effect that calls db.add/flush from
+        # within a caller's transaction should use begin_nested() like this.
+        try:
+            with db.begin_nested():
+                notification = Notification(
+                    organization_id=org_id,
+                    user_id=target_user_id,
+                    title=title,
+                    message=message,
+                    notification_type=f"crm_{event_type}",
+                    severity="info",
+                    extra_data=extra_data or {},
+                )
+                db.add(notification)
+            logger.debug(f"CRM notification created: {event_type} for user {target_user_id}")
+        except Exception as e:
+            logger.warning(
+                f"In-app notification insert failed for user {target_user_id} "
+                f"(event={event_type}, org={org_id}): {type(e).__name__}: {e}"
+            )
 
-    if prefs["email"]:
+    if email_enabled:
         try:
             user = db.query(User).filter(User.id == target_user_id).first()
             if user and user.email:
@@ -268,12 +295,18 @@ def notify_managers(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    *,
+    force_email: bool = False,
 ):
     """
     Send a CRM notification to all admin/owner users in the organization.
 
     Used for events that require manager attention (VOB in-progress,
     pitch notes, refer-outs, etc.).
+
+    force_email=True overrides individual prefs so admins always receive an
+    email for system events they're recipients of solely because of their
+    role (e.g. VOB status changes, lead stage changes).
     """
     from app.models.sqlalchemy_models import OrganizationMember
 
@@ -292,6 +325,7 @@ def notify_managers(
             notify_crm_event(
                 db, org_id, event_type, member.user_id,
                 title=title, message=message, extra_data=extra_data,
+                force_email=force_email,
             )
 
         logger.debug(f"notify_managers: {event_type} sent to {len(members)} managers in org {org_id}")
@@ -306,6 +340,8 @@ def notify_billers(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    *,
+    force_email: bool = False,
 ):
     """
     Send a CRM notification to all biller-role users in the organization.
@@ -313,6 +349,10 @@ def notify_billers(
     Falls back to admins/owners when the org has no biller users — otherwise
     a "Send to Biller Queue" action would silently drop on the floor for orgs
     that handle VOBs in-house.
+
+    force_email propagates to both the biller recipients and the manager
+    fallback so role-driven events (e.g. VOB status changes) reliably email
+    regardless of individual prefs.
     """
     from app.models.sqlalchemy_models import OrganizationMember
 
@@ -329,13 +369,17 @@ def notify_billers(
 
         if not billers:
             # No external biller — managers handle VOBs themselves.
-            notify_managers(db, org_id, event_type, title, message, extra_data)
+            notify_managers(
+                db, org_id, event_type, title, message, extra_data,
+                force_email=force_email,
+            )
             return
 
         for member in billers:
             notify_crm_event(
                 db, org_id, event_type, member.user_id,
                 title=title, message=message, extra_data=extra_data,
+                force_email=force_email,
             )
 
         logger.debug(f"notify_billers: {event_type} sent to {len(billers)} billers in org {org_id}")

@@ -33,7 +33,7 @@ from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy import BigInteger
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 # ── PostgreSQL type compat for SQLite ─────────────────────────────────────
@@ -57,6 +57,10 @@ from app.models.sqlalchemy_models import (
     CRMEnhancement, CRMLeadNote, CRMContact, CRMAccount,
 )
 from app.core.security import create_access_token, get_password_hash, verify_ctm_webhook
+# The route now uses verify_ctm_webhook_hmac (returns org_id), not the legacy
+# verify_ctm_webhook (which returns None). Override both so the test client
+# bypasses auth regardless of which one the dependency points at.
+from app.core.security import verify_ctm_webhook_hmac
 from app.routes.crm import router as crm_router
 
 # ── Minimal FastAPI app ──────────────────────────────────────────────────
@@ -138,9 +142,18 @@ def client(db_session, seed_data):
     async def _skip_ctm_auth():
         return "test-bypass"
 
+    async def _skip_ctm_auth_hmac(request: Request):
+        # The HMAC verifier's contract is to return the resolved org_id. The
+        # bypass mirrors the prod legacy path: trust whatever org_id is on
+        # the query string, falling back to the test org. Tests that supply
+        # an arbitrary org_id (e.g. test_invalid_org_rejected) still flow
+        # through the route's own "Organization not found" check.
+        return request.query_params.get("org_id") or ORG_A_ID
+
     app.dependency_overrides[get_db] = _override
     app.dependency_overrides[get_crm_db] = _override
     app.dependency_overrides[verify_ctm_webhook] = _skip_ctm_auth
+    app.dependency_overrides[verify_ctm_webhook_hmac] = _skip_ctm_auth_hmac
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
@@ -173,16 +186,25 @@ class TestCTMLeadCreation:
         assert data["lead_id"] is not None
         assert data["disposition"] == "contacted"
 
-        # Verify lead in DB
+        # Verify lead in DB. lead_source is the human-readable origin
+        # (defaults to "CTM Inbound Call" when no tracking_number mapping is
+        # configured), while attribution_channel is the system tag ("ctm").
+        # Initial status override history (CRM_CLIENT_FEEDBACK F1):
+        #   - originally "new"
+        #   - briefly "pending_vob" (2026-05-27, misread of F1)
+        #   - corrected to "needs_followup" (2026-05-28) — Pending VOB implies
+        #     VOB submission is in flight, which is wrong for fresh untouched
+        #     intake. Needs F/U is the correct first stage.
         lead = db_session.query(CRMEnhancement).filter(
             CRMEnhancement.organization_id == ORG_A_ID,
         ).first()
         assert lead is not None
-        assert lead.lead_source == "ctm"
+        assert lead.lead_source == "CTM Inbound Call"
+        assert lead.attribution_channel == "ctm"
         assert lead.contact_phone == "+15551234567"
         assert lead.contact_name == "John Doe"
         assert lead.is_manual_entry is False
-        assert lead.status == "new"
+        assert lead.status == "needs_followup"
 
     @patch("app.routes.crm.ctm_lead_sync._get_redis_client", return_value=None)
     @patch("app.services.crm_workflow_engine.evaluate_rules")
@@ -389,3 +411,129 @@ class TestCTMWorkflowIntegration:
             json={"id": "ctm-wf2", "caller_number": "5554443322", "call_status": "answered"},
         )
         mock_rules.assert_called_once()
+
+
+class TestCTMCallNoteSymmetry:
+    """9. New-lead path stamps a `📞 CTM call received` note tagged with the
+    ctm_call_id, matching the upsert path so the activity timeline is
+    consistent and follow-up webhooks can dedupe against it.
+    """
+
+    @patch("app.routes.crm.ctm_lead_sync._get_redis_client", return_value=None)
+    @patch("app.services.crm_workflow_engine.evaluate_rules")
+    def test_create_stamps_call_note_with_call_id(self, mock_rules, mock_redis, client, db_session):
+        resp = client.post(
+            "/crm/ctm-lead-sync/webhook",
+            params={"org_id": ORG_A_ID},
+            json={
+                "id": "ctm-note-sym-001",
+                "caller_number": "5557778881",
+                "caller_name": "Jane New",
+                "call_status": "answered",
+                "duration": 120,
+            },
+        )
+        assert resp.json()["action"] == "created"
+        lead_id = resp.json()["lead_id"]
+
+        notes = db_session.query(CRMLeadNote).filter(
+            CRMLeadNote.lead_id == lead_id,
+            CRMLeadNote.note_type == "system",
+        ).all()
+        # Exactly one CTM call note on the freshly created lead.
+        call_notes = [n for n in notes if n.content.startswith("📞 CTM call received")]
+        assert len(call_notes) == 1, f"expected one CTM call note, got {len(call_notes)}: {[n.content for n in call_notes]}"
+
+        md = call_notes[0].metadata_json or {}
+        # SQLite's JSON column stores as TEXT; SQLAlchemy auto-decodes via
+        # the JSON type. The actual value may be a dict (Postgres) or a
+        # JSON-encoded string (depending on driver). Normalize.
+        if isinstance(md, str):
+            import json as _json
+            md = _json.loads(md)
+        assert md.get("ctm_call_id") == "ctm-note-sym-001"
+
+
+class TestCTMFollowUpDedup:
+    """10. Follow-up webhooks for the same ctm_call_id collapse into a single
+    timeline entry instead of creating duplicate notes (the bug: today's prod
+    data showed 3 notes per call when CTM fired in_progress → completed →
+    post_processing within seconds).
+    """
+
+    @patch("app.routes.crm.ctm_lead_sync._get_redis_client")
+    @patch("app.services.crm_workflow_engine.evaluate_rules")
+    def test_followup_updates_existing_note_no_duplicate(
+        self, mock_rules, mock_redis_factory, client, db_session
+    ):
+        # First webhook: Redis NX succeeds (returns True). Second webhook
+        # (same call_id, follow-up with completed status + transcript)
+        # finds the key (returns False) and is_followup is detected.
+        mock_redis = MagicMock()
+        mock_redis.set.side_effect = [True, False]
+        mock_redis_factory.return_value = mock_redis
+
+        from app.core.pii_encryption import compute_pii_hash
+        phone_hash = compute_pii_hash("5552223333", "phone")
+        existing = CRMEnhancement(
+            organization_id=ORG_A_ID,
+            lead_id="FU-EXISTING-001",
+            lead_source="manual",
+            status="contacted",
+            contact_phone="5552223333",
+            contact_phone_hash=phone_hash,
+            is_deleted=False,
+            lead_created_at=datetime.now(),
+            created_at=datetime.now(),
+            updated_at=datetime.now(),
+        )
+        db_session.add(existing)
+        db_session.commit()
+        existing_id = existing.id
+
+        # Webhook 1: in progress
+        resp1 = client.post(
+            "/crm/ctm-lead-sync/webhook",
+            params={"org_id": ORG_A_ID},
+            json={
+                "id": "ctm-fu-001",
+                "caller_number": "5552223333",
+                "call_status": "in progress",
+            },
+        )
+        assert resp1.json()["action"] == "updated"
+
+        # Webhook 2: same call, now completed with duration + transcript
+        # (transcript triggers is_followup=True even with Redis NX hit)
+        resp2 = client.post(
+            "/crm/ctm-lead-sync/webhook",
+            params={"org_id": ORG_A_ID},
+            json={
+                "id": "ctm-fu-001",
+                "caller_number": "5552223333",
+                "call_status": "completed",
+                "duration": 142,
+                "transcript": "Lead asked about pricing.",
+            },
+        )
+        assert resp2.json()["action"] == "updated"
+
+        # Exactly ONE call note should exist for this lead, with the latest
+        # webhook's payload (status=completed, duration=142s).
+        call_notes = (
+            db_session.query(CRMLeadNote)
+            .filter(
+                CRMLeadNote.lead_id == existing_id,
+                CRMLeadNote.note_type == "system",
+            )
+            .all()
+        )
+        call_notes = [n for n in call_notes if n.content.startswith("📞 CTM call received")]
+        assert len(call_notes) == 1, (
+            f"follow-up webhook should have updated the existing note, not created a new one. "
+            f"got {len(call_notes)} notes: {[n.content for n in call_notes]}"
+        )
+        # Content reflects the LATEST webhook (completed + duration), not the
+        # initial "in progress" event.
+        assert "completed" in call_notes[0].content
+        assert "142s" in call_notes[0].content

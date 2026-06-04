@@ -27,6 +27,8 @@ interface Props {
   onOpenLeads: (formId: string) => void
   onOpenManualSync: (formId: string) => void
   refreshSignal?: number
+  // Which connected CTM account the dashboard is scoped to (undefined = default).
+  ctmAccountId?: string
 }
 
 type HealthFilter = 'all' | FormHealth
@@ -287,7 +289,7 @@ const HEALTH_FILTERS: { id: HealthFilter; label: string }[] = [
   { id: 'inactive', label: 'Inactive' },
 ]
 
-export const MonitoringDashboard = ({ onOpenLeads, onOpenManualSync, refreshSignal }: Props) => {
+export const MonitoringDashboard = ({ onOpenLeads, onOpenManualSync, refreshSignal, ctmAccountId }: Props) => {
   const [overview, setOverview] = useState<MonitoringOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -360,7 +362,7 @@ export const MonitoringDashboard = ({ onOpenLeads, onOpenManualSync, refreshSign
     setLoading(true)
     setError(null)
     try {
-      const data = await metaFormsApi.getMonitoringOverview()
+      const data = await metaFormsApi.getMonitoringOverview(ctmAccountId)
       setOverview(data)
     } catch (e: any) {
       setError(e?.message || 'Failed to load monitoring overview')
@@ -373,7 +375,8 @@ export const MonitoringDashboard = ({ onOpenLeads, onOpenManualSync, refreshSign
     load()
     const t = setInterval(load, 30000)
     return () => clearInterval(t)
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctmAccountId])
 
   useEffect(() => {
     if (refreshSignal === undefined || refreshSignal === 0) return

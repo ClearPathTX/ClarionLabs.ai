@@ -1,7 +1,14 @@
 """Add confidence column to bcbs_prefix_mappings for data-driven prefix resolution.
 
 Revision ID: 218_bcbs_prefix_confidence
-Revises: 217_ctm_call_transfer_schema
+Revises: 237_crm_phone_unique_partial
+
+NOTE (merge 2026-06-04): originally chained off 217_ctm_call_transfer_schema, but
+main advanced the head to 237_crm_phone_unique_partial while this branch was open.
+Re-chained off 237 to keep a single linear head. The revision ID is intentionally
+left as "218_bcbs_prefix_confidence" so the deploy runbook's manual
+`UPDATE alembic_version` recovery command stays valid; only the file prefix was
+bumped to 238_ to reflect true chain order.
 
 The bcbs_prefix_mappings table (migration 212) is being promoted from a
 learned-only cache into the single source of truth for BCBS alpha-prefix → home
@@ -21,7 +28,7 @@ from alembic import op
 
 
 revision = "218_bcbs_prefix_confidence"
-down_revision = "217_ctm_call_transfer_schema"
+down_revision = "237_crm_phone_unique_partial"
 branch_labels = None
 depends_on = None
 

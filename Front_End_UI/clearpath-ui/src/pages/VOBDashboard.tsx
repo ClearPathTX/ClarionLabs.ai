@@ -349,7 +349,16 @@ export const VOBDashboard = () => {
     return typeof id === 'string' ? parseInt(id, 10) || null : id
   }, [])
 
+  // Sequence-token guard for stale fetches. QA reported tab clicks
+  // returning inconsistent results (clicking Pending Approval → Denied →
+  // back to Pending Approval would show the Denied rows because that
+  // request resolved last). Same pattern as Bundle 2 Contacts.tsx —
+  // increment a monotonic counter at fetch start, drop responses whose
+  // token doesn't match the latest at resolve time.
+  const fetchSeqRef = useRef(0)
+
   const fetchData = useCallback(async (opts: { silent?: boolean } = {}) => {
+    const seq = ++fetchSeqRef.current
     if (opts.silent) setIsRefreshing(true); else setIsLoading(true)
     setError(null)
     try {
@@ -361,16 +370,21 @@ export const VOBDashboard = () => {
         page,
         page_size: PAGE_SIZE,
       })
+      // Drop stale responses — a newer fetch started while we awaited.
+      if (seq !== fetchSeqRef.current) return
       setVobs(data.vobs)
       setTotal(data.total)
       setMetrics(data.metrics)
       setLastRefreshedAt(new Date())
     } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return
       console.error('Failed to fetch VOB queue:', err)
       setError(err?.message || 'Failed to load VOB queue')
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [statusSet, prioritySet, facilityFilter, mineOnly, page, currentUserId])
 

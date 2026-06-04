@@ -37,6 +37,7 @@ import {
   ArrowRightCircle,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal, ReferOutModal } from '../components/crm'
+import LeadStatusBadge from '../components/crm/LeadStatusBadge'
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { useCRM, CRMProvider } from '../contexts/CRMContext'
@@ -1321,7 +1322,12 @@ const ProspectDetailInner = () => {
 
   const prospectName = useMemo(() => {
     if (!opp) return ''
-    return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
+    // 2026-05-28 — F3 (CRM_CLIENT_FEEDBACK): strip " Lead Conversion" suffix
+    // that the Salesforce sync appends. Display-only.
+    const raw = opp.name || opp.contact_name || `Lead ${opp.id.slice(0, 8)}`
+    return raw.replace(/\s*-\s*Lead Conversion\s*$/i, '')
+              .replace(/\s+Lead Conversion\s*$/i, '')
+              .trim()
   }, [opp])
 
   const resolveUserName = (userId: number | null | undefined): string => {
@@ -1586,11 +1592,11 @@ const ProspectDetailInner = () => {
 
   if (loading) {
     return (
-      <CRMLayout loading loadingMessage="Loading prospect..."
+      <CRMLayout loading loadingMessage="Loading lead..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
-          { label: 'Prospects', path: `${crmBase}/prospects` },
-          { label: `Prospect` },
+          { label: 'Leads', path: `${crmBase}/prospects` },
+          { label: `Lead` },
         ]}
       >
         <></>
@@ -1602,21 +1608,21 @@ const ProspectDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/prospects` },
         { label: 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
           <p className="text-(--ink)">
-            {loadError ? loadError : 'Prospect not found.'}
+            {loadError ? loadError : 'Lead not found.'}
           </p>
           {loadError && (
             <p className="text-xs text-(--ink-mute) max-w-md text-center">
-              Prospect ID: {oppId}
+              Lead ID: {oppId}
             </p>
           )}
           <button onClick={() => navigate(`${crmBase}/prospects`)}
             className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
-            Back to Prospects
+            Back to Leads
           </button>
         </div>
       </CRMLayout>
@@ -1633,7 +1639,7 @@ const ProspectDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/prospects` },
         { label: prospectName },
       ]}>
         <div className="max-w-[1400px] mx-auto px-6 pt-8">
@@ -1642,7 +1648,13 @@ const ProspectDetailInner = () => {
             {/* Name + Meta + Actions */}
             <div className="flex items-start justify-between gap-8 mb-6">
               <div className="min-w-0">
-                <h1 className="text-2xl font-bold text-(--ink) tracking-tight mb-2.5">{prospectName}</h1>
+                <div className="flex items-center gap-3 flex-wrap mb-2.5">
+                  <h1 className="text-2xl font-bold text-(--ink) tracking-tight">{prospectName}</h1>
+                  {/* Lead status pill inline with the name. Renders nothing
+                      when status is null so prospects without a status set
+                      don't get a "missing" placeholder. */}
+                  <LeadStatusBadge status={opp.status} />
+                </div>
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/10 text-teal-400 border border-teal-500/20">
                     Prospect
@@ -1745,7 +1757,7 @@ const ProspectDetailInner = () => {
           <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
             <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
               <div className="px-6 py-4 border-b border-(--hairline-2)">
-                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
+                <h3 className="text-base font-bold text-(--ink)">Delete Lead</h3>
               </div>
               <div className="px-6 py-5">
                 <p className="text-sm text-(--ink-soft)">
@@ -1814,8 +1826,13 @@ const ProspectDetailInner = () => {
                   <UserSearch className="w-6 h-6 text-teal-400" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
-                  <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Lead</p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
+                    {/* Sticky-header status pill — uses sm size so it sits
+                        cleanly beside the (smaller) h1 in this header. */}
+                    <LeadStatusBadge status={opp.status} size="sm" />
+                  </div>
                 </div>
               </div>
               {/* Action buttons */}
@@ -1880,14 +1897,14 @@ const ProspectDetailInner = () => {
               </p>
             </div>
             <div>
-              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Owner</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Lead Owner</p>
               <div className="flex items-center gap-1.5">
                 {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
                 <p className="text-sm text-(--ink) font-medium">{ownerName}</p>
               </div>
             </div>
             <div>
-              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Source</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Lead Source</p>
               <p className="text-sm text-(--ink)">{opp.lead_source || '\u2014'}</p>
             </div>
           </div>
@@ -1901,8 +1918,8 @@ const ProspectDetailInner = () => {
           {/* LEFT: Main detail sections */}
           <div className="xl:col-span-2 space-y-0">
 
-            {/* Prospect Details */}
-            <Section icon={UserSearch} title="Prospect Details" accent="emerald">
+            {/* Lead Details */}
+            <Section icon={UserSearch} title="Lead Details" accent="emerald">
               <Field label="Name" value={opp.name} fieldKey="name" onSave={handleFieldSave} />
               <Field label="Amount" value={opp.amount != null ? String(opp.amount) : null} fieldKey="amount" fieldType="number" prefix="$" onSave={handleFieldSave} />
               <Field label="Probability" value={opp.probability != null ? String(opp.probability) : null} fieldKey="probability" fieldType="number" suffix="%" onSave={handleFieldSave} />
@@ -1911,7 +1928,8 @@ const ProspectDetailInner = () => {
               <Field label="Is Won" value={opp.is_won ? 'Yes' : 'No'} fieldKey="is_won" fieldType="boolean" onSave={handleFieldSave} />
               <Field label="Is Closed" value={opp.is_closed ? 'Yes' : 'No'} fieldKey="is_closed" fieldType="boolean" onSave={handleFieldSave} />
               <Field label="Opportunity Type" value={opp.opportunity_type} fieldKey="opportunity_type" onSave={handleFieldSave} />
-              <Field label="Prospect Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
+              <Field label="Lead Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
+              <Field label="How Did You Hear" value={(opp as any).how_did_you_hear} fieldKey={'how_did_you_hear' as any} onSave={handleFieldSave} />
               <Field label="Next Step" value={opp.next_step} fieldKey="next_step" onSave={handleFieldSave} span2 />
               <Field label="Description" value={opp.description} fieldKey="description" fieldType="textarea" onSave={handleFieldSave} span2 />
             </Section>
@@ -1928,8 +1946,8 @@ const ProspectDetailInner = () => {
             {isLead && leadData && (
               <>
                 {/* Lead Info */}
-                <Section icon={ClipboardList} title="Prospect Information" accent="emerald">
-                  <Field label="Prospect Status" value={leadData.status}
+                <Section icon={ClipboardList} title="Lead Information" accent="emerald">
+                  <Field label="Stage" value={leadData.status}
                     editable fieldKey={'status' as any} fieldType="select"
                     options={[
                       { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
@@ -1957,7 +1975,7 @@ const ProspectDetailInner = () => {
                   <Field label="Rate" value={leadData.rate != null ? String(leadData.rate) : null}
                     editable fieldKey={'rate' as any} fieldType="number" prefix="$"
                     onSave={(_, v) => handleLeadFieldSave('rate', v)} />
-                  <Field label="Prospect Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
+                  <Field label="Lead Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
                   <Field label="Status Flag" value={
                     leadData.lead_status_flag && leadData.lead_status_flag !== 'none' ? (
                       <span className={`inline-block w-3 h-3 rounded-full ${
@@ -2432,12 +2450,12 @@ const ProspectDetailInner = () => {
                 </div>
                 {opp.lead_id && (
                   <div className="px-4 py-2">
-                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Prospect</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Lead</p>
                     <button
                       onClick={() => navigate(`${crmBase}/prospects/${opp.lead_id}`)}
                       className="text-xs text-(--accent) hover:text-(--accent) mt-0.5 flex items-center gap-1"
                     >
-                      Prospect #{opp.lead_id}
+                      Lead #{opp.lead_id}
                     </button>
                   </div>
                 )}
@@ -2501,7 +2519,7 @@ const ProspectDetailInner = () => {
           <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
             <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
               <div className="px-6 py-4 border-b border-(--hairline-2)">
-                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
+                <h3 className="text-base font-bold text-(--ink)">Delete Lead</h3>
               </div>
               <div className="px-6 py-5">
                 <p className="text-sm text-(--ink-soft)">

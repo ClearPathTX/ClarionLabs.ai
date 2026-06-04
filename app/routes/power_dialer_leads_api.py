@@ -21,7 +21,7 @@ import uuid
 
 from app.db.session import get_db, SessionLocal
 from app.core.security import get_current_active_user
-from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
+from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility, OrganizationMember
 from app.models.power_dialer_schemas import (
     PowerDialerLeadResponse,
     LeadStatsResponse,
@@ -46,14 +46,33 @@ router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
 # Access Control Helpers
 # =============================================================================
 
-def is_admin_user(user: User) -> bool:
+def is_admin_user(user: User, db: Optional[Session] = None) -> bool:
     """Check if user has admin privileges (unrestricted lead access).
 
-    Note: rep_admin role does NOT get unrestricted access - they still see
-    only their assigned facilities. Only clearpath_employee and superusers
-    can see all leads across all facilities.
+    Returns True for:
+      - Platform staff: user.is_superuser or user.role == 'clearpath_employee'.
+      - Org owners / admins: organization_members.role IN ('owner', 'admin')
+        for any active org membership, when ``db`` is provided.
+
+    rep_admin and other org-membership roles below admin remain scoped to
+    their facility_rep_assignments. See the matching fix in
+    app/routes/crm/helpers.py for the original 2026-05-29 bug story.
     """
-    return user.is_superuser or user.role == 'clearpath_employee'
+    if user.is_superuser or user.role == 'clearpath_employee':
+        return True
+    if db is None:
+        return False
+    has_admin_membership = (
+        db.query(OrganizationMember.id)
+        .filter(
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.status == "active",
+            OrganizationMember.role.in_(("owner", "admin")),
+        )
+        .first()
+        is not None
+    )
+    return has_admin_membership
 
 
 def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
@@ -191,7 +210,7 @@ async def list_leads(
         query = query.filter(PowerDialerLead.is_duplicate == False)
 
     # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if not assigned_facilities:
             logger.warning(f"Rep user_id={current_user.id} has no facility assignments")
@@ -355,7 +374,7 @@ async def get_lead_stats(
     base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if not assigned_facilities:
             return LeadStatsResponse(by_status={}, by_facility={}, today=0, total=0)
@@ -404,7 +423,7 @@ async def get_lead(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if lead.facility_name not in assigned_facilities:
             raise HTTPException(
@@ -459,7 +478,7 @@ async def update_lead(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if lead.facility_name not in assigned_facilities:
             raise HTTPException(
@@ -508,7 +527,7 @@ async def toggle_keep_in_dialer(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if lead.facility_name not in assigned_facilities:
             raise HTTPException(
@@ -569,7 +588,7 @@ async def toggle_keep_in_dialer_by_phone(
         raise HTTPException(status_code=404, detail=f"No leads found with phone number {phone_number}")
 
     # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         # Filter to only leads in assigned facilities
         matching_leads = [
@@ -615,7 +634,7 @@ async def list_facilities(
     base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
+    if not is_admin_user(current_user, db):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if not assigned_facilities:
             return []

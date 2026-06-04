@@ -5,10 +5,17 @@ This module contains all Pydantic models for the CRM API,
 extracted from crm_api.py for better organization and reusability.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.routes.crm._field_validators import (
+    validate_phone as _v_phone,
+    validate_email_with_tld as _v_email,
+    validate_zip as _v_zip,
+    validate_state as _v_state,
+)
 
 
 # =============================================================================
@@ -32,7 +39,9 @@ class DataCompleteness(BaseModel):
 class LeadListItem(BaseModel):
     """Lead item for list view"""
     id: int
-    lead_id: str
+    # Nullable: CTM- and Meta-created prospects don't have a Google Ads lead_id
+    # string. Only Google-Ads-sourced rows populate this column.
+    lead_id: Optional[str] = None
     status: Optional[str]
     campaign_name: Optional[str]
     ad_group_name: Optional[str]
@@ -92,7 +101,9 @@ class LeadListItem(BaseModel):
 class LeadDetail(BaseModel):
     """Detailed lead information - Full Salesforce Parity"""
     id: int
-    lead_id: str
+    # Nullable: CTM- and Meta-created prospects don't have a Google Ads lead_id
+    # string. Only Google-Ads-sourced rows populate this column.
+    lead_id: Optional[str] = None
     gclid: Optional[str]
     campaign_id: Optional[int]
     campaign_name: Optional[str]
@@ -135,6 +146,17 @@ class LeadDetail(BaseModel):
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section.
+    insurance_obtained_by_user_id: Optional[int] = None
+    pa_completed_by_user_id: Optional[int] = None
+    closer_assist_user_id: Optional[int] = None
+    finances_disclosed_by_user_id: Optional[int] = None
+    pitch_1: Optional[str] = None
+    pitch_2: Optional[str] = None
+    pitch_1_by_user_id: Optional[int] = None
+    pitch_2_by_user_id: Optional[int] = None
+    inbound_referral_org: Optional[str] = None
+    comments: Optional[str] = None
     call_note: Optional[str] = None
     chat_id: Optional[str] = None
     last_activity_at: Optional[datetime] = None
@@ -165,6 +187,12 @@ class LeadDetail(BaseModel):
     patient_gender: Optional[str] = None
     patient_dob: Optional[str] = None  # Date as string for JSON serialization
     patient_age: Optional[int] = None
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+    preferred_name: Optional[str] = None
+    is_transgender: Optional[bool] = False
+    guest_email: Optional[str] = None
+    time_zone: Optional[str] = None
+    patient_ssn_encrypted: Optional[str] = None
     patient_email_opt_in: Optional[bool] = False
     patient_name: Optional[str] = None
 
@@ -184,9 +212,19 @@ class LeadDetail(BaseModel):
     verify_tx_link: Optional[str] = None
     insurance_name: Optional[str] = None
     insurance_picklist: Optional[str] = None
+    plan_type: Optional[str] = None  # F6 — primary insurance plan type (HMO/PPO/etc)
+    insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
+    # Issue 10 (Flagler 2026-05-28): primary_subscriber was semantically the
+    # subscriber-relationship dropdown (self/spouse/parent/other), not a name.
+    # Split into subscriber_name (encrypted person name) + subscriber_relationship.
+    # primary_subscriber stays as a read-through shim for one release.
     primary_subscriber: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    member_id: Optional[str] = None
+    funding_type: Optional[str] = None
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
@@ -200,6 +238,10 @@ class LeadDetail(BaseModel):
     sec_provider_phone: Optional[str] = None
     sec_plan_type: Optional[str] = None
     sec_subscriber_dob: Optional[str] = None
+    # Issue 11 (Flagler 2026-05-28): parity with primary funding_type +
+    # verify_tx_link.
+    sec_funding_type: Optional[str] = None
+    sec_verify_tx_link: Optional[str] = None
 
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
@@ -213,6 +255,22 @@ class LeadDetail(BaseModel):
     vob_priority: Optional[str] = None
     vob_working: Optional[bool] = None
     vob_pulled_date: Optional[datetime] = None
+
+    # Manager section — F10 (added 2026-05-27)
+    vob_approval: Optional[str] = None
+    vob_approved_denied_by_user_id: Optional[int] = None
+    vob_denial_reason: Optional[str] = None
+    vob_approved: Optional[bool] = None
+    vob_approval_notes: Optional[str] = None
+    minimum_amount_needed: Optional[float] = None
+    submit_to_google: Optional[bool] = None
+    pa_approval_status: Optional[str] = None
+    pa_reviewed_by_user_id: Optional[int] = None
+    pa_approval_notes: Optional[str] = None
+    program: Optional[str] = None
+    file_priority: Optional[str] = None
+    loss_qa: Optional[bool] = None
+    loss_review_by_user_id: Optional[int] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -358,6 +416,13 @@ class LeadDetail(BaseModel):
             return [s.strip() for s in v.split(";") if s.strip()] if v else []
         return v
 
+    @field_validator("patient_dob", "subscriber_dob", "sec_subscriber_dob", mode="before")
+    @classmethod
+    def _coerce_date_to_iso(cls, v):
+        if isinstance(v, (date, datetime)):
+            return v.isoformat()[:10]
+        return v
+
     class Config:
         from_attributes = True
 
@@ -389,6 +454,17 @@ class LeadUpdateRequest(BaseModel):
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section.
+    insurance_obtained_by_user_id: Optional[int] = None
+    pa_completed_by_user_id: Optional[int] = None
+    closer_assist_user_id: Optional[int] = None
+    finances_disclosed_by_user_id: Optional[int] = None
+    pitch_1: Optional[str] = None
+    pitch_2: Optional[str] = None
+    pitch_1_by_user_id: Optional[int] = None
+    pitch_2_by_user_id: Optional[int] = None
+    inbound_referral_org: Optional[str] = None
+    comments: Optional[str] = None
     call_note: Optional[str] = None
     chat_id: Optional[str] = None
     lead_status_flag: Optional[str] = None
@@ -413,6 +489,12 @@ class LeadUpdateRequest(BaseModel):
     patient_gender: Optional[str] = None
     patient_dob: Optional[str] = None
     patient_age: Optional[int] = None
+    # Issue 8 (Flagler 2026-05-28) — Patient Details parity fields.
+    preferred_name: Optional[str] = None
+    is_transgender: Optional[bool] = None
+    guest_email: Optional[str] = None
+    time_zone: Optional[str] = None
+    patient_ssn_encrypted: Optional[str] = None
     patient_email_opt_in: Optional[bool] = None
     patient_name: Optional[str] = None
 
@@ -432,9 +514,19 @@ class LeadUpdateRequest(BaseModel):
     verify_tx_link: Optional[str] = None
     insurance_name: Optional[str] = None
     insurance_picklist: Optional[str] = None
+    plan_type: Optional[str] = None  # F6 — primary insurance plan type (HMO/PPO/etc)
+    insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
+    # Issue 10 (Flagler 2026-05-28): primary_subscriber was semantically the
+    # subscriber-relationship dropdown (self/spouse/parent/other), not a name.
+    # Split into subscriber_name (encrypted person name) + subscriber_relationship.
+    # primary_subscriber stays as a read-through shim for one release.
     primary_subscriber: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    member_id: Optional[str] = None
+    funding_type: Optional[str] = None
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
@@ -448,6 +540,10 @@ class LeadUpdateRequest(BaseModel):
     sec_provider_phone: Optional[str] = None
     sec_plan_type: Optional[str] = None
     sec_subscriber_dob: Optional[str] = None
+    # Issue 11 (Flagler 2026-05-28): parity with primary funding_type +
+    # verify_tx_link.
+    sec_funding_type: Optional[str] = None
+    sec_verify_tx_link: Optional[str] = None
 
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
@@ -461,6 +557,22 @@ class LeadUpdateRequest(BaseModel):
     vob_priority: Optional[str] = None
     vob_working: Optional[bool] = None
     vob_pulled_date: Optional[datetime] = None
+
+    # Manager section — F10 (added 2026-05-27)
+    vob_approval: Optional[str] = None
+    vob_approved_denied_by_user_id: Optional[int] = None
+    vob_denial_reason: Optional[str] = None
+    vob_approved: Optional[bool] = None
+    vob_approval_notes: Optional[str] = None
+    minimum_amount_needed: Optional[float] = None
+    submit_to_google: Optional[bool] = None
+    pa_approval_status: Optional[str] = None
+    pa_reviewed_by_user_id: Optional[int] = None
+    pa_approval_notes: Optional[str] = None
+    program: Optional[str] = None
+    file_priority: Optional[str] = None
+    loss_qa: Optional[bool] = None
+    loss_review_by_user_id: Optional[int] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -611,13 +723,33 @@ class LeadUpdateRequest(BaseModel):
             return None
         return s
 
+    # Bundle 5 — server-side mirror of the Zod schemas in
+    # Front_End_UI/clearpath-ui/src/lib/validators.ts. Closes the QA gap
+    # where a client bypassing the form could PATCH a lead with
+    # contact_email="test@test" / contact_zip="ASLDK" etc.
+    _validate_phone_fields = field_validator(
+        "contact_phone", "ec1_phone", "ec2_phone", "guest_phone",
+        "marketing_phone", "sec_provider_phone",
+        check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_fields = field_validator(
+        "contact_email", "ec1_email", "ec2_email", "marketing_email",
+        check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_fields = field_validator(
+        "contact_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_fields = field_validator(
+        "contact_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
+
 
 class LeadCreateRequest(BaseModel):
     """Request to create a new lead manually (Feature 1.1)"""
     lead_source: str = Field(..., description="Source of the lead (e.g., 'manual', 'referral')")
     campaign_id: Optional[int] = None
     campaign_name: Optional[str] = None
-    status: Optional[str] = Field(default="new", description="Initial lead status")
+    status: Optional[str] = Field(default="new", description="Initial lead status (2026-06-01: unified intake default, reverted from 'open')")
     # Contact Information
     contact_name: Optional[str] = None
     contact_phone: Optional[str] = None
@@ -661,6 +793,22 @@ class LeadCreateRequest(BaseModel):
         if not s or s == "--None--":
             return None
         return s
+
+    # Bundle 5 — server-side mirror of the Zod schemas in
+    # Front_End_UI/clearpath-ui/src/lib/validators.ts. See identical
+    # block on LeadUpdateRequest for context.
+    _validate_phone_fields = field_validator(
+        "contact_phone", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_fields = field_validator(
+        "contact_email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_fields = field_validator(
+        "contact_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_fields = field_validator(
+        "contact_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
 
 
 # =============================================================================

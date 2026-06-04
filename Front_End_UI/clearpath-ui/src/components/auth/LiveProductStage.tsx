@@ -35,7 +35,7 @@ function useStageNoChart(): boolean {
  *      trajectory chart so it doesn't jiggle on re-render.
  *   2. ModuleStrip   — Meta · Google · CRM · CTM · B.E.N. · Sync
  *      status pills with pulsing indicators.
- *   3. StageDemoCta  — promoted "See it live · no signup" pill.
+ *   3. StageDemoCta  — promoted "Book a demo" pill.
  *
  * All numbers are realistic but anonymized. The shape of real
  * data is the hook — for prospects on registration, and for
@@ -304,9 +304,9 @@ function StageDemoCta({ accent: accentProp, onClick, compact = false }: StageDem
         <Icon name="play" size={compact ? 11 : 13} color={inkOnAccent} />
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.005em' }}>See it live</span>
+        <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.005em' }}>Book a demo</span>
         <span style={{ fontSize: 10.5, fontWeight: 500, color: COLOR.inkMute, letterSpacing: '0.04em' }}>
-          Walk the dashboard · no signup
+          Talk to our team
         </span>
       </span>
       <span style={{ marginLeft: 4, color: COLOR.inkMute, display: 'inline-flex' }}>

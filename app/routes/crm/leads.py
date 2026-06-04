@@ -35,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access, require_org_for_writer
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
@@ -615,6 +615,7 @@ async def bulk_assign_lead_label(
 ):
     """Add a label/tag to many leads at once (matches Salesforce "Assign Label")."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     if not data.lead_ids:
         return BulkLeadLabelResponse(updated_count=0)
 
@@ -812,6 +813,8 @@ async def import_leads_csv(
                 organization_id=org_id,
                 lead_id=f"IMPORT-{uuid.uuid4().hex[:12].upper()}",
                 lead_source=row.get("lead_source") or "csv_import",
+                # 2026-06-01: unified intake default (reverted from 'open').
+                # CSV rows that explicitly carry a status are still honored.
                 status=row.get("status") or "new",
                 contact_name=row.get("contact_name"),
                 contact_phone=row.get("contact_phone"),
@@ -987,6 +990,7 @@ async def create_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
 
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
@@ -999,7 +1003,7 @@ async def create_lead(
             lead_source=lead_data.lead_source,
             campaign_id=lead_data.campaign_id,
             campaign_name=lead_data.campaign_name,
-            status=lead_data.status or "new",
+            status=lead_data.status or "new",  # 2026-06-01: unified intake default (reverted from 'open')
             contact_name=lead_data.contact_name,
             contact_phone=lead_data.contact_phone,
             contact_email=lead_data.contact_email,
@@ -1053,6 +1057,8 @@ async def create_lead(
 
         return LeadDetail.model_validate(new_lead)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating lead: {str(e)}")
         db.rollback()
@@ -1073,6 +1079,7 @@ async def bulk_update_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 prospects per bulk update")
@@ -1174,6 +1181,7 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: bulk delete requires admin
 
         if _is_delete_disabled(org_id, db):
@@ -1247,6 +1255,7 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         require_role(user, org_id, app_db, 'member', capability='crm.lead.delete')  # RBAC: viewers cannot delete
 
         if _is_delete_disabled(org_id, db):
@@ -1291,6 +1300,7 @@ async def restore_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if not lead.is_deleted:
@@ -1424,6 +1434,7 @@ async def update_lead_status(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         lead = get_lead_or_403(lead_id, org_id, db)
 
         # Check if lead is soft-deleted
@@ -1446,6 +1457,16 @@ async def update_lead_status(
 
         # Auto-log significant changes BEFORE applying updates (captures old values)
         _create_system_notes(db, lead, update_data, user)
+
+        # Capture old VOB-side values BEFORE applying updates so the post-commit
+        # notification block can detect transitions to terminal states (approved/
+        # denied/expired) triggered via lead-detail field edits (the "VOB Approved"
+        # checkbox, "PA Approval Status" dropdown, and lead-level vob_status field).
+        # These bypass dispatch_vob_status_change_notifications because they write
+        # to crm_enhancement, not crm_vob_records.
+        _old_vob_status = (lead.vob_status or "").lower() if getattr(lead, "vob_status", None) else None
+        _old_vob_approved = bool(getattr(lead, "vob_approved", False))
+        _old_pa_approval_status = getattr(lead, "pa_approval_status", None)
 
         # Update original fields if provided
         if update_data.status is not None:
@@ -1556,12 +1577,96 @@ async def update_lead_status(
             lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
 
             # Status change notification
-            if update_data.status is not None and lead.assigned_to_user_id:
-                notify_crm_event(
-                    db, org_id, "status_changed", lead.assigned_to_user_id,
-                    title=f"Prospect Status Changed",
-                    message=f"{lead_name} status changed to {update_data.status}",
-                    extra_data={"lead_id": lead.id, "new_status": update_data.status},
+            if update_data.status is not None:
+                _status_title = "Prospect Status Changed"
+                _status_message = f"{lead_name} status changed to {update_data.status}"
+                _status_extra = {"lead_id": lead.id, "new_status": update_data.status}
+                # Assigned rep — respects their pref (default: in-app only).
+                if lead.assigned_to_user_id:
+                    notify_crm_event(
+                        db, org_id, "status_changed", lead.assigned_to_user_id,
+                        title=_status_title,
+                        message=_status_message,
+                        extra_data=_status_extra,
+                    )
+                # Managers — always emailed, regardless of their per-user pref,
+                # because they're recipients by virtue of role.
+                from app.services.crm_notification_service import notify_managers
+                notify_managers(
+                    db, org_id, "status_changed",
+                    title=_status_title,
+                    message=_status_message,
+                    extra_data=_status_extra,
+                    force_email=True,
+                )
+
+            # VOB-side field changes via lead detail (path c).
+            # When the rep toggles "VOB Approved" / sets "PA Approval Status" /
+            # writes lead.vob_status directly, those don't go through
+            # dispatch_vob_status_change_notifications (which only fires on
+            # CRMVOBRecord.status writes). Mirror the admin notification here so
+            # admins are alerted regardless of which surface was used.
+            from app.services.crm_notification_service import notify_managers as _notify_managers_vob
+            _vob_event_fired = False  # dedup across the three fields below
+
+            # Lead-level vob_status transitions to a terminal state
+            _new_vob_status = (
+                (update_data.vob_status or "").lower()
+                if getattr(update_data, "vob_status", None)
+                else None
+            )
+            if (
+                _new_vob_status
+                and _new_vob_status != _old_vob_status
+                and _new_vob_status in ("approved", "approved_with_funds", "denied", "expired")
+            ):
+                _vob_label = {
+                    "approved": "Approved",
+                    "approved_with_funds": "Approved with Funds",
+                    "denied": "Denied",
+                    "expired": "Expired",
+                }[_new_vob_status]
+                _vob_event = {
+                    "approved": "vob_approved",
+                    "approved_with_funds": "vob_approved",
+                    "denied": "vob_denied",
+                    "expired": "vob_expired",
+                }[_new_vob_status]
+                _notify_managers_vob(
+                    db, org_id, _vob_event,
+                    title=f"VOB {_vob_label}: {lead_name}",
+                    message=f"VOB for {lead_name} marked {_vob_label.lower()}",
+                    extra_data={"lead_id": lead.id, "vob_status": _new_vob_status},
+                    force_email=True,
+                )
+                _vob_event_fired = True
+
+            # vob_approved boolean toggle (independent of vob_status; some clients
+            # use the checkbox without setting the canonical vob_status)
+            if (
+                not _vob_event_fired
+                and getattr(update_data, "vob_approved", None) is True
+                and not _old_vob_approved
+            ):
+                _notify_managers_vob(
+                    db, org_id, "vob_approved",
+                    title=f"VOB Approved: {lead_name}",
+                    message=f"VOB for {lead_name} marked approved",
+                    extra_data={"lead_id": lead.id, "via": "vob_approved_checkbox"},
+                    force_email=True,
+                )
+                _vob_event_fired = True
+
+            # PA Approval Status change — fires under workflow_action so it
+            # doesn't double-count as a VOB approval.
+            _new_pa_status = getattr(update_data, "pa_approval_status", None)
+            if _new_pa_status is not None and _new_pa_status != _old_pa_approval_status:
+                _notify_managers_vob(
+                    db, org_id, "workflow_action",
+                    title=f"PA Approval Status: {lead_name}",
+                    message=f"{lead_name} PA approval status set to {_new_pa_status}",
+                    extra_data={"lead_id": lead.id, "pa_approval_status": _new_pa_status},
+                    force_email=True,
                 )
 
             # Admit trigger — send welcome letter + admin alert emails
@@ -1854,6 +1959,7 @@ async def refer_out_lead(
     refer_out notification to managers.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
 
     # Update referral fields
@@ -1934,8 +2040,30 @@ async def refer_out_lead(
     except Exception as e:
         logger.warning(f"Refer-out notification failed: {e}")
 
-    # Send referral email with patient summary PDF if recipient provided
-    if data.recipient_email:
+    # Send referral email — always notify Business Development if the org
+    # has a BD address configured (Settings → CRM → Business Development
+    # Email), plus the optional user-entered recipient (the receiving
+    # facility's contact). BD gets the same patient-summary PDF for
+    # tracking; receiving facility gets it for the handoff.
+    bd_email = None
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if org and org.settings:
+            crm_settings = (org.settings or {}).get("crm", {}) or {}
+            bd_email = (crm_settings.get("business_development_email") or "").strip() or None
+    except Exception as e:
+        logger.warning(f"Refer-out: failed to look up org BD email: {e}")
+
+    email_recipients: list[str] = []
+    if bd_email:
+        email_recipients.append(bd_email)
+    if data.recipient_email and data.recipient_email.strip():
+        rcpt = data.recipient_email.strip()
+        # Avoid duplicate when user typed the BD address into the modal.
+        if rcpt.lower() != (bd_email or "").lower():
+            email_recipients.append(rcpt)
+
+    if email_recipients:
         try:
             import asyncio
             from app.services.vob_pdf_service import vob_pdf_service
@@ -1946,14 +2074,21 @@ async def refer_out_lead(
             referral_org = data.referral_org
             reason = data.reason
             note_text = data.note
-            recipient = data.recipient_email
 
-            def _send_refer_out_email():
+            def _send_refer_out_email(recipient: str, is_bd: bool):
                 pdf_bytes = vob_pdf_service.generate_patient_summary_pdf(lead)
+                subject_prefix = "[BD Notification] " if is_bd else ""
+                bd_intro = (
+                    "<p><em>Business Development copy — for tracking. The receiving "
+                    "facility has been notified separately if a recipient was "
+                    "provided.</em></p>"
+                    if is_bd else ""
+                )
                 email_service.send_email_with_attachment(
                     to_email=recipient,
-                    subject=f"Patient Referral: {patient_name} — from {user_name}",
+                    subject=f"{subject_prefix}Patient Referral: {patient_name} — from {user_name}",
                     body_html=(
+                        f"{bd_intro}"
                         f"<p>{user_name} has referred <strong>{patient_name}</strong> "
                         f"to <strong>{referral_org}</strong>.</p>"
                         f"{'<p><strong>Reason:</strong> ' + reason + '</p>' if reason else ''}"
@@ -1966,10 +2101,18 @@ async def refer_out_lead(
                 )
 
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, _send_refer_out_email)
-            logger.info(f"Refer-out email sent to {recipient} for lead {lead_id}")
+            for rcpt in email_recipients:
+                is_bd = (rcpt == bd_email)
+                # Each send goes to the same executor — they serialize, which
+                # is fine for a 2-recipient list. Catch per-recipient so one
+                # bounced address doesn't block the other.
+                try:
+                    await loop.run_in_executor(None, _send_refer_out_email, rcpt, is_bd)
+                    logger.info(f"Refer-out email sent to {rcpt}{' (BD)' if is_bd else ''} for lead {lead_id}")
+                except Exception as send_err:
+                    logger.warning(f"Refer-out email to {rcpt} failed: {send_err}")
         except Exception as e:
-            logger.warning(f"Refer-out email failed: {e}")
+            logger.warning(f"Refer-out email setup failed: {e}")
 
     db.commit()
 

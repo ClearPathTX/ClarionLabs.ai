@@ -737,14 +737,16 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   </div>
 
                   {/*
-                    Out-of-Network. Render when the parser surfaced any OON
-                    value at either coverage level. Many Aetna POS plans
-                    return OON only at the family level (with `coverageLevelCode:
-                    FAM` and `inPlanNetworkIndicatorCode: N`) — the individual
-                    fields stay null and a strict-individual check would hide a
+                    Out-of-Network. Always renders a YES/NO header so the
+                    biller doesn't have to guess whether the absence of an
+                    OON panel means "no OON benefits exist" or "we just
+                    didn't parse them." Many Aetna POS plans return OON only
+                    at the family level (with `coverageLevelCode: FAM` and
+                    `inPlanNetworkIndicatorCode: N`) — the individual fields
+                    stay null and a strict-individual check would hide a
                     populated family deductible. Display individual when
-                    available, otherwise fall back to family with a "(Family)"
-                    label.
+                    available, otherwise fall back to family with a
+                    "(Family)" label.
                   */}
                   {(() => {
                     const oonDed = result.ind_deductible_oon_remaining ?? result.fam_deductible_oon_remaining
@@ -752,10 +754,27 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     const oonOop = result.ind_oop_oon_remaining ?? result.fam_oop_oon_remaining
                     const oonOopIsFamily = result.ind_oop_oon_remaining == null && result.fam_oop_oon_remaining != null
                     const hasAnyOon = oonDed != null || oonOop != null || result.copay_oon_amount != null || result.coinsurance_oon_percent != null
-                    if (!hasAnyOon) return null
                     return (
                       <div>
-                        <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
+                        <div className="flex items-center justify-between mb-2">
+                          <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider">Out-of-Network</p>
+                          <span
+                            className={`px-2 py-0.5 rounded text-xs font-bold uppercase tracking-wider border ${
+                              hasAnyOon
+                                ? 'bg-(--ok-soft) text-(--ok) border-(--ok-line)'
+                                : 'bg-(--crit-soft) text-(--crit) border-(--crit-line)'
+                            }`}
+                            title={hasAnyOon ? 'Out-of-network benefits are present on this plan' : 'No out-of-network benefits returned by the payer'}
+                          >
+                            OON benefits: {hasAnyOon ? 'YES' : 'NO'}
+                          </span>
+                        </div>
+                        {!hasAnyOon && (
+                          <p className="text-xs text-(--ink-mute) italic">
+                            The payer returned no out-of-network coverage values. This plan likely has no OON benefits, or the payer's eligibility response did not include them.
+                          </p>
+                        )}
+                        {hasAnyOon && (
                         <div className="grid grid-cols-2 gap-4">
                           <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
                             <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
@@ -786,6 +805,7 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                             </p>
                           </div>
                         </div>
+                        )}
                       </div>
                     )
                   })()}

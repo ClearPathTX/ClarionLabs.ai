@@ -43,7 +43,13 @@ from app.models.auto_dialer_schemas import (
     CallOutcome,
     LeadStatus,
 )
-from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
+from app.models.sqlalchemy_models import (
+    PowerDialerLead,
+    FacilityRepAssignmentDB,
+    RepDialerSessionDB,
+    RepActiveCallDB,
+    Facility as FacilityDB,
+)
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
@@ -1300,6 +1306,18 @@ class AutoDialerService:
                             <= now - timedelta(minutes=15),
                     ),
 
+                    # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
+                    # leads are dialable. The SF webhook should already enforce this
+                    # (any other status soft-removes the lead). Use direct in_() so
+                    # the existing index on sf_status_override is used — wrapping in
+                    # func.lower() forces a seq scan and broke prod once.
+                    or_(
+                        PowerDialerLead.sf_status_override.is_(None),
+                        PowerDialerLead.sf_status_override.in_(
+                            ['Open', 'Attempted Contact', 'Long Term Follow Up']
+                        ),
+                    ),
+
                     # Must not have exhausted attempts - use dynamic max based on lead age
                     or_(
                         PowerDialerLead.attempts < dynamic_max_attempts,
@@ -1359,6 +1377,27 @@ class AutoDialerService:
                             f"Rep {self._rep_id} has no facilities assigned. "
                             "Please contact your administrator to assign facilities before dialing."
                         )
+
+                # Hard gate: exclude leads whose facility is currently disabled.
+                # The unassign-on-disable cascade in the facilities admin route
+                # already removes the assignment, but the in-memory
+                # `_facility_assignments` cache only reloads when the rep
+                # restarts their session — so a freshly-disabled facility's
+                # leads could still appear in the queue. This SQL-side filter
+                # closes that window and also covers unassigned-lead
+                # (assigned_rep_id IS NULL) routing. NOT EXISTS over the
+                # disabled-facility set keeps the index on
+                # power_dialer_leads.facility_name usable.
+                if self._organization_id:
+                    disabled_facility_names = db.query(FacilityDB.name).filter(
+                        FacilityDB.organization_id == self._organization_id,
+                        FacilityDB.is_active == False,
+                    ).subquery()
+                    base_filters.append(
+                        ~PowerDialerLead.facility_name.in_(
+                            db.query(disabled_facility_names.c.name)
+                        )
+                    )
 
                     # Filter by lead assignment (assigned to this rep OR unassigned)
                     base_filters.append(
@@ -1529,6 +1568,16 @@ class AutoDialerService:
                             <= now - timedelta(minutes=15),
                     ),
 
+                    # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
+                    # leads are dialable. Mirrors the equivalent guard in
+                    # get_next_leads_from_db; direct in_() preserves index usage.
+                    or_(
+                        PowerDialerLead.sf_status_override.is_(None),
+                        PowerDialerLead.sf_status_override.in_(
+                            ['Open', 'Attempted Contact', 'Long Term Follow Up']
+                        ),
+                    ),
+
                     # Must not have exhausted attempts for current age bracket
                     or_(
                         PowerDialerLead.attempts < max_attempts_for_age,
@@ -1558,6 +1607,20 @@ class AutoDialerService:
                             f"Rep {self._rep_id} has no facilities assigned. "
                             "Please contact your administrator to assign facilities before dialing."
                         )
+
+                # Hard gate: exclude leads whose facility is currently disabled.
+                # Mirrors the filter in get_next_leads_from_db — see the comment
+                # there for the in-memory-cache staleness window this closes.
+                if self._organization_id:
+                    disabled_facility_names = db.query(FacilityDB.name).filter(
+                        FacilityDB.organization_id == self._organization_id,
+                        FacilityDB.is_active == False,
+                    ).subquery()
+                    filters.append(
+                        ~PowerDialerLead.facility_name.in_(
+                            db.query(disabled_facility_names.c.name)
+                        )
+                    )
 
                 # Query with priority: fewest attempts first, then newest
                 # Use FOR UPDATE SKIP LOCKED to prevent race condition
@@ -2752,7 +2815,11 @@ class AutoDialerService:
             except Exception as e:
                 logger.error(f"[REDIS] Failed to add active call {call.sid}: {e}")
 
-            # Broadcast call_dialing event for real-time UI (dialing banner)
+            # Broadcast call_dialing event for real-time UI (dialing banner).
+            # `DialerLead` exposes the facility as `account_name` (not `facility_name`)
+            # — the hasattr check on 'facility_name' was always False, so every
+            # broadcast and every analytics row went out with facility_name=None.
+            facility_name = getattr(lead, 'account_name', None) or getattr(lead, 'facility_name', None)
             try:
                 from app.routes.admin_ws_api import broadcast_call_dialing_to_rep
                 asyncio.create_task(broadcast_call_dialing_to_rep(
@@ -2760,7 +2827,7 @@ class AutoDialerService:
                     call_sid=call.sid,
                     lead_name=lead.name if hasattr(lead, 'name') else None,
                     lead_phone=lead.phone_number,
-                    facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                    facility_name=facility_name,
                 ))
             except Exception as e:
                 logger.warning(f"Failed to broadcast call_dialing: {e}")
@@ -2777,7 +2844,7 @@ class AutoDialerService:
                         to_number=lead.phone_number,
                         lead_name=lead.name if hasattr(lead, 'name') else None,
                         lead_state=lead.state if hasattr(lead, 'state') else None,
-                        facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                        facility_name=facility_name,
                         attempt_number=lead.attempts,
                         organization_id=self._organization_id,
                         db=analytics_db
@@ -2835,6 +2902,11 @@ class AutoDialerService:
                 'not valid', 'invalid', 'is not a valid phone',
                 'unallocated number', 'not a mobile number',
                 'not authorized to call', 'geo-permissions',
+                # Twilio HTTP 400 "Account not allowed to call <number>" — geo/number
+                # permission rejection. Permanent for this number; without this the lead
+                # falls through to the transient path and gets redialed indefinitely
+                # (observed: one number retried 709x over 2 days).
+                'not allowed to call', 'account not allowed',
             ])
 
             if is_invalid_number:

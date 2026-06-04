@@ -22,6 +22,10 @@ final class CRMLeadListViewModel {
 
     // State
     var isLoading = false
+    /// True while any bulk mutation (status / VOB / delete / edit) is in
+    /// flight. Drives the disabled state on the bulk action bar so a fast
+    /// double-tap can't fire two requests against the same selection.
+    var isBulkUpdating = false
     var error: String?
     var searchText = ""
     var selectedTab: CRMTab = .google
@@ -123,7 +127,7 @@ final class CRMLeadListViewModel {
             googleTotalPages = response.totalPages
             error = nil
         } catch {
-            print("[CRM] loadGoogleLeads failed: \(error)")
+            DebugLog.write("loadGoogleLeads failed: \(error)", tag: "CRM")
             self.error = error.localizedDescription
             throw error
         }
@@ -173,7 +177,7 @@ final class CRMLeadListViewModel {
             metaTotalPages = response.totalPages ?? 1
             error = nil
         } catch {
-            print("[CRM] loadMetaLeads failed: \(error)")
+            DebugLog.write("loadMetaLeads failed: \(error)", tag: "CRM")
             self.error = error.localizedDescription
             throw error
         }
@@ -202,7 +206,7 @@ final class CRMLeadListViewModel {
                 policy: .cacheFirst
             )
         } catch {
-            print("[CRM] Analytics load failed (non-critical): \(error)")
+            DebugLog.write("Analytics load failed (non-critical): \(error)", tag: "CRM")
         }
     }
 
@@ -212,12 +216,12 @@ final class CRMLeadListViewModel {
         do {
             availableStatuses = try await apiClient.request(.crmFilterStatuses)
         } catch {
-            print("[CRM] Failed to load filter statuses: \(error)")
+            DebugLog.write("Failed to load filter statuses: \(error)", tag: "CRM")
         }
         do {
             availableSources = try await apiClient.request(.crmFilterSources)
         } catch {
-            print("[CRM] Failed to load filter sources: \(error)")
+            DebugLog.write("Failed to load filter sources: \(error)", tag: "CRM")
         }
     }
 
@@ -281,7 +285,9 @@ final class CRMLeadListViewModel {
     }
 
     func bulkUpdateStatus(_ newStatus: String) async {
-        guard !selectedLeadIds.isEmpty else { return }
+        guard !selectedLeadIds.isEmpty, !isBulkUpdating else { return }
+        isBulkUpdating = true
+        defer { isBulkUpdating = false }
         do {
             let _: BulkUpdateResponse = try await apiClient.request(
                 .crmBulkUpdate(leadIds: Array(selectedLeadIds), updates: ["status": newStatus])
@@ -295,7 +301,9 @@ final class CRMLeadListViewModel {
     }
 
     func bulkMarkVobVerified() async {
-        guard !selectedLeadIds.isEmpty else { return }
+        guard !selectedLeadIds.isEmpty, !isBulkUpdating else { return }
+        isBulkUpdating = true
+        defer { isBulkUpdating = false }
         do {
             let _: BulkUpdateResponse = try await apiClient.request(
                 .crmBulkUpdate(leadIds: Array(selectedLeadIds), updates: ["vob_verified": "true"])
@@ -309,7 +317,9 @@ final class CRMLeadListViewModel {
     }
 
     func bulkDelete() async {
-        guard !selectedLeadIds.isEmpty else { return }
+        guard !selectedLeadIds.isEmpty, !isBulkUpdating else { return }
+        isBulkUpdating = true
+        defer { isBulkUpdating = false }
         do {
             let _: BulkUpdateResponse = try await apiClient.request(
                 .crmBulkDelete(leadIds: Array(selectedLeadIds))
@@ -323,7 +333,9 @@ final class CRMLeadListViewModel {
     }
 
     func bulkEdit(_ edit: BulkEditRequest) async {
-        guard !selectedLeadIds.isEmpty else { return }
+        guard !selectedLeadIds.isEmpty, !isBulkUpdating else { return }
+        isBulkUpdating = true
+        defer { isBulkUpdating = false }
         do {
             let _: BulkUpdateResponse = try await apiClient.request(
                 .crmBulkEdit(leadIds: Array(selectedLeadIds), body: edit)

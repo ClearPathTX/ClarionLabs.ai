@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  AlertCircle,
   Search,
   Plus,
   Tag,
@@ -32,6 +33,27 @@ import type {
 import { apiFetch } from '../services/apiFetch'
 import { authApi } from '../services/authApi'
 import { API_URL } from '../config'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { z } from 'zod'
+import {
+  phoneSchema,
+  emailSchema,
+  optionalZipSchema,
+  firstError,
+} from '../lib/validators'
+
+// Mirrors the CreateLeadModal pattern from Bundle 3 — composes the
+// shared primitive schemas. Every contact field is optional except
+// last_name (which the existing submitCreate already enforced); the
+// add-value here is rejecting "test@test" emails, "abc" phone numbers,
+// "ASLDK" zips before they hit the server.
+const contactFormSchema = z.object({
+  last_name: z.string().trim().min(1, 'Last name is required'),
+  email: z.union([z.literal(''), emailSchema]).optional().transform((v) => (v === '' ? undefined : v)),
+  phone: z.union([z.literal(''), phoneSchema]).optional().transform((v) => (v === '' ? undefined : v)),
+  mobile: z.union([z.literal(''), phoneSchema]).optional().transform((v) => (v === '' ? undefined : v)),
+  mailing_zip: optionalZipSchema,
+})
 
 /* ── Stage colours ────────────────────────────────────────────── */
 
@@ -207,6 +229,13 @@ export const Contacts = () => {
   const [dateRange, setDateRange] = useState<DateRangeKey>('all')
   const [view, setView] = useState<ListView>(DEFAULT_VIEWS[1])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // Pagination — previously hardcoded to page 1 with no UI, which meant
+  // orgs with >100 contacts could only see the first 100. The Search box
+  // returned counts ("655 results") that were almost all unreachable.
+  const [page, setPage] = useState(1)
+  const [pageSize] = useState(100)
+  const debouncedSearch = useDebouncedValue(search, 300)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   /* ── Aux data ───────────────────────────────────────────────── */
   const [team, setTeam] = useState<TeamMember[]>([])
@@ -217,6 +246,26 @@ export const Contacts = () => {
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [form, setForm] = useState(blankForm())
+  // Per-field validation errors, keyed by schema field name. Cleared on
+  // submit-attempt and on keystroke of the affected field. Same pattern
+  // as CreateLeadModal — see Bundle 3 for the rationale.
+  const [contactFieldErrors, setContactFieldErrors] = useState<Record<string, string>>({})
+  // Class helper for the create-form inputs — swaps to red border when
+  // the field has a Zod error. Co-located with `inputCls` (module-level
+  // const) but parameterized by field name.
+  const contactInputCls = (name: string): string => (
+    contactFieldErrors[name]
+      ? 'w-full px-3 py-1.5 rounded-md bg-(--surface) border border-(--crit) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--crit)'
+      : 'w-full px-3 py-1.5 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50'
+  )
+  const clearContactFieldError = (name: string) => {
+    if (!contactFieldErrors[name]) return
+    setContactFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[name]
+      return next
+    })
+  }
 
   /* ── Bulk-label modal ───────────────────────────────────────── */
   const [showLabel, setShowLabel] = useState(false)
@@ -244,7 +293,18 @@ export const Contacts = () => {
     }
   }
 
+  // Monotonic request sequence. Each loadContacts() call captures the
+  // current value at the top; only the response whose seq matches the
+  // latest captured seq is allowed to write state. Prevents two issues
+  // with the dual-effect setup:
+  //   1. Filter change while on page > 1 — the load effect and the
+  //      page-reset effect both fire in the same render, so a stale
+  //      page-3 fetch races the corrected page-1 fetch.
+  //   2. Rapid filter clicks where responses come back out of order.
+  const loadSeqRef = useRef(0)
+
   const loadContacts = async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
     try {
       const activity_filter =
@@ -253,17 +313,19 @@ export const Contacts = () => {
       const owner_user_id =
         view.ownerScope === 'me' && currentUserId ? currentUserId : undefined
       const res = await contactApi.list({
-        search: search || undefined,
+        search: debouncedSearch.trim() || undefined,
         nurture_stage: stageFilter || undefined,
         activity_filter,
         owner_user_id,
         date_from: range.from,
         date_to: range.to,
-        page: 1,
-        page_size: 100,
+        page,
+        page_size: pageSize,
         sort_by: 'last_activity_at',
         sort_order: 'desc',
       })
+      // Stale-fetch guard — discard if a newer request started after us.
+      if (seq !== loadSeqRef.current) return
       setContacts(res.contacts)
       setTotal(res.total)
       setSelected(new Set())
@@ -274,11 +336,12 @@ export const Contacts = () => {
         setPreviewNotes([])
       }
     } catch (e) {
+      if (seq !== loadSeqRef.current) return
       console.error(e)
       setContacts([])
       setTotal(0)
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }
 
@@ -321,10 +384,17 @@ export const Contacts = () => {
     loadAuxData()
   }, [])
 
+  // Reset to page 1 whenever the filter/search criteria change. Stays
+  // separate from the loadContacts effect so a paginated browse (page 2,
+  // 3, ...) doesn't trigger an off-by-one reset on its own first render.
+  useEffect(() => {
+    setPage(1)
+  }, [activeWidget, stageFilter, dateRange, view, debouncedSearch])
+
   useEffect(() => {
     loadContacts()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWidget, stageFilter, dateRange, view])
+  }, [activeWidget, stageFilter, dateRange, view, debouncedSearch, page])
 
   /* ── Select a contact from the list ─────────────────────────── */
 
@@ -388,10 +458,24 @@ export const Contacts = () => {
 
   const submitCreate = async (saveAndNew: boolean) => {
     setCreateError(null)
-    if (!form.last_name.trim()) {
-      setCreateError('Last name is required')
+    setContactFieldErrors({})
+
+    const parseResult = contactFormSchema.safeParse({
+      last_name: form.last_name,
+      email: form.email,
+      phone: form.phone,
+      mobile: form.mobile,
+      mailing_zip: form.mailing_zip,
+    })
+    if (!parseResult.success) {
+      const errors = firstError(parseResult)
+      setContactFieldErrors(errors)
+      // last_name errors map to the existing top-banner UX so users on
+      // small viewports still see the validation outcome above the fold.
+      if (errors.last_name) setCreateError(errors.last_name)
       return
     }
+
     setCreating(true)
     try {
       const created = await contactApi.create({
@@ -635,7 +719,9 @@ export const Contacts = () => {
             onKeyDown={handleListKeyDown}
             className="w-[40%] min-w-[320px] flex-shrink-0 rounded-xl border border-(--hairline-2) bg-(--surface-2) overflow-hidden flex flex-col focus:outline-none"
           >
-            {/* Select-all header */}
+            {/* Select-all header + pagination. Without these controls, orgs
+                with >100 contacts were stuck on page 1 — the API returned
+                a total of e.g. 53,773 but only the first 100 ever rendered. */}
             <div className="flex items-center gap-2 px-3 py-2 bg-(--surface) border-b border-(--hairline) text-xs text-(--ink-soft)">
               <input
                 type="checkbox"
@@ -643,7 +729,32 @@ export const Contacts = () => {
                 onChange={toggleAll}
                 className="accent-cyan-500"
               />
-              <span>{total} contact{total === 1 ? '' : 's'}</span>
+              <span>
+                {total.toLocaleString()} contact{total === 1 ? '' : 's'}
+                {totalPages > 1 && <> {'·'} Page {page} of {totalPages.toLocaleString()}</>}
+              </span>
+              {totalPages > 1 && (
+                <div className="ml-auto flex items-center gap-1">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || loading}
+                    className="px-2 py-0.5 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="Previous page"
+                    aria-label="Previous page"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || loading}
+                    className="px-2 py-0.5 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="Next page"
+                    aria-label="Next page"
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* List body */}
@@ -821,7 +932,7 @@ export const Contacts = () => {
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-(--ok-line) text-(--ok) hover:bg-(--ok-soft) disabled:opacity-40 disabled:cursor-not-allowed transition"
                     >
                       <ArrowRightLeft className="w-3.5 h-3.5" />
-                      {preview.converted_to_lead_id ? 'Already Converted' : 'Convert to Opportunity'}
+                      {preview.converted_to_lead_id ? 'Already Converted' : 'Convert to Prospect'}
                     </button>
                   </div>
                 </div>
@@ -1058,11 +1169,11 @@ export const Contacts = () => {
                     onChange={(e) => setForm({ ...form, middle_name: e.target.value })}
                   />
                 </Field>
-                <Field label="Last Name" required>
+                <Field label="Last Name" required error={contactFieldErrors.last_name}>
                   <input
-                    className={inputCls}
+                    className={contactInputCls('last_name')}
                     value={form.last_name}
-                    onChange={(e) => setForm({ ...form, last_name: e.target.value })}
+                    onChange={(e) => { setForm({ ...form, last_name: e.target.value }); clearContactFieldError('last_name') }}
                   />
                 </Field>
                 <Field label="Suffix">
@@ -1103,11 +1214,11 @@ export const Contacts = () => {
                     onChange={(e) => setForm({ ...form, department: e.target.value })}
                   />
                 </Field>
-                <Field label="Email">
+                <Field label="Email" error={contactFieldErrors.email}>
                   <input
-                    className={inputCls}
+                    className={contactInputCls('email')}
                     value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    onChange={(e) => { setForm({ ...form, email: e.target.value }); clearContactFieldError('email') }}
                   />
                 </Field>
                 <Field label="Fax">
@@ -1117,18 +1228,18 @@ export const Contacts = () => {
                     onChange={(e) => setForm({ ...form, fax: e.target.value })}
                   />
                 </Field>
-                <Field label="Phone">
+                <Field label="Phone" error={contactFieldErrors.phone}>
                   <input
-                    className={inputCls}
+                    className={contactInputCls('phone')}
                     value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    onChange={(e) => { setForm({ ...form, phone: e.target.value }); clearContactFieldError('phone') }}
                   />
                 </Field>
-                <Field label="Mobile">
+                <Field label="Mobile" error={contactFieldErrors.mobile}>
                   <input
-                    className={inputCls}
+                    className={contactInputCls('mobile')}
                     value={form.mobile}
-                    onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                    onChange={(e) => { setForm({ ...form, mobile: e.target.value }); clearContactFieldError('mobile') }}
                   />
                 </Field>
                 <Field label="GCLID">
@@ -1178,11 +1289,11 @@ export const Contacts = () => {
                     onChange={(e) => setForm({ ...form, mailing_state: e.target.value })}
                   />
                 </Field>
-                <Field label="Zip">
+                <Field label="Zip" error={contactFieldErrors.mailing_zip}>
                   <input
-                    className={inputCls}
+                    className={contactInputCls('mailing_zip')}
                     value={form.mailing_zip}
-                    onChange={(e) => setForm({ ...form, mailing_zip: e.target.value })}
+                    onChange={(e) => { setForm({ ...form, mailing_zip: e.target.value }); clearContactFieldError('mailing_zip') }}
                   />
                 </Field>
                 <Field label="Country">
@@ -1292,11 +1403,15 @@ const Field = ({
   required,
   colSpan,
   children,
+  error,
 }: {
   label: string
   required?: boolean
   colSpan?: 1 | 2
   children: React.ReactNode
+  /** Inline error message rendered below the input. Used by Contacts
+   *  create form (Bundle 5 Zod validation rollout). */
+  error?: string
 }) => (
   <label className={`block text-xs ${colSpan === 2 ? 'md:col-span-2' : ''}`}>
     <span className={required ? 'text-(--accent)' : 'text-(--ink-soft)'}>
@@ -1304,6 +1419,12 @@ const Field = ({
       {label}
     </span>
     <div className="mt-1">{children}</div>
+    {error && (
+      <div role="alert" className="mt-1 flex items-center gap-1 text-[11px] text-(--crit)">
+        <AlertCircle className="w-3 h-3 flex-shrink-0" />
+        <span>{error}</span>
+      </div>
+    )}
   </label>
 )
 

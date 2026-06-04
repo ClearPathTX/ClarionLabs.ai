@@ -29,11 +29,18 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request, UploadFile, File
 from loguru import logger
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, field_validator
+
+from app.routes.crm._field_validators import (
+    validate_phone as _v_phone,
+    validate_email_with_tld as _v_email,
+    validate_zip as _v_zip,
+    validate_state as _v_state,
+)
 from sqlalchemy import desc, func, or_, and_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403, require_org_for_writer
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
@@ -83,6 +90,23 @@ class ContactBase(BaseModel):
     next_activity_at: Optional[datetime] = None
     owner_user_id: Optional[int] = None
 
+    # Bundle 5 — server-side mirror of the Zod contactFormSchema in
+    # Front_End_UI/clearpath-ui/src/pages/Contacts.tsx. Catches malformed
+    # values from clients that bypass the Zod gate (other CRM imports,
+    # direct API consumers, etc.). Inherited by ContactCreate.
+    _validate_phone_fields = field_validator(
+        "phone", "mobile", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_field = field_validator(
+        "email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_field = field_validator(
+        "mailing_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_field = field_validator(
+        "mailing_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
+
 
 class ContactCreate(ContactBase):
     pass
@@ -114,6 +138,22 @@ class ContactUpdate(BaseModel):
     description: Optional[str] = None
     next_activity_at: Optional[datetime] = None
     owner_user_id: Optional[int] = None
+
+    # Bundle 5 — duplicate of the ContactBase validators above; can't
+    # inherit because ContactUpdate is its own BaseModel (every field
+    # optional so PATCH semantics work). Same validators, same contract.
+    _validate_phone_fields = field_validator(
+        "phone", "mobile", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_field = field_validator(
+        "email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_field = field_validator(
+        "mailing_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_field = field_validator(
+        "mailing_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
 
 
 class ContactResponse(BaseModel):
@@ -503,8 +543,7 @@ async def create_contact(
 ):
     """Create one nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
-    if not org_id:
-        raise HTTPException(status_code=400, detail="Organization context required")
+    require_org_for_writer(user, org_id)
 
     if data.account_id:
         account = db.query(CRMAccount).filter(
@@ -584,6 +623,7 @@ async def update_contact(
 ):
     """Patch a contact — updates only fields provided."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     payload = data.model_dump(exclude_unset=True)
@@ -616,6 +656,7 @@ async def delete_contact(
 ):
     """Soft delete — flips is_deleted, keeps row for restore."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db, exclude_deleted=False)
     if contact.is_deleted:
         return
@@ -639,6 +680,7 @@ async def restore_contact(
 ):
     """Restore a soft-deleted contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db, exclude_deleted=False)
     contact.is_deleted = False
     contact.deleted_at = None
@@ -668,6 +710,7 @@ async def convert_to_lead(
     historical relationship is preserved.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
     if contact.converted_to_lead_id:
         raise HTTPException(status_code=409, detail="Contact already converted to a prospect")
@@ -677,7 +720,7 @@ async def convert_to_lead(
         organization_id=contact.organization_id,
         lead_id=f"contact-{contact.id[:8]}",
         gclid=contact.gclid,
-        status='new',
+        status='new',  # 2026-06-01: unified intake default (reverted from 'open')
         lead_source=data.lead_source or 'nurture_conversion',
         lead_created_at=datetime.utcnow(),
         contact_name=contact_name,
@@ -725,6 +768,7 @@ async def bulk_assign_label(
 ):
     """Add a tag to many contacts at once (matches "Assign Label" button)."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     if not data.contact_ids:
         return BulkLabelResponse(updated_count=0)
 

@@ -50,7 +50,7 @@ See `docs/EXTERNAL_WORKERS.md` for detailed summaries of what external workers d
 
 - **Single database**: `clarion_postgres` — shared by all three codebases
 - **Staging database**: `clarion_postgres_staging` on same RDS instance
-- **CPTS alembic conflict**: CPTS shares the DB and can overwrite `alembic_version` with its own revision. Fix via ECS task: `UPDATE alembic_version SET version_num = '<our_revision>'`, then `alembic upgrade head`.
+- **This repo OWNS the migration chain**: Migrations are created **only in ClarionLabs.ai**. CPTS Backend and Meta Ads Pipeline no longer create or affect migrations — they do not touch `alembic_version` or `alembic/versions/`. Treat this repo as the single source of truth for the schema chain. (Historical fallback: if you ever see `alembic_version` drift to an unexpected revision, fix via ECS task — `UPDATE alembic_version SET version_num = '<our_revision>'`, then `alembic upgrade head` — but this should no longer happen now that ownership is consolidated here.)
 - **Always check existing migrations** before creating new ones: `ls alembic/versions/`
 - **Always make migrations idempotent**: Use `if table_name not in existing_tables` checks
 - **Connection pool**: pool_size=5, max_overflow=10, pool_pre_ping=True
@@ -77,6 +77,57 @@ docker exec clearpath-backend python -m alembic upgrade head
 ---
 
 ## Deployment
+
+### Branch & Release Discipline (READ FIRST)
+
+The most common deploy incidents on this team come from **deploying the wrong branch** or **merging a stale branch**. These rules are mandatory.
+
+#### Deploy ONLY from `main`
+
+- **A deployment may only be run from `main`.** Never deploy from a feature branch — `deploy-ecs.sh` builds whatever is in your working tree, so deploying off a branch ships un-reviewed, un-merged code to prod.
+- "On `main`" means all three of these, not just the branch name:
+  - `git branch --show-current` → `main`
+  - `git status` → clean (no uncommitted changes)
+  - `git pull` done → local `main` is current with `origin/main` (a stale local `main` is the same bug as deploying a branch)
+- **Agent behavior:** if asked to deploy when NOT on a clean, current `main`, do **not** run the deploy. Warn clearly, state exactly why, and give the corrective steps below. Only proceed after the user explicitly confirms. (Applies to staging and production.)
+
+If you're not on a clean, current `main`, the fix is to **merge your work in properly first**:
+
+```bash
+git checkout main
+git pull origin main          # get current main
+git checkout <your-branch>
+git merge main                # update branch FROM main, resolve conflicts locally
+# ...resolve conflicts, re-run migration-chain check (below), test...
+git push                      # push the updated branch
+# open a PR → review → merge into main
+git checkout main && git pull origin main   # now you're current; THEN deploy
+```
+
+#### Merging a branch: pre-PR checklist
+
+Before opening a PR to `main`:
+
+1. **Update your branch from `main` first** — `git merge main` into your feature branch (merge, not rebase, for any branch that's been pushed/shared; rebase is fine only for a purely-local unshared branch). Resolve conflicts **locally**, not in the PR.
+2. **Check the migration chain / alembic versions.** `main` may have gained migrations your branch never saw. After merging `main` in:
+   - List revisions: `ls alembic/versions/` and confirm there's a **single linear head** — no two revisions sharing the same `down_revision` (that's a branched/forked chain and `alembic upgrade head` will fail or skip).
+   - If `main` added a migration after your branch diverged, **re-parent your migration's `down_revision`** to chain off main's new head — don't leave it pointing at the old one.
+   - Verify: `docker exec clearpath-backend python -m alembic heads` should show exactly one head; `alembic history` should show your revision chaining off main's latest.
+3. **Run the test + tsc + build gate** (see the verification gates elsewhere in this file) on the merged result, not on your pre-merge branch.
+4. Open the PR, get review, merge. **Delete the branch after merge** so nobody deploys from a stale copy later.
+5. No force-pushing or rebasing shared/pushed branches.
+
+#### Release order when a merge adds migrations
+
+Migrations are **baked into the Docker image** (`alembic/versions/` ships with `app/`). The ECS one-off migration task runs against **whatever image the task definition points at** — so you **cannot** run a new migration before the new image is built and pushed (the old running image doesn't contain your revision; you'd get "Can't locate revision").
+
+Correct sequence (additive/idempotent migrations — the default per our migration convention):
+
+1. **Build & push the new image** — `deploy-ecs.sh` builds, pushes to ECR, and updates the task definition.
+2. **Run `alembic upgrade head`** via the ECS one-off task (see Running Migrations below) — it now uses the new task-def revision, so your new migration is present.
+3. **Let the rolled service finish** — it serves against the migrated schema. (Use `--skip-build` on the deploy call if you already built in step 1.)
+
+Because our migrations are additive + idempotent, a new column existing before code uses it is harmless, and re-running is safe. **Exception:** destructive/renaming changes (dropping a column the old code still reads) need the expand/contract two-deploy dance — flag these explicitly; don't run them as a normal release.
 
 ### AWS SSO Authentication
 
@@ -314,8 +365,8 @@ docker exec -w /app clearpath-backend python -c \
 ### Migration coordination
 
 - Idempotent migrations only — `ADD COLUMN IF NOT EXISTS`, `CREATE TABLE
-  IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`. CPTS Backend shares the DB
-  and can replay revisions.
+  IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`. (This repo owns the chain;
+  idempotency still matters for safe re-runs and staging/prod parity.)
 - HNSW / CONCURRENTLY index creation runs OUTSIDE the Alembic transaction:
   call `op.execute("COMMIT")` first, then the `CREATE INDEX CONCURRENTLY`.
   Match the `m=16, ef_construction=64` parameters used by migration 028

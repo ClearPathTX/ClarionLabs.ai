@@ -9,6 +9,13 @@ actor AuthInterceptor {
     private var pendingContinuations: [CheckedContinuation<String, Error>] = []
     private let refreshTimeout: TimeInterval = 15
 
+    /// Window after a successful refresh during which a fresh 401 from a
+    /// request that was already in flight against the old bearer returns the
+    /// just-rotated token instead of triggering another /refresh. Picked
+    /// generously vs. typical network round-trip times.
+    private let postRefreshGracePeriod: TimeInterval = 2
+    private var lastRefreshSucceededAt: Date?
+
     init(tokenStore: TokenStore) {
         self.tokenStore = tokenStore
     }
@@ -21,6 +28,11 @@ actor AuthInterceptor {
         }
         if let orgId = tokenStore.organizationId {
             request.setValue(orgId, forHTTPHeaderField: "X-Organization-Id")
+        }
+        if let facilityId = tokenStore.selectedFacilityId {
+            // Backends that scope on facility read this header; backends that
+            // don't, ignore it. Forward-compatible with multi-facility rollout.
+            request.setValue(facilityId, forHTTPHeaderField: "X-Facility-Id")
         }
         return request
     }
@@ -35,10 +47,22 @@ actor AuthInterceptor {
             }
         }
 
+        // If a refresh JUST succeeded, hand back the fresh token to any
+        // request that 401'd against the old bearer before it could re-read.
+        // Without this guard, parallel in-flight requests would each trigger
+        // their own /refresh against an already-rotated refresh token.
+        if let lastSuccess = lastRefreshSucceededAt,
+           Date().timeIntervalSince(lastSuccess) < postRefreshGracePeriod,
+           let token = tokenStore.accessToken {
+            return token
+        }
+
         isRefreshing = true
 
         do {
-            // Race the refresh against a timeout
+            // Race the refresh against a timeout. group.next() can only return
+            // nil if the group is empty, which it isn't — but we guard anyway
+            // so a future refactor can't trip a force-unwrap crash.
             let newToken = try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask {
                     try await self.performTokenRefresh()
@@ -48,13 +72,16 @@ actor AuthInterceptor {
                     throw APIError.timeout
                 }
 
-                // First to finish wins — cancel the other
-                let result = try await group.next()!
+                guard let result = try await group.next() else {
+                    group.cancelAll()
+                    throw APIError.timeout
+                }
                 group.cancelAll()
                 return result
             }
 
             isRefreshing = false
+            lastRefreshSucceededAt = Date()
 
             // Resume all waiting requests with the new token
             let continuations = pendingContinuations

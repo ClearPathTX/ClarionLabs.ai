@@ -15,7 +15,6 @@ export const Login = () => {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [isDemoLoading, setIsDemoLoading] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
@@ -36,6 +35,12 @@ export const Login = () => {
       setErrors({ password: decodeURIComponent(ssoError) })
     }
   }, [searchParams])
+
+  // Surface session-expired notice. Set by apiFetch's 401 interceptor in
+  // App.tsx — the user was bounced here after their token aged out and the
+  // sliding-window renewal couldn't keep them logged in (e.g. they hit the
+  // 24h absolute session cap, or were idle past the next renewal window).
+  const sessionExpired = searchParams.get('session_expired') === '1'
 
   // Clear ALL auth data on mount to ensure fresh login
   useEffect(() => {
@@ -76,34 +81,6 @@ export const Login = () => {
     window.location.href = saasApi.getSSOLoginUrl(ssoInfo.org_slug, ssoInfo.provider_type)
   }
 
-  const handleDemoLogin = async () => {
-    setIsDemoLoading(true)
-    setErrors({})
-    try {
-      const result = await saasApi.demoLogin()
-
-      // Store SaaS auth data for SaaSProtectedRoute bridging
-      localStorage.setItem('saas_token', result.access_token)
-      localStorage.setItem('saas_user', JSON.stringify({
-        user_id: result.user_id,
-        email: 'demo@clarionlabs.ai',
-        first_name: 'Demo',
-        last_name: 'User',
-        company_name: 'Serenity Springs Recovery',
-        subscription_tier: 'professional',
-        subscription_status: 'active',
-      }))
-      localStorage.setItem('is_saas_user', 'true')
-      localStorage.setItem('is_demo_user', 'true')
-
-      setShowSplash(true)
-      setTimeout(() => navigate('/saas/dashboard'), 2400)
-    } catch (error) {
-      setErrors({ password: error instanceof Error ? error.message : 'Demo unavailable' })
-      setIsDemoLoading(false)
-    }
-  }
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrors({})
@@ -142,7 +119,7 @@ export const Login = () => {
 
   return (
     <>
-      <AuthFrame label="Sign in" tall={false} onDemoClick={handleDemoLogin}>
+      <AuthFrame label="Sign in" tall={false}>
         <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 28 }}>
           {/* Eyebrow + headline */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -170,6 +147,23 @@ export const Login = () => {
               Sign in to your ClarionLabs workspace.
             </p>
           </div>
+
+          {sessionExpired && (
+            <div
+              role="status"
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: 'rgba(244, 162, 97, 0.12)',
+                border: '1px solid rgba(244, 162, 97, 0.35)',
+                color: COLOR.ink,
+                fontSize: TYPE.body.size,
+                lineHeight: TYPE.body.leading,
+              }}
+            >
+              Your session expired. Sign in again to pick up where you left off.
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <Field label="Work email">
@@ -309,22 +303,6 @@ export const Login = () => {
             <Btn kind="secondary" type="button" onClick={() => navigate('/saas/register')}>
               Sign up for ClarionLabs
             </Btn>
-            <button
-              type="button"
-              onClick={handleDemoLogin}
-              disabled={isDemoLoading}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: COLOR.inkMute,
-                fontSize: 12,
-                cursor: isDemoLoading ? 'not-allowed' : 'pointer',
-                padding: 6,
-                opacity: isDemoLoading ? 0.6 : 1,
-              }}
-            >
-              {isDemoLoading ? 'Loading demo…' : 'Try interactive demo · No sign-up'}
-            </button>
           </div>
         </div>
       </AuthFrame>

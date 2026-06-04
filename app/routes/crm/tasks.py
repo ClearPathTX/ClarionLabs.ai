@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, func, case
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403, require_org_for_writer
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMContact, CRMTask
 from app.models.sqlalchemy_models import User
@@ -211,6 +211,7 @@ async def create_lead_task(
 ):
     """Create a task linked to a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
 
     task = CRMTask(
@@ -271,6 +272,7 @@ async def update_lead_task(
 ):
     """Update a task on a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -320,6 +322,7 @@ async def delete_lead_task(
 ):
     """Soft-delete a task."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -542,6 +545,7 @@ async def create_contact_task(
 ):
     """Create a task linked to a nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     task = CRMTask(
@@ -587,6 +591,7 @@ async def update_contact_task(
 ):
     """Update a task on a contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -636,6 +641,7 @@ async def delete_contact_task(
 ):
     """Soft-delete a task on a contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,

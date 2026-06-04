@@ -11,11 +11,11 @@ import { useChartColors, useCategoricalChartPalette } from '../lib/chartColors'
 type ReportType = 'leads_by_status' | 'leads_by_source' | 'conversion_funnel' | 'geographic' | 'team_performance' | 'activity_summary'
 
 const REPORTS: { key: ReportType; label: string; description: string }[] = [
-  { key: 'leads_by_status', label: 'Prospects by Status', description: 'Distribution of prospects across pipeline stages' },
-  { key: 'leads_by_source', label: 'Prospects by Source', description: 'Where your prospects are coming from' },
-  { key: 'conversion_funnel', label: 'Conversion Funnel', description: 'Prospect progression: Total → Contacted → VOB → Admitted' },
-  { key: 'geographic', label: 'Geographic Breakdown', description: 'Prospects and admissions by state' },
-  { key: 'team_performance', label: 'Team Performance', description: 'Notes created, tasks completed, prospects touched per user' },
+  { key: 'leads_by_status', label: 'Leads by Stage', description: 'Distribution of leads across pipeline stages' },
+  { key: 'leads_by_source', label: 'Leads by Source', description: 'Where your leads are coming from' },
+  { key: 'conversion_funnel', label: 'Conversion Funnel', description: 'Lead progression: Total → Contacted → VOB → Admitted' },
+  { key: 'geographic', label: 'Geographic Breakdown', description: 'Leads and admissions by state' },
+  { key: 'team_performance', label: 'Team Performance', description: 'Notes created, tasks completed, leads touched per user' },
   { key: 'activity_summary', label: 'Activity Summary', description: 'Notes, tasks, and activity volume breakdown' },
 ]
 
