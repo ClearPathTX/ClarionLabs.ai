@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -1133,8 +1134,9 @@ async def list_eligibility_checks(
     verified_by: Optional[str] = Query(None, description="Filter by user ID who ran the check"),
     date_from: Optional[date] = Query(None, description="Filter by date range start"),
     date_to: Optional[date] = Query(None, description="Filter by date range end"),
+    q: Optional[str] = Query(None, description="Free-text search across patient last/first name (exact, hash), member ID (exact, hash), payer name, facility, plan, and verified-by name/email (partial ILIKE)"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(50, ge=1, le=200),
 ):
     """
     List eligibility checks with advanced filtering.
@@ -1184,6 +1186,61 @@ async def list_eligibility_checks(
         query = query.filter(BenEligibilityCheck.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:
         query = query.filter(BenEligibilityCheck.created_at <= datetime.combine(date_to, datetime.max.time()))
+
+    # Free-text search across multiple fields. Patient name + member ID are
+    # encrypted at rest, so those use exact-match HMAC hash lookups. Payer,
+    # facility, plan, and rep name/email use ILIKE.
+    if q:
+        q_clean = q.strip()
+        if q_clean:
+            like_pattern = f"%{q_clean}%"
+            name_hash = compute_pii_hash(q_clean, "name")
+            default_hash = compute_pii_hash(q_clean, "default")
+
+            conditions = []
+
+            if name_hash:
+                patient_subq = db.query(BenPatient.id).filter(
+                    BenPatient.organization_id == ctx.org_id,
+                    or_(
+                        BenPatient.last_name_hash == name_hash,
+                        BenPatient.first_name_hash == name_hash,
+                    ),
+                )
+                conditions.append(BenEligibilityCheck.patient_id.in_(patient_subq))
+
+            if default_hash:
+                policy_member_subq = db.query(BenInsurancePolicy.id).filter(
+                    BenInsurancePolicy.organization_id == ctx.org_id,
+                    BenInsurancePolicy.member_id_hash == default_hash,
+                )
+                conditions.append(BenEligibilityCheck.policy_id.in_(policy_member_subq))
+
+            policy_payer_subq = db.query(BenInsurancePolicy.id).filter(
+                BenInsurancePolicy.organization_id == ctx.org_id,
+                BenInsurancePolicy.payer_name.ilike(like_pattern),
+            )
+            conditions.append(BenEligibilityCheck.policy_id.in_(policy_payer_subq))
+
+            conditions.append(BenEligibilityCheck.provider_name_used.ilike(like_pattern))
+            conditions.append(BenEligibilityCheck.plan_name.ilike(like_pattern))
+            conditions.append(BenEligibilityCheck.plan_type.ilike(like_pattern))
+
+            # User lookup — requested_by stores either an integer user ID (as string)
+            # or a non-digit sentinel like "system:auto_reverify". Fetch matching
+            # numeric IDs into a Python list so we can match against the string column.
+            user_matches = db.query(User.id).filter(
+                or_(
+                    User.full_name.ilike(like_pattern),
+                    User.email.ilike(like_pattern),
+                )
+            ).all()
+            user_id_strs = [str(u.id) for u in user_matches]
+            if user_id_strs:
+                conditions.append(BenEligibilityCheck.requested_by.in_(user_id_strs))
+
+            if conditions:
+                query = query.filter(or_(*conditions))
 
     total = query.count()
 

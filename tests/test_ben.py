@@ -806,8 +806,44 @@ class TestEligibilityCheckList:
         assert d["page"] == 1
 
     def test_list_checks_page_size_max(self, client):
-        r = client.get("/api/v1/ben/eligibility/checks?page_size=101")
+        r = client.get("/api/v1/ben/eligibility/checks?page_size=201")
         assert r.status_code == 422
+
+    def test_list_checks_page_size_200_ok(self, client):
+        r = client.get("/api/v1/ben/eligibility/checks?page_size=200")
+        assert r.status_code == 200
+        assert r.json()["page_size"] == 200
+
+    def test_list_checks_default_page_size_is_50(self, client):
+        r = client.get("/api/v1/ben/eligibility/checks")
+        assert r.status_code == 200
+        assert r.json()["page_size"] == 50
+
+    def test_list_checks_q_payer_partial(self, client):
+        # ILIKE on BenInsurancePolicy.payer_name — seeded Aetna policies
+        r = client.get("/api/v1/ben/eligibility/checks?q=aetn")
+        assert r.status_code == 200
+        checks = r.json()["checks"]
+        assert len(checks) >= 1
+        assert all(c["payer_name"].lower().startswith("aetna") for c in checks)
+
+    def test_list_checks_q_facility_partial(self, client):
+        # ILIKE on BenEligibilityCheck.provider_name_used — seeded "Test Facility One"
+        r = client.get("/api/v1/ben/eligibility/checks?q=facility")
+        assert r.status_code == 200
+        checks = r.json()["checks"]
+        assert any(c.get("facility_name") and "facility" in c["facility_name"].lower() for c in checks)
+
+    def test_list_checks_q_plan_type(self, client):
+        r = client.get("/api/v1/ben/eligibility/checks?q=PPO")
+        assert r.status_code == 200
+        checks = r.json()["checks"]
+        assert len(checks) >= 1
+
+    def test_list_checks_q_no_match(self, client):
+        r = client.get("/api/v1/ben/eligibility/checks?q=nonexistentpayerxyz123")
+        assert r.status_code == 200
+        assert r.json()["total"] == 0
 
     def test_list_checks_org_scoped(self, client):
         """3.119 — org1 client sees only org1 checks."""
