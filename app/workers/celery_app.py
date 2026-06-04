@@ -51,6 +51,8 @@ INCLUDE_MODULES = [
     'app.workers.ctm_webhook_health_tasks',
     'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
+    'app.workers.meta_change_events_health_tasks',
+    'app.workers.meta_change_events_proactive_tasks',
     'app.workers.insight_digest_tasks',
     'app.workers.synth_takeaway_tasks',
     # Phase 4 Track A — analyst thread memory (per-message embed +
@@ -388,6 +390,32 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
         'schedule': crontab(minute=17),  # Hourly at :17 to avoid clustering on the hour
         'options': {'expires': 3000}  # Expire before next run
+    },
+    # Pipeline-freshness monitor for meta_ads_change_events. The WRITER
+    # lives in the Meta Ads Pipeline repo; this task only observes
+    # max(synced_at) per org and notifies admins when the writer goes
+    # silent past STALE_HOURS. Hourly at :37 to stagger from other hourly
+    # tasks. See app/workers/meta_change_events_health_tasks.py.
+    'meta-change-events-freshness': {
+        'task': 'app.workers.meta_change_events_health_tasks.check_change_events_freshness',
+        'schedule': crontab(minute=37),
+        'options': {'expires': 3000}
+    },
+    # Tier 8a — weekly digest of high-impact Meta changes per org.
+    # Monday 7 AM UTC matches the existing insight-digest cadence so admins
+    # get all weekly summaries in one batch.
+    'meta-change-events-weekly-digest': {
+        'task': 'app.workers.meta_change_events_proactive_tasks.send_weekly_change_digest',
+        'schedule': crontab(day_of_week=1, hour=7, minute=15),
+        'options': {'expires': 7200}
+    },
+    # Tier 8b — daily smart alerts when a high-confidence pre/post move
+    # crosses CPL ±25% or ±5 leads. Cooldown is per (admin, event_id) so we
+    # don't re-fire across daily runs.
+    'meta-change-events-smart-alerts': {
+        'task': 'app.workers.meta_change_events_proactive_tasks.fire_smart_alerts',
+        'schedule': crontab(hour=8, minute=0),  # daily 8 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS

@@ -265,7 +265,8 @@ class MetaInsightsMixin:
                     start_date=start_date,
                     end_date=end_date,
                     include_demographics=meta_context.demographic_breakdown_requested,
-                    include_creatives=include_creatives or meta_context.creative_analysis_requested
+                    include_creatives=include_creatives or meta_context.creative_analysis_requested,
+                    include_change_events=meta_context.change_history_requested,
                 )
                 fetch_span.set_attribute("llm.campaigns_fetched",
                                          len(meta_data.get("campaigns", [])))
@@ -316,6 +317,18 @@ class MetaInsightsMixin:
             else:
                 system_prompt = META_ANALYST_SYSTEM_PROMPT
                 logger.info("Using Meta analyst system prompt")
+
+            # Tier 7 — when the parser flagged a change-history query, splice
+            # the rendered change-events section into the system prompt so
+            # Claude is biased to use it. The structured data is also in
+            # context_data so Claude can quote specific events.
+            change_events_data = meta_data.get("change_events") if isinstance(meta_data, dict) else None
+            if change_events_data and change_events_data.get("prompt_section"):
+                system_prompt = system_prompt + "\n\n" + change_events_data["prompt_section"]
+                logger.info(
+                    f"Spliced change-events prompt section: "
+                    f"{change_events_data['summary']['events_returned']} events"
+                )
 
             # 8. Generate insight using Claude
             response = await self.claude_service.generate_insight(

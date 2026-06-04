@@ -220,6 +220,7 @@ class CRMEnhancement(Base):
     salesforce_object_type = Column(String(20), nullable=True)  # 'Lead' or 'Opportunity'
     last_modified_by_sync = Column(Boolean, nullable=False, server_default=sa.text("false"), default=False)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
+    meta_lead_id = Column(String(50), nullable=True, index=True)  # Meta lead id — join key to organization_meta_leads.meta_lead_id
 
     # Campaign/Ad Group attribution
     campaign_id = Column(BigInteger, index=True)

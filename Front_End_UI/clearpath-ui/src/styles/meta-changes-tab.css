@@ -1,0 +1,974 @@
+/* =============================================================================
+ * Meta Ads — Changes Tab
+ * Activity-feed surface for `meta_ads_change_events`.
+ *
+ * Color philosophy: lean on --mod-meta as the surface accent; reserve red/green
+ * only for diff before/after pairs. Significance + event-type colorings are
+ * scoped to inline icon backgrounds, not loud full-card tints, so a high-density
+ * feed stays calm.
+ * ============================================================================= */
+
+/* ---------- Hero strip -------------------------------------------------- */
+.meta-v2 .mc-hero {
+  display: grid;
+  grid-template-columns: 1.2fr 1.2fr 1.2fr 1.2fr 2.4fr;
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+.meta-v2 .mc-hero-cell {
+  padding: 16px 18px;
+  border-right: 1px solid var(--border, var(--surface-3));
+  min-width: 0;
+}
+.meta-v2 .mc-hero-cell:last-child {
+  border-right: none;
+  padding: 12px 18px;
+}
+.meta-v2 .mc-hero-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--color-text-muted, #6b7280);
+  margin-bottom: 4px;
+}
+.meta-v2 .mc-hero-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--color-text, var(--text, #111827));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-v2 .mc-hero-sub {
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-v2 .mc-hero-sub-strong {
+  color: var(--mod-meta, #5b8def);
+  font-weight: 600;
+}
+.meta-v2 .mc-hero-spark {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 18px 8px;
+}
+
+/* ---------- Pipeline banner --------------------------------------------- */
+.meta-v2 .mc-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mod-meta, #5b8def) 30%, transparent);
+  color: var(--color-text, #111827);
+}
+.meta-v2 .mc-banner-icon {
+  flex-shrink: 0;
+  color: var(--mod-meta, #5b8def);
+}
+
+/* ---------- Filter bar -------------------------------------------------- */
+.meta-v2 .mc-controls {
+  background: var(--surface);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 12px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.meta-v2 .mc-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: border-color 120ms, background 120ms;
+}
+.meta-v2 .mc-search:focus-within {
+  border-color: var(--mod-meta, #5b8def);
+  background: var(--surface);
+}
+.meta-v2 .mc-search input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 13px;
+  color: var(--color-text, var(--text, #111827));
+  min-width: 0;
+}
+.meta-v2 .mc-search input::placeholder {
+  color: var(--color-text-muted, #6b7280);
+}
+
+.meta-v2 .mc-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.meta-v2 .mc-divider {
+  height: 18px;
+  width: 1px;
+  background: var(--border, var(--surface-3));
+  margin: 0 2px;
+}
+.meta-v2 .mc-controls-spacer { flex: 1; }
+
+/* ---------- Chips (presets + active filters + facets) -------------------- */
+.meta-v2 .mc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--border, var(--surface-3));
+  background: transparent;
+  color: var(--color-text, var(--text, #374151));
+  cursor: pointer;
+  transition: all 120ms;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.meta-v2 .mc-chip:hover {
+  background: var(--surface-2);
+  border-color: color-mix(in srgb, var(--mod-meta, #5b8def) 30%, var(--border, var(--surface-3)));
+}
+.meta-v2 .mc-chip.is-active {
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 14%, transparent);
+  border-color: var(--mod-meta, #5b8def);
+  color: var(--mod-meta, #5b8def);
+}
+.meta-v2 .mc-chip-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  opacity: 0.7;
+  font-weight: 600;
+}
+.meta-v2 .mc-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  opacity: 0.65;
+  margin-left: 1px;
+}
+.meta-v2 .mc-chip-x:hover { opacity: 1; }
+
+.meta-v2 .mc-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.meta-v2 .mc-active-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--color-text-muted, #6b7280);
+  margin-right: 4px;
+}
+.meta-v2 .mc-active-clear {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mod-meta, #5b8def);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.meta-v2 .mc-active-clear:hover { text-decoration: underline; }
+
+/* ---------- Feed: timeline spine + day groups --------------------------- */
+.meta-v2 .mc-feed { position: relative; }
+.meta-v2 .mc-day-group {
+  position: relative;
+  padding: 0 0 16px 0;
+}
+.meta-v2 .mc-day-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 6px 0 10px 0;
+  padding: 0 4px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2, #f5f7fa);
+  /* Subtle gradient mask so sticky doesn't crash into the next card */
+  background: linear-gradient(
+    to bottom,
+    var(--surface-2, rgba(245, 247, 250, 1)) 65%,
+    transparent 100%
+  );
+  padding-top: 8px;
+  padding-bottom: 6px;
+}
+.meta-v2 .mc-day-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--color-text, var(--text, #111827));
+}
+.meta-v2 .mc-day-date {
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-day-count {
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+.meta-v2 .mc-day-high {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+  background: color-mix(in srgb, #b45309 12%, transparent);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+/* Spine + dot per event card */
+.meta-v2 .mc-day-body {
+  position: relative;
+  padding-left: 26px;
+}
+.meta-v2 .mc-day-body::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 12px;
+  bottom: 10px;
+  width: 2px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--mod-meta, #5b8def) 35%, transparent),
+    color-mix(in srgb, var(--mod-meta, #5b8def) 8%, transparent)
+  );
+  border-radius: 999px;
+}
+
+/* ---------- Event card -------------------------------------------------- */
+.meta-v2 .mc-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: border-color 140ms, transform 140ms, box-shadow 140ms;
+}
+.meta-v2 .mc-card:hover {
+  border-color: color-mix(in srgb, var(--mod-meta, #5b8def) 45%, var(--border, var(--surface-3)));
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.meta-v2 .mc-card.is-expanded {
+  border-color: var(--mod-meta, #5b8def);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mod-meta, #5b8def) 25%, transparent), var(--shadow-sm);
+}
+.meta-v2 .mc-card.sig-high {
+  border-left: 3px solid #dc2626;
+}
+.meta-v2 .mc-card.sig-medium {
+  border-left: 3px solid #b45309;
+}
+.meta-v2 .mc-card.sig-low {
+  border-left: 3px solid color-mix(in srgb, #6b7280 50%, transparent);
+}
+
+/* Spine dot — matches the spine; sits left of the card */
+.meta-v2 .mc-card::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 18px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--mod-meta, #5b8def);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mod-meta, #5b8def) 15%, transparent);
+}
+.meta-v2 .mc-card.sig-high::before {
+  background: #dc2626;
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+  animation: mc-pulse 2.4s ease-in-out infinite;
+}
+@keyframes mc-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18); }
+  50%      { box-shadow: 0 0 0 6px rgba(220, 38, 38, 0.05); }
+}
+
+.meta-v2 .mc-card-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+/* Event-type icon — color tinted by family */
+.meta-v2 .mc-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.meta-v2 .mc-icon.fam-budget   { background: rgba(34, 197, 94, 0.12); color: #15803d; }
+.meta-v2 .mc-icon.fam-status   { background: rgba(245, 158, 11, 0.14); color: #b45309; }
+.meta-v2 .mc-icon.fam-target   { background: rgba(168, 85, 247, 0.14); color: #7e22ce; }
+.meta-v2 .mc-icon.fam-creative { background: rgba(236, 72, 153, 0.14); color: #be185d; }
+.meta-v2 .mc-icon.fam-schedule { background: rgba(14, 165, 233, 0.14); color: #0369a1; }
+.meta-v2 .mc-icon.fam-create   { background: rgba(20, 184, 166, 0.14); color: #0f766e; }
+.meta-v2 .mc-icon.fam-delete   { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+.meta-v2 .mc-icon.fam-other    { background: color-mix(in srgb, var(--mod-meta, #5b8def) 14%, transparent); color: var(--mod-meta, #5b8def); }
+
+.meta-v2 .mc-body { flex: 1; min-width: 0; }
+
+.meta-v2 .mc-headline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+.meta-v2 .mc-headline {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text, var(--text, #111827));
+  letter-spacing: -0.01em;
+}
+
+.meta-v2 .mc-sig {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.meta-v2 .mc-sig.sig-high   { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
+.meta-v2 .mc-sig.sig-medium { background: rgba(245, 158, 11, 0.14); color: #b45309; }
+.meta-v2 .mc-sig.sig-low    { background: rgba(107, 114, 128, 0.12); color: #6b7280; }
+
+.meta-v2 .mc-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-meta-dot {
+  color: var(--color-text-muted, #6b7280);
+  opacity: 0.45;
+  font-size: 10px;
+  line-height: 1;
+}
+.meta-v2 .mc-object-type {
+  text-transform: uppercase;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: color-mix(in srgb, var(--mod-meta, #5b8def) 80%, var(--color-text-muted, #6b7280));
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 8%, transparent);
+  padding: 1px 7px;
+  border-radius: 4px;
+  line-height: 1.5;
+}
+.meta-v2 .mc-object-name {
+  color: var(--color-text, var(--text, #374151));
+  font-weight: 500;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta-v2 .mc-actor-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.meta-v2 .mc-actor-name {
+  color: var(--color-text, var(--text, #374151));
+  font-weight: 500;
+}
+.meta-v2 .mc-time {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+.meta-v2 .mc-chevron {
+  flex-shrink: 0;
+  color: var(--color-text-muted, #6b7280);
+  margin-top: 8px;
+  transition: transform 160ms;
+}
+.meta-v2 .mc-card.is-expanded .mc-chevron { transform: rotate(90deg); }
+
+/* Actor avatar — deterministic color via inline style */
+.meta-v2 .mc-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+}
+
+/* ---------- Expanded body: diff + metric slice -------------------------- */
+.meta-v2 .mc-expanded {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border, var(--surface-3));
+}
+.meta-v2 .mc-diff-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 14px 1fr;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  padding: 5px 0;
+}
+.meta-v2 .mc-diff-label {
+  font-weight: 500;
+  color: var(--color-text-muted, #6b7280);
+  text-transform: capitalize;
+}
+.meta-v2 .mc-diff-before, .meta-v2 .mc-diff-after {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  word-break: break-word;
+  white-space: pre-wrap;  /* honor newlines in multi-line JSON fallback */
+  line-height: 1.4;
+}
+/* Diff palette is intentionally neutral.
+ * Before = muted (struck-through-feeling), After = emphasized text.
+ * The arrow + the side carries the direction; the colors no longer
+ * imply "removed" vs "added" because that read is misleading for
+ * status changes ("ACTIVE → PAUSED" should not glow green-good). */
+.meta-v2 .mc-diff-before {
+  color: var(--color-text-muted, #6b7280);
+  background: var(--surface-2);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-text-muted, #6b7280) 45%, transparent);
+}
+.meta-v2 .mc-diff-after {
+  color: var(--color-text, #111827);
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 7%, transparent);
+  font-weight: 600;
+}
+.meta-v2 .mc-diff-arrow {
+  text-align: center;
+  color: var(--color-text-muted, #6b7280);
+  font-size: 14px;
+}
+
+.meta-v2 .mc-slice-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--color-text-muted, #6b7280);
+  margin: 10px 0 4px 0;
+}
+
+/* Account-name chip — only rendered when account_name is present so we can
+ * show WHICH account an event belongs to in "All accounts" views. Kept
+ * intentionally soft so it sits beside the actor avatar without competing. */
+.meta-v2 .mc-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text, #374151);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+/* Metadata grid in the expanded view — shows the data the card omits
+ * (raw event_type code, object_id, synced_at, translated string). */
+.meta-v2 .mc-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 18px;
+  font-size: 11px;
+  margin: 4px 0 12px 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+.meta-v2 .mc-detail-kv {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.meta-v2 .mc-detail-k {
+  color: var(--color-text-muted, #6b7280);
+  text-transform: uppercase;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  min-width: 64px;
+  flex-shrink: 0;
+}
+.meta-v2 .mc-detail-v {
+  color: var(--color-text, #374151);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Object context strip (Tier 1) ------------------------------- */
+.meta-v2 .mc-ctx {
+  margin: 4px 0 14px 0;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--mod-meta, #5b8def) 32%, var(--border, var(--surface-3)));
+  border-radius: 10px;
+  overflow: hidden;
+}
+/* When the object isn't in our local mirror, dial the panel back to a
+ * neutral gray so it reads as "informational / absent" rather than
+ * "important / current state". */
+.meta-v2 .mc-ctx.is-missing {
+  border-color: var(--border, var(--surface-3));
+}
+.meta-v2 .mc-ctx-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 8%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--mod-meta, #5b8def) 18%, transparent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--mod-meta, #5b8def);
+}
+.meta-v2 .mc-ctx.is-missing .mc-ctx-head {
+  background: var(--surface-2);
+  border-bottom-color: var(--border, var(--surface-3));
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-ctx-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #111827);
+  text-transform: none;
+  letter-spacing: 0;
+  margin-left: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta-v2 .mc-ctx-crumb {
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+  padding: 6px 14px 0 14px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.meta-v2 .mc-ctx-crumb strong {
+  color: var(--color-text, #374151);
+  font-weight: 600;
+}
+.meta-v2 .mc-ctx-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 1px;
+  background: var(--border, var(--surface-3));
+}
+.meta-v2 .mc-ctx-field {
+  background: var(--surface);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.meta-v2 .mc-ctx-k {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-ctx-v {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text, #111827);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta-v2 .mc-ctx-v.kind-money {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.meta-v2 .mc-ctx-v.kind-status,
+.meta-v2 .mc-ctx-v.kind-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.meta-v2 .mc-ctx-v.kind-status.status-active,
+.meta-v2 .mc-ctx-v.kind-status.status-enabled {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+}
+.meta-v2 .mc-ctx-v.kind-status.status-paused,
+.meta-v2 .mc-ctx-v.kind-status.status-disabled,
+.meta-v2 .mc-ctx-v.kind-status.status-inactive {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+.meta-v2 .mc-ctx-v.kind-status.status-deleted,
+.meta-v2 .mc-ctx-v.kind-status.status-archived,
+.meta-v2 .mc-ctx-v.kind-status.status-rejected {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+}
+.meta-v2 .mc-ctx-v.kind-badge {
+  background: color-mix(in srgb, var(--mod-meta, #5b8def) 12%, transparent);
+  color: var(--mod-meta, #5b8def);
+}
+.meta-v2 .mc-ctx-empty {
+  padding: 14px;
+  font-size: 12px;
+  color: var(--color-text-muted, #6b7280);
+  font-style: italic;
+}
+
+/* ---------- Impact chip (Tier 2) ---------------------------------------- */
+.meta-v2 .mc-impact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  flex-shrink: 0;
+}
+.meta-v2 .mc-impact.imp-up    { background: rgba(34, 197, 94, 0.16); color: #15803d; }
+.meta-v2 .mc-impact.imp-down  { background: rgba(220, 38, 38, 0.14); color: #b91c1c; }
+.meta-v2 .mc-impact.imp-flat  { background: var(--surface-2); color: var(--color-text-muted, #6b7280); }
+.meta-v2 .mc-impact.imp-leads { background: rgba(91, 141, 239, 0.16); color: var(--mod-meta, #5b8def); }
+.meta-v2 .mc-impact-conf {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  opacity: 0.75;
+  margin-left: 2px;
+}
+.meta-v2 .mc-impact-skeleton {
+  background: var(--surface-2);
+  border-radius: 999px;
+  height: 18px;
+  width: 90px;
+  animation: mc-shimmer 1.4s ease-in-out infinite;
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ---------- Impact detail panel (in expanded card) ---------------------- */
+.meta-v2 .mc-impact-panel {
+  background: var(--surface-2);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--color-text, #374151);
+  line-height: 1.5;
+}
+.meta-v2 .mc-impact-panel.is-empty {
+  font-style: italic;
+  color: var(--color-text-muted, #6b7280);
+}
+/* "Limited context" — the single notice we render when ctx/impact/slice
+ * are ALL empty. Replaces three separate "we don't have this" panels so
+ * the expanded card doesn't read as a wall of negative space. */
+.meta-v2 .mc-limited {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: var(--surface-2);
+  border: 1px dashed var(--border, var(--surface-3));
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 4px 0 12px 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #6b7280);
+  line-height: 1.5;
+}
+.meta-v2 .mc-limited-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--color-text-muted, #6b7280);
+  opacity: 0.7;
+}
+.meta-v2 .mc-limited-title {
+  display: block;
+  font-weight: 600;
+  color: var(--color-text, #374151);
+  margin-bottom: 2px;
+}
+.meta-v2 .mc-impact-row-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  gap: 12px;
+  margin-top: 6px;
+}
+.meta-v2 .mc-impact-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.meta-v2 .mc-impact-cell-k {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-impact-cell-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text, #111827);
+}
+.meta-v2 .mc-impact-cell-delta {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.meta-v2 .mc-impact-cell-delta.imp-up   { color: #15803d; }
+.meta-v2 .mc-impact-cell-delta.imp-down { color: #b91c1c; }
+.meta-v2 .mc-impact-cell-delta.imp-flat { color: var(--color-text-muted, #6b7280); }
+
+.meta-v2 .mc-impact-leads {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border, var(--surface-3));
+}
+.meta-v2 .mc-impact-leads-head {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-muted, #6b7280);
+  margin-bottom: 5px;
+}
+.meta-v2 .mc-impact-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--color-text, #374151);
+}
+.meta-v2 .mc-impact-lead-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--mod-meta, #5b8def);
+  flex-shrink: 0;
+}
+.meta-v2 .mc-impact-lead-time {
+  font-size: 10.5px;
+  color: var(--color-text-muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.meta-v2 .mc-impact-disclaimer {
+  font-size: 10.5px;
+  color: var(--color-text-muted, #6b7280);
+  font-style: italic;
+  margin-top: 6px;
+}
+
+/* Raw-payload disclosure */
+.meta-v2 .mc-raw-toggle {
+  margin-top: 10px;
+  font-size: 11px;
+  background: none;
+  border: none;
+  color: var(--mod-meta, #5b8def);
+  cursor: pointer;
+  padding: 2px 0;
+  font-weight: 500;
+}
+.meta-v2 .mc-raw-toggle:hover { text-decoration: underline; }
+.meta-v2 .mc-raw-payload {
+  margin-top: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--color-text, #374151);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+}
+
+/* ---------- Empty / loading states -------------------------------------- */
+.meta-v2 .mc-empty {
+  background: var(--surface);
+  border: 1px dashed var(--border, var(--surface-3));
+  border-radius: 12px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--color-text-muted, #6b7280);
+}
+.meta-v2 .mc-empty-icon {
+  opacity: 0.35;
+  margin-bottom: 10px;
+}
+.meta-v2 .mc-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text, var(--text, #374151));
+  margin-bottom: 4px;
+}
+.meta-v2 .mc-empty-sub { font-size: 12.5px; }
+
+.meta-v2 .mc-skeleton {
+  background: var(--surface);
+  border: 1px solid var(--border, var(--surface-3));
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.meta-v2 .mc-skeleton-pulse {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-shimmer 1.4s ease-in-out infinite;
+  border-radius: 6px;
+}
+@keyframes mc-shimmer {
+  0%   { background-position: -100% 0; }
+  100% { background-position:  100% 0; }
+}
+
+/* ---------- Sort/group toggle ------------------------------------------- */
+.meta-v2 .mc-toggle-group {
+  display: inline-flex;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 1px;
+}
+.meta-v2 .mc-toggle-btn {
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted, #6b7280);
+  cursor: pointer;
+  font-weight: 500;
+  transition: color 120ms, background 120ms;
+}
+.meta-v2 .mc-toggle-btn:hover {
+  color: var(--color-text, #374151);
+}
+.meta-v2 .mc-toggle-btn.is-active {
+  background: var(--surface);
+  color: var(--mod-meta, #5b8def);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+.meta-v2 .mc-toggle-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--color-text-muted, #6b7280);
+  margin-right: 6px;
+}
+
+/* ---------- Load more -------------------------------------------------- */
+.meta-v2 .mc-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0;
+}

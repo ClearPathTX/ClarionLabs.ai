@@ -50,6 +50,10 @@ class MetaQueryContext:
     genders: List[str]
     compare_creatives: bool
     video_metrics_requested: bool
+    # Tier 7 — set when the query intent matches `change_history` patterns
+    # (above) so the analyst fetcher pulls + injects change events into the
+    # prompt context. False keeps the fast path cheap.
+    change_history_requested: bool = False
 
 
 # Platform detection keywords
@@ -142,7 +146,22 @@ QUERY_INTENT_PATTERNS: Dict[str, List[str]] = {
     "audience_analysis": [
         "audience", "targeting", "demographics", "who is", "age", "gender",
         "interest", "behavior", "lookalike"
-    ]
+    ],
+    # Tier 7 — flag queries that should pull change-history context so the
+    # analyst can quote specific edits / actors / pre-post deltas. Keywords
+    # are deliberately broad — false-positive on the fast path costs us one
+    # cached query; false-negative makes Claude answer "I don't know why
+    # CPA moved" when the answer is in the data.
+    "change_history": [
+        "what changed", "what's changed", "what has changed",
+        "why did", "why does", "why is", "explain", "explanation",
+        "last week", "this week", "yesterday", "today",
+        "since", "before", "after", "ago",
+        "modified", "edited", "updated", "tweaked",
+        "who changed", "who did", "who made",
+        "history", "activity", "audit", "log", "timeline",
+        "spike", "drop", "moved", "shift", "jump", "fall",
+    ],
 }
 
 # Metric synonyms for better matching
@@ -211,6 +230,11 @@ class MetaQueryParser:
         """
         query_lower = query.lower()
 
+        # Tier 7 — flag change-history queries early so the data fetcher
+        # pulls events alongside metrics.
+        intents = self.detect_query_intent(query) if hasattr(self, "detect_query_intent") else []
+        change_history_requested = "change_history" in intents
+
         return MetaQueryContext(
             platform=self.detect_platform(query),
             ad_types=self._extract_ad_types(query_lower),
@@ -220,7 +244,8 @@ class MetaQueryParser:
             age_ranges=self._extract_age_ranges(query_lower),
             genders=self._extract_genders(query_lower),
             compare_creatives=self._wants_creative_comparison(query_lower),
-            video_metrics_requested=self._wants_video_metrics(query_lower)
+            video_metrics_requested=self._wants_video_metrics(query_lower),
+            change_history_requested=change_history_requested,
         )
 
     def _extract_ad_types(self, query: str) -> List[MetaAdType]:

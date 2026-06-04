@@ -7,6 +7,8 @@ import { CreativeLeaderboardPanel } from '../overview/CreativeLeaderboardPanel'
 import { LeadsFunnelPanel } from '../overview/LeadsFunnelPanel'
 import { InsightsRail } from '../overview/InsightsRail'
 import { AccountHealthHero } from '../overview/AccountHealthHero'
+import { BiggestChangesPanel } from '../overview/BiggestChangesPanel'
+import '../../../../styles/meta-changes-tab.css'
 import { PlacementBreakdownPanel, TimeOfDayHeatmap } from '../breakdowns'
 import { type MetaScope, scopeWindowLabel } from '../scope'
 
@@ -44,6 +46,12 @@ export const OverviewTab = ({ scope, refreshNonce }: OverviewTabProps) => {
         <PerformanceChart {...commonProps} />
         <BudgetPacingPanel {...commonProps} />
       </div>
+
+      {/* Biggest changes this week — ranked by absolute impact (CPL/leads/spend
+          delta in pre/post 7d window). Click a row → Changes tab pre-filtered
+          to that day. */}
+      <BiggestChangesPanel {...commonProps} />
+      <div style={{ height: 28 }} />
 
       <div className="ma-sec-head">
         <h2>Top campaigns</h2>

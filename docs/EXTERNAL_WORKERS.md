@@ -199,6 +199,31 @@ These predate the SaaS architecture and only serve the internal org:
 | Every 60s | `publish_queue_depth_metric` | Infrastructure — CloudWatch auto-scaling |
 | Every 6 hrs | `refresh_org_tokens` | All orgs — keep OAuth tokens warm |
 
+### Meta Ads Pipeline — `meta_ads_change_events` writer
+
+| Field | Value |
+|---|---|
+| **Repo** | `Meta-ads-pipeline` (separate codebase, `/Users/krod/ClearPath/Meta-ads-pipeline/`) |
+| **What it writes** | `meta_ads_change_events` — Meta's Activity Log / Change History events surfaced by the `/act_<id>/activities` Graph edge |
+| **When** | Hourly Celery beat task in the pipeline repo. Initial backfill per account is the full 180-day Meta retention window |
+| **Source API** | `GET /act_<account_id>/activities?fields=event_type,event_time,object_id,object_name,object_type,actor_id,actor_name,extra_data,translated_event_type` |
+| **Watermark** | `organization_meta_ads_accounts.last_change_events_synced_at` (this repo owns the column; pipeline reads + writes it) |
+| **Idempotency** | `INSERT ... ON CONFLICT (organization_id, dedup_hash) DO NOTHING` — `dedup_hash` is SHA-256(event_time, event_type, object_id, actor_id, extra_data) |
+| **Auth** | Pipeline reads + decrypts `organization_meta_ads_accounts.access_token` (per-account Meta OAuth long-lived token) |
+| **Object types** | `ACCOUNT`, `CAMPAIGN_GROUP` (= UI "campaign"), `CAMPAIGN` (= UI "ad set"), `ADGROUP` (= UI "ad"). Legacy naming — translated at the API boundary in `app/services/meta_change_event_renderer.py` |
+
+**Observers in THIS repo** (read-only against the table — never write to Meta):
+
+- `app/routes/meta_change_events_api.py` — `/meta/dashboard/changes*` endpoints (feed, summary, health, context, impact, ranked, actors, pulse/campaigns, sessions, creative-diff) powering the Changes tab + chart marker overlay + impact attribution
+- `app/workers/meta_change_events_health_tasks.py` — hourly check that `max(synced_at)` is fresh per org; admin notification when the writer goes silent past the 6-hour stale threshold
+- `app/workers/meta_change_events_proactive_tasks.py` — Monday weekly digest + daily smart alerts (Tier 8). Notifications only
+- `app/llm/fetchers/meta_change_event_fetcher.py` — pulls events into the AI Analyst's data blob + injects a rendered prompt section when the query intent matches `change_history`
+
+**Operational notes**:
+- The writer (pipeline repo) and observers (this repo) communicate purely through the schema. No webhook, no message bus.
+- If the writer is offline, this repo keeps rendering the data it already has; the Changes tab surfaces a "Pipeline is stale" banner via `/health` once `max(synced_at)` exceeds 6 hours.
+- Per CLAUDE.md: do NOT add data-sync workers to this repo. Anything that calls `graph.facebook.com` lives in the Meta Ads Pipeline.
+
 ### Internal vs External Org Summary
 
 | Capability | Internal Org | External Orgs |

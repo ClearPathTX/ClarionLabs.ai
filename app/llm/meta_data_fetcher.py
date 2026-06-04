@@ -27,6 +27,7 @@ from app.llm.fetchers import (
     MetaCampaignFetcherMixin,
     MetaCreativeFetcherMixin,
     MetaAttributionFetcherMixin,
+    MetaChangeEventFetcherMixin,
 )
 
 
@@ -34,6 +35,7 @@ class MetaDataFetcher(
     MetaCampaignFetcherMixin,
     MetaCreativeFetcherMixin,
     MetaAttributionFetcherMixin,
+    MetaChangeEventFetcherMixin,
 ):
     """
     Fetches and aggregates Meta Ads data for AI analysis.
@@ -61,6 +63,7 @@ class MetaDataFetcher(
         include_demographics: bool = True,
         include_creatives: bool = True,
         include_media: bool = False,
+        include_change_events: bool = False,
         data_budget: Optional[DataBudget] = None,
         override_campaign_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
@@ -192,6 +195,23 @@ class MetaDataFetcher(
         if creatives and len(creatives) >= creative_limit:
             data_warnings.append(f"Creatives limited to top {creative_limit} by spend. Some creatives may not be shown.")
 
+        # Tier 7 — pull change events when the parser flagged this query as
+        # history-related ("why did", "what changed", "last week", actor name,
+        # etc.). Off by default to keep the fast path cheap; the caller flips
+        # `include_change_events=True` based on `MetaQueryParser.intents`.
+        change_events_data: Optional[Dict[str, Any]] = None
+        if include_change_events:
+            try:
+                change_events_data = self.fetch_change_events(
+                    account_ids=account_ids,
+                    campaign_ids=campaign_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"fetch_change_events failed (non-fatal): {e}")
+                change_events_data = None
+
         result = {
             "accounts": accounts,
             "campaigns": campaigns,
@@ -200,6 +220,7 @@ class MetaDataFetcher(
             "daily_trends": daily_trends,
             "demographics": demographics or [],
             "creatives": creatives or [],
+            "change_events": change_events_data,
             "date_range": {"start": start_date.isoformat(), "end": end_date.isoformat()},
             "summary": summary,
             "data_freshness": data_freshness,

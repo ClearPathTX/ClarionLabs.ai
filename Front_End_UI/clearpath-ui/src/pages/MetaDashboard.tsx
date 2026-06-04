@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Users,
   Inbox,
+  History,
   RefreshCw,
   Download,
   type LucideIcon,
@@ -23,6 +24,7 @@ import { AdSetsTab } from '../components/meta/v2/tabs/AdSetsTab'
 import { AdsTab } from '../components/meta/v2/tabs/AdsTab'
 import { AudiencesTab } from '../components/meta/v2/tabs/AudiencesTab'
 import { LeadsTab } from '../components/meta/v2/tabs/LeadsTab'
+import { ChangesTab } from '../components/meta/v2/tabs/ChangesTab'
 import { AdSetDetailDrawer } from '../components/meta/v2/adsets/AdSetDetailDrawer'
 import {
   metaAdsApi,
@@ -30,11 +32,12 @@ import {
   clearMetaAdsCache,
 } from '../services/metaAdsApi'
 import { clearMetaDashboardV2Cache } from '../services/metaDashboardV2Api'
+import { clearMetaChangeEventsCache } from '../services/metaChangeEventsApi'
 import { useFacilityFilter } from '../hooks/useFacilityFilter'
 import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
 import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
 
-type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads'
+type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads' | 'changes'
 
 interface TabDef {
   id: TabId
@@ -49,6 +52,7 @@ const TABS: TabDef[] = [
   { id: 'ads', label: 'Ads', icon: ImageIcon },
   { id: 'audiences', label: 'Audiences', icon: Users },
   { id: 'leads', label: 'Leads', icon: Inbox },
+  { id: 'changes', label: 'Changes', icon: History },
 ]
 
 const DATE_OPTIONS = [
@@ -73,7 +77,8 @@ const isTabId = (v: string | null): v is TabId =>
   v === 'ad-sets' ||
   v === 'ads' ||
   v === 'audiences' ||
-  v === 'leads'
+  v === 'leads' ||
+  v === 'changes'
 
 export const MetaDashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -299,6 +304,7 @@ export const MetaDashboard = () => {
               // and look like a no-op.
               clearMetaAdsCache()
               clearMetaDashboardV2Cache()
+              clearMetaChangeEventsCache()
               setRefreshNonce(n => n + 1)
             }}
           >
@@ -335,6 +341,9 @@ export const MetaDashboard = () => {
           )}
           {activeTab === 'leads' && (
             <LeadsTab scope={scope} refreshNonce={refreshNonce} />
+          )}
+          {activeTab === 'changes' && (
+            <ChangesTab scope={scope} refreshNonce={refreshNonce} />
           )}
         </div>
 

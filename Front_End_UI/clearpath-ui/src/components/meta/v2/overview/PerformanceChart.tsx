@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Activity } from 'lucide-react'
 import { metaAdsApi, type TimeSeriesPoint } from '../../../../services/metaAdsApi'
 import { type MetaScope, scopeWindowLabel } from '../scope'
+import { ChangeMarkerLayer } from './ChangeMarkerLayer'
 
 interface Props {
   scope: MetaScope
   refreshNonce?: number
 }
+
+type MarkerDensity = 'off' | 'significant' | 'all'
+
+const MARKER_STORAGE_KEY = 'meta-perf-chart-markers'
 
 export const PerformanceChart = ({ scope, refreshNonce }: Props) => {
   const [series, setSeries] = useState<TimeSeriesPoint[]>([])
@@ -13,6 +19,27 @@ export const PerformanceChart = ({ scope, refreshNonce }: Props) => {
   const [error, setError] = useState<string | null>(null)
   const [hover, setHover] = useState<number | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
+  // Change-event marker density. Default to 'significant' so a noisy account
+  // doesn't dot the chart with creative-thumbnail regenerations. Persisted to
+  // localStorage so the user's preference sticks across reloads.
+  const [markerDensity, setMarkerDensity] = useState<MarkerDensity>(() => {
+    if (typeof window === 'undefined') return 'significant'
+    const v = window.localStorage.getItem(MARKER_STORAGE_KEY)
+    return v === 'off' || v === 'all' || v === 'significant' ? v : 'significant'
+  })
+
+  const cycleMarkerDensity = () => {
+    setMarkerDensity((cur) => {
+      const next: MarkerDensity =
+        cur === 'off' ? 'significant' : cur === 'significant' ? 'all' : 'off'
+      try {
+        window.localStorage.setItem(MARKER_STORAGE_KEY, next)
+      } catch {
+        /* private mode etc. — ignore */
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -114,6 +141,44 @@ export const PerformanceChart = ({ scope, refreshNonce }: Props) => {
             />
             Leads
           </span>
+          {/* Change-event marker toggle — cycles off → significant → all.
+              Persisted so the user's pick survives reloads (see useState init). */}
+          <button
+            type="button"
+            onClick={cycleMarkerDensity}
+            title={
+              markerDensity === 'off'
+                ? 'Show change events on this chart'
+                : markerDensity === 'significant'
+                  ? 'Showing high-impact change events only — click to show all'
+                  : 'Showing all change events — click to hide'
+            }
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: 11,
+              padding: '2px 8px',
+              borderRadius: 999,
+              border: '1px solid',
+              borderColor:
+                markerDensity === 'off'
+                  ? 'rgba(184,193,204,0.3)'
+                  : 'rgba(91,141,239,0.6)',
+              background:
+                markerDensity === 'off'
+                  ? 'transparent'
+                  : 'rgba(91,141,239,0.12)',
+              color: markerDensity === 'off' ? '#8b95a5' : '#7fc0ff',
+              cursor: 'pointer',
+              fontWeight: 600,
+            }}
+          >
+            <Activity size={11} />
+            {markerDensity === 'off' && 'Changes'}
+            {markerDensity === 'significant' && 'High-impact'}
+            {markerDensity === 'all' && 'All changes'}
+          </button>
         </div>
       </div>
 
@@ -187,6 +252,22 @@ export const PerformanceChart = ({ scope, refreshNonce }: Props) => {
             strokeLinejoin="round"
             strokeLinecap="round"
           />
+          {/* Change-event markers — rendered above the area fills but below
+              the peak/hover annotations so the latter stay grabbable. The
+              chart's xs() coordinate fn doubles as the layer's xMap so the
+              markers sit exactly above the right day on the x-axis. */}
+          {markerDensity !== 'off' && series.length > 0 && (
+            <ChangeMarkerLayer
+              labels={labels}
+              xMap={xs}
+              topY={pad}
+              bottomY={H - pad}
+              scope={scope}
+              refreshNonce={refreshNonce}
+              density={markerDensity === 'all' ? 'all' : 'significant'}
+              visible
+            />
+          )}
           {/* Peak annotation */}
           {peakVal > 0 && (
             <>

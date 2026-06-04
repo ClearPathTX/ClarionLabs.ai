@@ -26,6 +26,7 @@ from app.llm.fetchers.cross_attribution_fetcher import CrossAttributionFetcherMi
 from app.llm.fetchers.meta_campaign_fetcher import MetaCampaignFetcherMixin
 from app.llm.fetchers.meta_creative_fetcher import MetaCreativeFetcherMixin
 from app.llm.fetchers.meta_attribution_fetcher import MetaAttributionFetcherMixin
+from app.llm.fetchers.meta_change_event_fetcher import MetaChangeEventFetcherMixin
 
 __all__ = [
     # Google Ads
@@ -47,4 +48,5 @@ __all__ = [
     "MetaCampaignFetcherMixin",
     "MetaCreativeFetcherMixin",
     "MetaAttributionFetcherMixin",
+    "MetaChangeEventFetcherMixin",
 ]
