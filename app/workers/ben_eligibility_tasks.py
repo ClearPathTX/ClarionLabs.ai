@@ -14,23 +14,11 @@ future, add it back behind an explicit per-org opt-in flag, with rate limits
 and rep-attribution. Do NOT just restore from git history.
 """
 
-from celery import shared_task
-from datetime import datetime, timedelta
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from loguru import logger
-import os
 
 from app.workers.celery_app import celery_app
-from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
-from app.models.sqlalchemy_models import (
-    BenPatient,
-    BenInsurancePolicy,
-    BenEligibilityCheck,
-    BenCheckHistory,
-    User,
-)
-from app.services.stedi_service import stedi_service
-import uuid
+from app.db.session import get_unscoped_session
 
 # Observation-learned rows seen at least this many times are surfaced as
 # candidates for human promotion to canonical (source='manual'). Mirrors the
@@ -49,61 +37,14 @@ def get_db():
         raise
 
 
-@celery_app.task(name='app.workers.ben_eligibility_tasks.check_expiring_coverage')
-def check_expiring_coverage(days_ahead: int = 30):
-    """
-    Find patients with coverage expiring in the next N days.
-
-    Pure read-only — does NOT trigger any 270/271 calls. Returns a list of
-    alerts so an upstream caller (UI dashboard or notification job) can decide
-    what to do.
-
-    Args:
-        days_ahead: Number of days to look ahead for expiring coverage
-
-    Returns:
-        Dict with expiring coverage alerts
-    """
-    logger.info(f"Checking for coverage expiring in next {days_ahead} days")
-
-    db = get_db()
-    try:
-        from datetime import date
-
-        today = date.today()
-        expiration_cutoff = today + timedelta(days=days_ahead)
-
-        # Find checks with plan_end_date within the window
-        expiring = db.query(BenEligibilityCheck).filter(
-            BenEligibilityCheck.plan_end_date != None,
-            BenEligibilityCheck.plan_end_date >= today,
-            BenEligibilityCheck.plan_end_date <= expiration_cutoff,
-            BenEligibilityCheck.is_active == True,
-        ).all()
-
-        alerts = []
-        for check in expiring:
-            patient = check.patient
-            policy = check.policy
-            days_until = (check.plan_end_date - today).days
-
-            alerts.append({
-                "patient_id": str(patient.id),
-                "patient_name": f"{patient.last_name}, {patient.first_name}",
-                "payer": policy.payer_name,
-                "member_id": policy.member_id,
-                "plan_end_date": check.plan_end_date.isoformat(),
-                "days_until_expiration": days_until,
-            })
-
-        logger.info(f"Found {len(alerts)} patients with expiring coverage")
-        return {"expiring_count": len(alerts), "alerts": alerts}
-
-    except Exception as e:
-        logger.error(f"Error checking expiring coverage: {e}")
-        raise
-    finally:
-        db.close()
+# check_expiring_coverage REMOVED 2026-06-04 — the weekly coverage-lapse alert
+# was retired at the team's request ("we do not want to use that anymore at all").
+# Task code deleted entirely (mirroring auto_reverify_census / process_batch_
+# eligibility above) so it can't be re-enabled by editing only a beat schedule.
+# Beat entries (celery_app.py + task_manager.py) and the sync-monitor entry were
+# removed in the same change. If coverage-expiry alerting is wanted again, rebuild
+# it behind an explicit opt-in with null-safe patient/policy handling — the prior
+# version dereferenced check.patient/check.policy without guarding orphaned rows.
 
 
 def _fetch_external_prefix_sources() -> List[Dict[str, Any]]:

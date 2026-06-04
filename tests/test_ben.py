@@ -3276,35 +3276,9 @@ import os as _os_celery
 # tasks behind a per-org opt-in flag, not a straight `git revert`.
 
 
-class TestCheckExpiringCoverage:
-    """B.E.N.md 23.37-23.43 — check_expiring_coverage worker tests."""
-
-    # 23.37 — Default 30 days
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    def test_default_30_days(self, mock_get_db):
-        from app.workers.ben_eligibility_tasks import check_expiring_coverage
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.filter.return_value.all.return_value = []
-        result = check_expiring_coverage()
-        assert result["expiring_count"] == 0
-
-    # 23.38 — Custom days
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    def test_custom_days(self, mock_get_db):
-        from app.workers.ben_eligibility_tasks import check_expiring_coverage
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.filter.return_value.all.return_value = []
-        result = check_expiring_coverage(days_ahead=7)
-        assert result["expiring_count"] == 0
-
-    # 23.43 — Days until calculation
-    def test_days_until_calculation(self):
-        from datetime import timedelta
-        plan_end = date.today() + timedelta(days=10)
-        days_until = (plan_end - date.today()).days
-        assert days_until == 10
+# TestCheckExpiringCoverage was removed on 2026-06-04 along with the
+# check_expiring_coverage task function (see app/workers/ben_eligibility_tasks.py
+# header for context — the weekly coverage-lapse alert was retired).
 
 
 # TestProcessBatchEligibility was removed on 2026-05-26 along with the
@@ -4611,6 +4585,98 @@ class TestRunBcbsRoutingOrchestrator:
         mock_stedi.check_eligibility.assert_not_called()
         assert result.upgraded is False and result.hub_answered is False
         assert result.resolved_payer_id == "HPQRS"
+
+
+class TestCheckEligibilityLatchesUpgradedRoute:
+    """Regression: POST /ben/eligibility/check must latch policy.payer_id to the
+    DIRECT home plan when run_bcbs_routing reports a successful thin→direct upgrade
+    — NOT to the QDTRP hub.
+
+    run_bcbs_routing returns hub_answered=True even after a successful upgrade
+    (see TestRunBcbsRoutingOrchestrator), so a latch gated on hub_answered alone
+    clobbered the resolved direct id back to QDTRP and the next check re-routed
+    through the thin hub, defeating convergence. The route must check `upgraded`
+    first."""
+
+    def _build_app_no_gate(self, SL):
+        """Build the BEN app with the capability gate stubbed out. The shared
+        _build_app overrides get_db/get_tenant_context but lets the real
+        require_capability run, which queries RBAC tables the SQLite schema's
+        create_all doesn't materialize. Patch effective_capability → True so the
+        route under test is reachable."""
+        from fastapi import FastAPI
+        import app.core.capability_gate as cap_gate
+        from app.routes.ben import router as ben_router
+        from app.db.session import get_db
+        from app.core.tenant import get_tenant_context
+
+        cap_gate.effective_capability = lambda **kw: True  # bypass RBAC for the test
+
+        app = FastAPI()
+        app.include_router(ben_router, prefix="/api/v1")
+        ctx = _make_tenant_ctx(_mock_user(), TEST_ORG_ID)
+
+        def _override_db():
+            yield SL()
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_tenant_context] = lambda: ctx
+        return app
+
+    @patch("app.routes.ben.eligibility.run_bcbs_routing")
+    @patch("app.routes.ben.eligibility.stedi_service")
+    def test_upgrade_latches_direct_home_plan_not_qdtrp(
+        self, mock_stedi, mock_routing, engine_and_seed
+    ):
+        from app.services.ben_eligibility_routing import BcbsRoutingResult
+        from app.models.sqlalchemy_models import BenInsurancePolicy
+
+        _, SL = engine_and_seed
+
+        mock_stedi.check_eligibility = AsyncMock(return_value=(
+            {"provider": {"npi": "1234567890"}},
+            {"tradingPartnerServiceId": "QDTRP", "benefitsInformation": [{"code": "1"}]},
+        ))
+        mock_stedi.parse_response.return_value = {
+            "status": "success", "is_active": True, "coverage_status": "Active",
+            "payer_name_from_response": "Blue Cross Blue Shield of South Carolina",
+        }
+        mock_stedi.extract_benefits.return_value = []
+        mock_stedi.build_summary_json.return_value = {}
+
+        # The hub answered AND we upgraded to the direct home plan NYNYD — the
+        # exact orchestrator contract from TestRunBcbsRoutingOrchestrator.
+        async def _fake_routing(**kwargs):
+            return BcbsRoutingResult(
+                parsed=kwargs["parsed"],
+                response_payload=kwargs["response_payload"],
+                request_payload=kwargs["request_payload"],
+                resolved_payer_id="NYNYD",
+                home_plan_direct_id="NYNYD",
+                upgraded=True,
+                hub_answered=True,
+            )
+        mock_routing.side_effect = _fake_routing
+
+        app = self._build_app_no_gate(SL)
+        client = TestClient(app)
+        r = client.post("/api/v1/ben/eligibility/check", json={
+            "patient_id": PATIENT1_ID, "policy_id": POLICY1_ID,
+        })
+        assert r.status_code == 200, r.text
+
+        # The policy must now point at the confirmed direct home plan, NOT the hub.
+        db = SL()
+        try:
+            policy = db.query(BenInsurancePolicy).filter(
+                BenInsurancePolicy.id == POLICY1_ID
+            ).first()
+            assert policy.payer_id == "NYNYD", (
+                f"expected policy latched to direct home plan NYNYD, got "
+                f"{policy.payer_id!r} (QDTRP would be the regression)"
+            )
+        finally:
+            db.close()
 
 
 class TestEnsureBenPayer:

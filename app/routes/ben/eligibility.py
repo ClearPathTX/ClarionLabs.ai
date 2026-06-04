@@ -367,17 +367,41 @@ async def check_eligibility(
         request_payload = _routing.request_payload
         resolved_payer_id = _routing.resolved_payer_id
 
-        # Phase c — un-latch a stale wrong direct route. We persisted
-        # prefix_resolved_payer_id onto policy.payer_id BEFORE the Stedi call
-        # (above). If the hub is what actually answered, that stored direct ID was
-        # wrong for this member; the disagreeing 271 just demoted the prefix mapping
-        # to learned/seen=1 (untrusted), so the NEXT check's prefix lookup returns
-        # home_plan_known=False and would fall back to the STALE policy.payer_id and
-        # re-attempt the same failing route (and phase c wouldn't fire then).
-        # Overwrite the stored id with QDTRP so repeat checks hit the always-
-        # answering hub and keep corroborating the real home plan; once it
-        # re-corroborates (seen>=2) the prefix override at the top routes direct again.
+        # Persist the resolved routing back onto the policy. Two mutually-exclusive
+        # cases (run_bcbs_routing returns hub_answered=True even after a successful
+        # upgrade, so the upgrade check MUST come first):
+        #
+        #   A. The in-request thin→direct upgrade succeeded — resolved_payer_id is the
+        #      confirmed direct home plan (≠ QDTRP). Latch it so the NEXT check routes
+        #      direct immediately instead of re-running through the thin hub. Mirrors
+        #      the CRM run-vob-check path (crm/vob.py), which the three flows share.
+        #
+        #   B. No upgrade, but the hub answered after our prefix-chosen direct route
+        #      failed — that stored direct ID was wrong for this member; the disagreeing
+        #      271 just demoted the prefix mapping to learned/seen=1 (untrusted), so the
+        #      NEXT check's prefix lookup returns home_plan_known=False and would fall
+        #      back to the STALE policy.payer_id and re-attempt the same failing route
+        #      (and phase c wouldn't fire then). Overwrite the stored id with QDTRP so
+        #      repeat checks hit the always-answering hub and keep corroborating the
+        #      real home plan; once it re-corroborates (seen>=2) the prefix override at
+        #      the top routes direct again.
         if (
+            _routing.upgraded
+            and resolved_payer_id
+            and resolved_payer_id != "QDTRP"
+            and resolved_payer_id != policy.payer_id
+        ):
+            logger.info(
+                f"Check {check_id}: upgraded to direct home plan "
+                f"{resolved_payer_id} — persisting policy.payer_id so future checks "
+                f"route direct."
+            )
+            _ensure_ben_payer(
+                db, resolved_payer_id,
+                parsed.get("payer_name_from_response") or policy.payer_name,
+            )
+            policy.payer_id = resolved_payer_id
+        elif (
             _routing.hub_answered
             and prefix_resolved_payer_id
             and prefix_resolved_payer_id != "QDTRP"
