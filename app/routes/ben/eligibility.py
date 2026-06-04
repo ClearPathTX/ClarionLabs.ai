@@ -32,6 +32,7 @@ from app.models.sqlalchemy_models import (
     BenEligibilityCheck,
     BenBenefit,
     BenCheckHistory,
+    BenPayer,
     User,
     CRMEnhancement,
 )
@@ -66,337 +67,26 @@ from app.core.pii_masking import mask_name, mask_member_id
 router = APIRouter(tags=["B.E.N. - Eligibility"])
 
 
-# Behavioral-health service type codes — when any of these is in the request and
-# the payer returns Inactive, we retry with STC 30 only to distinguish a genuine
-# inactive policy from a BH carve-out (active general coverage, BH outsourced).
-_BH_STCS = frozenset({"MH", "A4", "A6", "AJ", "AI", "AK", "BH", "BJ", "A8", "82", "83", "BB"})
-
-# FEP (Federal Employee Program) enrollment code pattern — always "R" + 8 digits
-# per OPM standard. FEP enrollment codes are family-wide; all members share the
-# same code. When queried without a dependent block, carriers return the primary
-# policyholder, so dependents on the plan appear to return someone else's data.
-_FEP_MEMBER_ID_RE = re.compile(r"^R\d{8}$", re.IGNORECASE)
-
-
-def _normalize_name_for_match(s: Optional[str]) -> str:
-    """Normalize a name for comparison: uppercase, strip non-alpha, strip common suffixes."""
-    if not s:
-        return ""
-    cleaned = re.sub(r"[^A-Za-z ]", "", s).upper().strip()
-    # Drop trailing suffixes that shouldn't affect identity match
-    for suffix in (" JR", " SR", " II", " III", " IV"):
-        if cleaned.endswith(suffix):
-            cleaned = cleaned[: -len(suffix)].strip()
-    return cleaned
-
-
-# AAA codes that indicate the *direct* payer route is unviable for this provider
-# (NPI not enrolled, payer doesn't accept this transaction) — but the BCBS-TX
-# BlueCard hub (QDTRP) can answer on the home plan's behalf. Used by
-# _maybe_bluecard_hub_retry below.
-_AAA_CODES_RETRY_VIA_HUB = frozenset({"50", "51", "43"})
-
-
-async def _maybe_bluecard_hub_retry(
-    *,
-    parsed: dict,
-    response_payload: dict,
-    request_payload: dict,
-    check_label: str,
-    payer_id: str,
-    member_id: Optional[str],
-    first_name: str,
-    last_name: str,
-    date_of_birth,
-    gender: Optional[str],
-    service_type_codes: Optional[List[str]],
-    date_of_service=None,
-    subscriber_first_name: Optional[str] = None,
-    subscriber_last_name: Optional[str] = None,
-    subscriber_dob=None,
-    subscriber_relationship: Optional[str] = None,
-    provider_name: Optional[str] = None,
-    provider_npi: Optional[str] = None,
-    provider_taxonomy: Optional[str] = None,
-    policy_context: Optional[Dict[str, Any]] = None,
-):
-    """
-    If a direct BCBS payer route returned an AAA error indicating the *provider*
-    can't query that payer directly (codes 50/51/43), retry via the BCBS-TX
-    BlueCard hub (QDTRP) which routes the inquiry through the BCBS Association's
-    BlueCard network. Common for facilities not enrolled with every regional
-    Blues plan — the hub is the universal fallback.
-
-    Only fires when:
-      - The direct route was a non-QDTRP Blues plan (already-hub responses
-        wouldn't have a hub to retry to).
-      - The 271 carries an AAA error in `_AAA_CODES_RETRY_VIA_HUB`.
-
-    Returns (parsed, response_payload, request_payload) — unchanged if not a
-    retriable AAA, or if the hub retry didn't return usable data.
-    """
-    if not member_id:
-        return parsed, response_payload, request_payload
-    # Don't retry the hub against itself.
-    if (payer_id or "").upper() == "QDTRP":
-        return parsed, response_payload, request_payload
-    error_code = parsed.get("payer_error_code")
-    if error_code not in _AAA_CODES_RETRY_VIA_HUB:
-        return parsed, response_payload, request_payload
-
-    logger.info(
-        f"{check_label} direct payer {payer_id} returned AAA code {error_code} "
-        f"({parsed.get('payer_error_description') or 'no description'}). "
-        f"Retrying via QDTRP BlueCard hub."
-    )
-    try:
-        hub_req, hub_resp = await stedi_service.check_eligibility(
-            payer_id="QDTRP",
-            member_id=member_id,
-            first_name=first_name,
-            last_name=last_name,
-            date_of_birth=date_of_birth,
-            gender=gender,
-            service_type_codes=service_type_codes or ["30"],
-            date_of_service=date_of_service,
-            subscriber_first_name=subscriber_first_name,
-            subscriber_last_name=subscriber_last_name,
-            subscriber_dob=subscriber_dob,
-            subscriber_relationship=subscriber_relationship,
-            provider_name=provider_name,
-            provider_npi=provider_npi,
-            provider_taxonomy=provider_taxonomy,
-        )
-        if not hub_resp:
-            logger.info(f"{check_label} hub retry returned empty payload — keeping direct response.")
-            return parsed, response_payload, request_payload
-
-        hub_parsed = stedi_service.parse_response(
-            hub_resp,
-            policy_context=policy_context,
-            requested_service_type_codes=service_type_codes or ["30"],
-            member_id=member_id,
-        )
-
-        # Accept the hub response if it cleared the AAA AND returned actual coverage
-        # data (plan_status, benefits, or an active flag). Otherwise the direct
-        # response is no worse than what we'd replace it with.
-        hub_aaa = hub_parsed.get("payer_error_code")
-        hub_has_data = (
-            hub_parsed.get("is_active") is not None
-            or hub_parsed.get("plan_name")
-            or hub_parsed.get("group_number_from_response")
-            or len(hub_resp.get("benefitsInformation", []) or []) > 0
-        )
-        if hub_aaa is None and hub_has_data:
-            logger.info(
-                f"{check_label} hub retry succeeded — replacing direct response. "
-                f"administered_by={hub_parsed.get('administered_by_name')!r}"
-            )
-            return hub_parsed, hub_resp, hub_req
-
-        logger.info(
-            f"{check_label} hub retry didn't yield usable data "
-            f"(hub_aaa={hub_aaa}, has_data={hub_has_data}) — keeping direct response."
-        )
-    except Exception as e:
-        logger.warning(f"{check_label} hub retry failed: {e}")
-
-    return parsed, response_payload, request_payload
-
-
-async def _maybe_fep_dependent_retry(
-    *,
-    parsed: dict,
-    response_payload: dict,
-    request_payload: dict,
-    check_label: str,
-    payer_id: str,
-    member_id: Optional[str],
-    first_name: str,
-    last_name: str,
-    date_of_birth,
-    gender: Optional[str],
-    service_type_codes: Optional[List[str]],
-    date_of_service=None,
-    provider_name: Optional[str] = None,
-    provider_npi: Optional[str] = None,
-    provider_taxonomy: Optional[str] = None,
-    policy_context: Optional[Dict[str, Any]] = None,
-):
-    """
-    FEP enrollment codes are family-wide, so a 'self' query returns the primary
-    policyholder regardless of which family member was requested. If the 271
-    subscriber name doesn't match the requested patient, retry with the 271's
-    subscriber echoed back as the subscriber and the original patient moved to
-    the dependent slot. Returns (parsed, response_payload, request_payload) —
-    unchanged if not an FEP mismatch or retry didn't improve the match.
-    """
-    if not member_id or not _FEP_MEMBER_ID_RE.match(member_id.strip()):
-        return parsed, response_payload, request_payload
-
-    response_subscriber = parsed.get("subscriber_name") or ""
-    requested = _normalize_name_for_match(f"{first_name} {last_name}")
-    got = _normalize_name_for_match(response_subscriber)
-    if not requested or not got:
-        return parsed, response_payload, request_payload
-
-    # Compare last names primarily; a family typically shares a last name, so
-    # a last-name match with first-name mismatch is the classic FEP signature
-    # (primary policyholder returned instead of the requested dependent).
-    requested_last = _normalize_name_for_match(last_name)
-    got_parts = got.split()
-    got_last = got_parts[-1] if got_parts else ""
-    # If first + last match, no retry needed — we got the right person.
-    if requested == got or (requested_last == got_last and requested.split()[0] == got_parts[0]):
-        return parsed, response_payload, request_payload
-
-    subscriber_first = got_parts[0] if got_parts else ""
-    subscriber_last = " ".join(got_parts[1:]) if len(got_parts) > 1 else got_last
-    subscriber_dob_echo = parsed.get("subscriber_dob_from_response")
-    if not (subscriber_first and subscriber_last):
-        return parsed, response_payload, request_payload
-
-    logger.info(
-        f"{check_label} FEP mismatch — requested '{mask_name(f'{first_name} {last_name}')}' "
-        f"but 271 subscriber is '{mask_name(response_subscriber)}'. Retrying with patient "
-        f"as dependent and 271 subscriber as subscriber."
-    )
-    try:
-        fep_req, fep_resp = await stedi_service.check_eligibility(
-            payer_id=payer_id,
-            member_id=member_id,
-            first_name=first_name,
-            last_name=last_name,
-            date_of_birth=date_of_birth,
-            gender=gender,
-            service_type_codes=service_type_codes or ["30"],
-            date_of_service=date_of_service,
-            subscriber_first_name=subscriber_first,
-            subscriber_last_name=subscriber_last,
-            subscriber_dob=subscriber_dob_echo,
-            subscriber_relationship="other",  # any non-self triggers the dependent block
-            provider_name=provider_name,
-            provider_npi=provider_npi,
-            provider_taxonomy=provider_taxonomy,
-        )
-        # Pass the same STC list we sent on the wire (line 154) so the matcher's
-        # STC overlap pre-filter aligns with the actual request.
-        fep_parsed = stedi_service.parse_response(
-            fep_resp,
-            policy_context=policy_context,
-            requested_service_type_codes=service_type_codes or ["30"],
-            member_id=member_id,
-        )
-        fep_subscriber = _normalize_name_for_match(fep_parsed.get("subscriber_name") or "")
-        fep_dependent = _normalize_name_for_match(fep_parsed.get("dependent_name") or "")
-        # Retry is useful if we now have a dependent block matching the patient,
-        # OR the response still contains plan info (accept partial improvements).
-        if fep_dependent == requested or fep_parsed.get("is_active") is not None:
-            logger.info(
-                f"{check_label} FEP dependent retry returned "
-                f"subscriber='{mask_name(fep_parsed.get('subscriber_name') or '')}' "
-                f"dependent='{mask_name(fep_parsed.get('dependent_name') or '')}' "
-                f"is_active={fep_parsed.get('is_active')}"
-            )
-            return fep_parsed, fep_resp, fep_req
-    except Exception as fe:
-        logger.warning(f"{check_label} FEP dependent retry failed: {fe}")
-    return parsed, response_payload, request_payload
-
-
-async def _maybe_bh_carveout_retry(
-    *,
-    parsed: dict,
-    response_payload: dict,
-    request_payload: dict,
-    service_codes_used: Optional[List[str]],
-    check_label: str,
-    payer_id: str,
-    member_id: Optional[str],
-    first_name: str,
-    last_name: str,
-    date_of_birth,
-    gender: Optional[str],
-    subscriber_first_name: Optional[str] = None,
-    subscriber_last_name: Optional[str] = None,
-    subscriber_dob=None,
-    subscriber_relationship: Optional[str] = "self",
-    date_of_service=None,
-    provider_name: Optional[str] = None,
-    provider_npi: Optional[str] = None,
-    provider_taxonomy: Optional[str] = None,
-    policy_context: Optional[Dict[str, Any]] = None,
-):
-    """
-    If the first check returned Inactive and we asked about BH codes, retry with
-    STC 30 only. If that comes back Active, the policy has a BH carve-out —
-    surface it as 'Active (General)' with a note explaining BH needs separate
-    verification. Returns (parsed, response_payload, request_payload) —
-    unchanged if no retry happened or retry didn't flip the verdict.
-    """
-    requested_codes = set(service_codes_used or [])
-    if not (
-        parsed.get("is_active") is False
-        and requested_codes & _BH_STCS
-        and requested_codes != {"30"}
-    ):
-        return parsed, response_payload, request_payload
-
-    logger.info(
-        f"{check_label} returned Inactive for BH codes {sorted(requested_codes)}; "
-        f"retrying with STC 30 only to test for BH carve-out"
-    )
-    try:
-        fallback_req, fallback_resp = await stedi_service.check_eligibility(
-            payer_id=payer_id,
-            member_id=member_id,
-            first_name=first_name,
-            last_name=last_name,
-            date_of_birth=date_of_birth,
-            gender=gender,
-            service_type_codes=["30"],
-            date_of_service=date_of_service,
-            subscriber_first_name=subscriber_first_name,
-            subscriber_last_name=subscriber_last_name,
-            subscriber_dob=subscriber_dob,
-            subscriber_relationship=subscriber_relationship or "self",
-            provider_name=provider_name,
-            provider_npi=provider_npi,
-            provider_taxonomy=provider_taxonomy,
-        )
-        # The carve-out fallback always asks Stedi for STC ['30'] (line 232) — pass
-        # the same to the matcher so its STC pre-filter matches what went on the wire.
-        fallback_parsed = stedi_service.parse_response(
-            fallback_resp,
-            policy_context=policy_context,
-            requested_service_type_codes=["30"],
-            member_id=member_id,
-        )
-        if fallback_parsed.get("is_active") is True:
-            logger.info(
-                f"{check_label} BH carve-out confirmed: STC 30 returned Active. "
-                f"Overriding coverage_status to 'Active (General)'"
-            )
-            fallback_parsed["coverage_status"] = "Active (General)"
-            bh_note = (
-                "BH-specific benefits returned Inactive by payer, but general "
-                "health coverage (STC 30) is Active. Verify behavioral health "
-                "benefits directly with the payer — this may indicate a BH carve-out."
-            )
-            fallback_parsed["bh_benefits_note"] = bh_note
-            existing_notes = fallback_parsed.get("payer_notes") or ""
-            fallback_parsed["payer_notes"] = (
-                f"{bh_note}\n\n{existing_notes}" if existing_notes else bh_note
-            )
-            return fallback_parsed, fallback_resp, fallback_req
-        logger.info(
-            f"{check_label} BH carve-out retry also returned Inactive — "
-            f"coverage is genuinely inactive"
-        )
-    except Exception as fe:
-        logger.warning(f"{check_label} BH carve-out retry failed: {fe}")
-    return parsed, response_payload, request_payload
+# BCBS routing pipeline — the helpers + orchestrator live in
+# app/services/ben_eligibility_routing.py so check_eligibility, smart_verify, and
+# the CRM run-vob-check route all share ONE pipeline. Re-exported here because the
+# unit tests target these names via app.routes.ben.eligibility.
+from app.services.ben_eligibility_routing import (  # noqa: E402,F401
+    _BH_STCS,
+    _FEP_MEMBER_ID_RE,
+    _AAA_CODES_RETRY_VIA_HUB,
+    _AAA_MEMBER_NOT_FOUND_CODES,
+    _normalize_name_for_match,
+    _is_routing_dead_end,
+    _maybe_bluecard_hub_retry,
+    _maybe_fep_dependent_retry,
+    _maybe_bh_carveout_retry,
+    _ensure_ben_payer,
+    _promote_and_learn_administered_by,
+    _maybe_thin_to_direct_upgrade,
+    run_bcbs_routing,
+    BcbsRoutingResult,
+)
 
 
 # =============================================================================
@@ -505,20 +195,16 @@ async def check_eligibility(
             try:
                 smart = get_smart_payer_service()
                 prefix_3 = smart.extract_bcbs_alpha_prefix(policy.member_id)
-                from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
-                # lookup_bcbs_by_prefix cascades: static map → learned mappings
-                # (bcbs_prefix_mappings table populated from prior 271 responses)
-                # → BlueCard hub fallback (QDTRP). Treat the hub fallback as NOT
-                # authoritative — only static + learned home-plan hits override
-                # the stored payer_id. The fallback path is handled separately
-                # by the post-271 administered_by learning logic below.
+                # lookup_bcbs_by_prefix cascades: prefix table (canonical seed +
+                # learned/observed) → in-code seed → Stedi alias search → unknown.
+                # Only a KNOWN home plan (home_plan_known=True) is authoritative and
+                # overrides the stored payer_id. An unknown prefix returns
+                # home_plan_known=False (routes via QDTRP but claims no home plan);
+                # the stored payer_id / normalizer wins, and the post-271
+                # administered_by learning below identifies the real plan.
                 prefix_info = smart.lookup_bcbs_by_prefix(policy.member_id, db=db)
-                is_hub_fallback = (
-                    prefix_info is not None
-                    and prefix_info.get("stedi_id") == "QDTRP"
-                    and prefix_3 not in BCBS_ALPHA_PREFIX_MAP
-                )
-                if prefix_info and not is_hub_fallback and prefix_info.get("stedi_id"):
+                home_plan_known = bool(prefix_info and prefix_info.get("home_plan_known"))
+                if home_plan_known and prefix_info.get("stedi_id"):
                     prefix_resolved_payer_id = prefix_info["stedi_id"]
                     prefix_resolved_name = prefix_info.get("name")
                     logger.info(
@@ -526,7 +212,7 @@ async def check_eligibility(
                         f"{prefix_resolved_payer_id} ({prefix_resolved_name}) — "
                         f"overrides stored policy.payer_id={policy.payer_id!r}"
                     )
-                elif prefix_info and not is_hub_fallback and prefix_info.get("name"):
+                elif home_plan_known and prefix_info.get("name"):
                     # Static-map hit without hardcoded ID; search Stedi for that
                     # specific plan name (constrained by state).
                     plan_results = smart.search_payers(
@@ -584,6 +270,7 @@ async def check_eligibility(
                 f"Updating policy {policy.id} payer_id: {policy.payer_id!r} → "
                 f"{prefix_resolved_payer_id!r} (BCBS prefix authoritative)"
             )
+            _ensure_ben_payer(db, prefix_resolved_payer_id, policy.payer_name)
             policy.payer_id = prefix_resolved_payer_id
 
         # Call Stedi API with user's facility info
@@ -643,22 +330,28 @@ async def check_eligibility(
             member_id=policy.member_id,
         )
 
-        # BlueCard hub fallback retry — when a direct BCBS route fails with an
-        # AAA code that says this provider can't query that payer (50/51/43),
-        # retry via QDTRP. Runs before FEP/BH retries so they see the hub data.
-        parsed, response_payload, request_payload = await _maybe_bluecard_hub_retry(
+        # BCBS routing pipeline (shared verbatim with smart_verify + the CRM VOB
+        # route via run_bcbs_routing): hub fallback / wrong-route self-heal →
+        # administered_by promotion + prefix learning → in-request thin→direct
+        # upgrade → FEP / BH-carve-out retries. Phase c (route_was_prefix_resolved)
+        # enables the wrong-route self-heal only when WE chose this route from the
+        # BCBS alpha prefix; for a user-picked payer a not-found is a data issue we
+        # leave surfaced rather than silently re-route.
+        _routing = await run_bcbs_routing(
+            db=db,
             parsed=parsed,
             response_payload=response_payload,
             request_payload=request_payload,
             check_label=f"Check {check_id}",
-            payer_id=resolved_payer_id,
+            routed_payer_id=resolved_payer_id,
             member_id=policy.member_id,
             first_name=patient.first_name,
             last_name=patient.last_name,
             date_of_birth=patient.date_of_birth,
             gender=patient.gender,
             service_type_codes=service_codes_to_use,
-            date_of_service=request.date_of_service,
+            route_was_prefix_resolved=bool(prefix_resolved_payer_id),
+            learn_label=f"policy {policy.id}",
             subscriber_first_name=policy.subscriber_first_name,
             subscriber_last_name=policy.subscriber_last_name,
             subscriber_dob=policy.subscriber_dob,
@@ -667,56 +360,59 @@ async def check_eligibility(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
             policy_context=policy_context,
-        )
-        # When the hub retry replaced our route, treat downstream BlueCard-hub
-        # learning + administered_by overwrite as if we routed via QDTRP from
-        # the start.
-        if response_payload is not None and (response_payload.get("tradingPartnerServiceId") or "").upper() == "QDTRP":
-            resolved_payer_id = "QDTRP"
-
-        # FEP family enrollment retry — may replace `parsed` with the right
-        # patient's data before we evaluate BH carve-out.
-        parsed, response_payload, request_payload = await _maybe_fep_dependent_retry(
-            parsed=parsed,
-            response_payload=response_payload,
-            request_payload=request_payload,
-            check_label=f"Check {check_id}",
-            payer_id=resolved_payer_id,
-            member_id=policy.member_id,
-            first_name=patient.first_name,
-            last_name=patient.last_name,
-            date_of_birth=patient.date_of_birth,
-            gender=patient.gender,
-            service_type_codes=service_codes_to_use,
             date_of_service=request.date_of_service,
-            provider_name=provider_name,
-            provider_npi=provider_npi,
-            provider_taxonomy=provider_taxonomy,
-            policy_context=policy_context,
         )
+        parsed = _routing.parsed
+        response_payload = _routing.response_payload
+        request_payload = _routing.request_payload
+        resolved_payer_id = _routing.resolved_payer_id
 
-        parsed, response_payload, request_payload = await _maybe_bh_carveout_retry(
-            parsed=parsed,
-            response_payload=response_payload,
-            request_payload=request_payload,
-            service_codes_used=service_codes_to_use,
-            check_label=f"Check {check_id}",
-            payer_id=resolved_payer_id,
-            member_id=policy.member_id,
-            first_name=patient.first_name,
-            last_name=patient.last_name,
-            date_of_birth=patient.date_of_birth,
-            gender=patient.gender,
-            subscriber_first_name=policy.subscriber_first_name,
-            subscriber_last_name=policy.subscriber_last_name,
-            subscriber_dob=policy.subscriber_dob,
-            subscriber_relationship=policy.subscriber_relationship,
-            date_of_service=request.date_of_service,
-            provider_name=provider_name,
-            provider_npi=provider_npi,
-            provider_taxonomy=provider_taxonomy,
-            policy_context=policy_context,
-        )
+        # Persist the resolved routing back onto the policy. Two mutually-exclusive
+        # cases (run_bcbs_routing returns hub_answered=True even after a successful
+        # upgrade, so the upgrade check MUST come first):
+        #
+        #   A. The in-request thin→direct upgrade succeeded — resolved_payer_id is the
+        #      confirmed direct home plan (≠ QDTRP). Latch it so the NEXT check routes
+        #      direct immediately instead of re-running through the thin hub. Mirrors
+        #      the CRM run-vob-check path (crm/vob.py), which the three flows share.
+        #
+        #   B. No upgrade, but the hub answered after our prefix-chosen direct route
+        #      failed — that stored direct ID was wrong for this member; the disagreeing
+        #      271 just demoted the prefix mapping to learned/seen=1 (untrusted), so the
+        #      NEXT check's prefix lookup returns home_plan_known=False and would fall
+        #      back to the STALE policy.payer_id and re-attempt the same failing route
+        #      (and phase c wouldn't fire then). Overwrite the stored id with QDTRP so
+        #      repeat checks hit the always-answering hub and keep corroborating the
+        #      real home plan; once it re-corroborates (seen>=2) the prefix override at
+        #      the top routes direct again.
+        if (
+            _routing.upgraded
+            and resolved_payer_id
+            and resolved_payer_id != "QDTRP"
+            and resolved_payer_id != policy.payer_id
+        ):
+            logger.info(
+                f"Check {check_id}: upgraded to direct home plan "
+                f"{resolved_payer_id} — persisting policy.payer_id so future checks "
+                f"route direct."
+            )
+            _ensure_ben_payer(
+                db, resolved_payer_id,
+                parsed.get("payer_name_from_response") or policy.payer_name,
+            )
+            policy.payer_id = resolved_payer_id
+        elif (
+            _routing.hub_answered
+            and prefix_resolved_payer_id
+            and prefix_resolved_payer_id != "QDTRP"
+            and policy.payer_id != "QDTRP"
+        ):
+            logger.info(
+                f"Check {check_id}: hub answered after direct route "
+                f"{prefix_resolved_payer_id} failed — persisting policy.payer_id="
+                f"QDTRP until the prefix re-corroborates the home plan."
+            )
+            policy.payer_id = "QDTRP"
 
         # Extract benefits
         benefits = stedi_service.extract_benefits(response_payload)
@@ -768,42 +464,6 @@ async def check_eligibility(
         db_check.payer_name_from_response = parsed.get("payer_name_from_response")
         db_check.payer_id_from_response = parsed.get("payer_id_from_response")
         db_check.payer_contact_info = parsed.get("payer_contact_info")
-
-        # BlueCard administered-by correction + learning. When ANY Blues plan routes
-        # the inquiry via BlueCard (not just QDTRP), the 271 returns:
-        #   payer.name          = responding Blues partner (BCBS-TX, BCBS-IL, etc.)
-        #   administered_by     = real home plan that owns the policy (Florida Blue,
-        #                         Anthem CA, etc.)
-        # Prefer administered_by as the authoritative payer whenever it differs from
-        # the responder's name, regardless of which trading-partner ID we hit. Persist
-        # the prefix → home-plan mapping so the NEXT check for the same prefix routes
-        # direct to the home plan instead of through whichever BlueCard partner
-        # answered this time.
-        administered_by_from_stedi = parsed.get("administered_by_name")
-        payer_name_from_stedi_raw = parsed.get("payer_name_from_response")
-        if (
-            administered_by_from_stedi
-            and administered_by_from_stedi.strip().lower() != (payer_name_from_stedi_raw or "").strip().lower()
-        ):
-            admin_norm = normalize_insurance(administered_by_from_stedi)
-            authoritative_payer_name = admin_norm.canonical_name or administered_by_from_stedi
-            logger.info(
-                f"BlueCard administered-by correction: 271 responder='{payer_name_from_stedi_raw}' "
-                f"(routed via {resolved_payer_id}) but administered_by='{administered_by_from_stedi}'. "
-                f"Treating '{authoritative_payer_name}' as authoritative payer for policy {policy.id}."
-            )
-            parsed["payer_name_from_response"] = authoritative_payer_name
-            try:
-                smart_learn = get_smart_payer_service()
-                smart_learn.record_learned_mapping(
-                    db=db,
-                    member_id=policy.member_id or "",
-                    home_plan_name=authoritative_payer_name,
-                    home_plan_state=admin_norm.state_hint,
-                    stedi_payer_id=admin_norm.stedi_payer_id,
-                )
-            except Exception as learn_err:
-                logger.warning(f"Failed to persist learned BCBS mapping: {learn_err}")
 
         # If Stedi returned a payer name that differs from what was stored on the policy,
         # update the policy — Stedi's 271 response is authoritative for *generic*
@@ -1187,9 +847,10 @@ async def list_eligibility_checks(
     if date_to:
         query = query.filter(BenEligibilityCheck.created_at <= datetime.combine(date_to, datetime.max.time()))
 
-    # Free-text search across multiple fields. Patient name + member ID are
-    # encrypted at rest, so those use exact-match HMAC hash lookups. Payer,
-    # facility, plan, and rep name/email use ILIKE.
+    # Free-text search (verifications search, ported from feat/ben-verifications-search
+    # PR #256 — preserved through the BCBS-routing merge). Combines exact PII-hash
+    # lookups (name, member ID) with partial ILIKE across payer/facility/plan and a
+    # user name/email subquery, OR'd together so any field can match.
     if q:
         q_clean = q.strip()
         if q_clean:
@@ -1870,41 +1531,39 @@ async def smart_verify(
         logger.error(f"Smart verify: parse_response failed for payer {identified_payer_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Eligibility check succeeded but response parsing failed: {e}")
 
-    # FEP family enrollment retry first — then BH carve-out.
-    parsed, response_payload, request_payload = await _maybe_fep_dependent_retry(
+    # BCBS routing pipeline — identical to check_eligibility, via the shared
+    # run_bcbs_routing orchestrator: hub fallback / wrong-route self-heal →
+    # administered_by promotion + prefix learning → in-request thin→direct upgrade →
+    # FEP / BH-carve-out retries. Phase C fires only when WE chose this route from
+    # the BCBS alpha prefix; a prefix that resolved straight to QDTRP is already on
+    # the hub, so the self-heal is a no-op there.
+    route_was_prefix_resolved = (
+        identification_method == "alpha_prefix" and identified_payer_id != "QDTRP"
+    )
+    _routing = await run_bcbs_routing(
+        db=db,
         parsed=parsed,
         response_payload=response_payload,
         request_payload=request_payload,
         check_label=f"Smart verify (payer={identified_payer_id})",
-        payer_id=identified_payer_id,
+        learn_label=f"smart_verify (payer={identified_payer_id})",
+        routed_payer_id=identified_payer_id,
         member_id=member_id_clean,
         first_name=request.first_name,
         last_name=request.last_name,
         date_of_birth=request.date_of_birth,
         gender=request.gender,
         service_type_codes=service_codes,
-        provider_name=provider_name,
-        provider_npi=provider_npi,
-        provider_taxonomy=provider_taxonomy,
-    )
-
-    parsed, response_payload, request_payload = await _maybe_bh_carveout_retry(
-        parsed=parsed,
-        response_payload=response_payload,
-        request_payload=request_payload,
-        service_codes_used=service_codes,
-        check_label=f"Smart verify (payer={identified_payer_id})",
-        payer_id=identified_payer_id,
-        member_id=member_id_clean,
-        first_name=request.first_name,
-        last_name=request.last_name,
-        date_of_birth=request.date_of_birth,
-        gender=request.gender,
+        route_was_prefix_resolved=route_was_prefix_resolved,
         subscriber_relationship=request.subscriber_relationship or "self",
         provider_name=provider_name,
         provider_npi=provider_npi,
         provider_taxonomy=provider_taxonomy,
     )
+    parsed = _routing.parsed
+    response_payload = _routing.response_payload
+    request_payload = _routing.request_payload
+    identified_payer_id = _routing.resolved_payer_id
 
     # Use Stedi's 271 payer name only if it's more descriptive than the Stedi ID
     payer_name_from_271 = parsed.get("payer_name_from_response")
@@ -1981,7 +1640,12 @@ async def smart_verify(
                 ).first()
 
             if not policy:
+                # The identified payer (post thin→direct upgrade, e.g. a BCBS home
+                # plan we just learned) must exist in ben_payers or the policy
+                # insert FK-violates and the whole save is lost. Self-heal it.
+                _ensure_ben_payer(db, identified_payer_id, verified_payer_name)
                 policy = BenInsurancePolicy(
+                    id=str(uuid.uuid4()),
                     patient_id=patient.id,
                     payer_id=identified_payer_id,
                     payer_name=verified_payer_name,
@@ -2026,6 +1690,8 @@ async def smart_verify(
                 group_name=parsed.get("group_name"),
                 payer_name_from_response=verified_payer_name,
                 payer_id_from_response=parsed.get("payer_id_from_response"),
+                administered_by_name=parsed.get("administered_by_name"),
+                administered_by_id=parsed.get("administered_by_id"),
                 payer_contact_info=parsed.get("payer_contact_info"),
                 ind_deductible_total=parsed.get("ind_deductible_total"),
                 ind_deductible_met=parsed.get("ind_deductible_met"),

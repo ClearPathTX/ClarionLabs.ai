@@ -846,8 +846,9 @@ export interface BenEligibilityData {
   // Auth requirements
   prior_auth_required: boolean | null
   prior_auth_phone: string | null
-  // Additional info
-  payer_contact_info: string | null
+  // Additional info — parsed 271 contact object, not a string (matches the
+  // standalone B.E.N. tool). Was `string | null`, which 500'd the panel.
+  payer_contact_info: { phone?: string; fax?: string; email?: string; url?: string } | null
   payer_notes: string | null
   // Latest-check status + AAA rejection details. has_eligibility=false plus
   // a non-null payer_error_code (or latest_check_status !== 'success') means

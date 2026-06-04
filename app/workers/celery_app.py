@@ -254,11 +254,15 @@ celery_app.conf.beat_schedule = {
     # auto_reverify_census REMOVED 2026-05-26 — was re-running 270/271
     # against Stedi for stale patients without rep authorization. Task code
     # deleted entirely so it can't be re-enabled by accident.
-    'ben-check-expiring-coverage': {
-        'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
-        'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
-        'kwargs': {'days_ahead': 30},
-        'options': {'expires': 3600}
+    # ben-check-expiring-coverage REMOVED 2026-06-04 — weekly coverage-lapse
+    # alert retired at the team's request; task function deleted too.
+    # Quarterly BCBS alpha-prefix maintenance (ClickUp 86e1g2x35): self-heal the
+    # canonical seed, surface learned→canonical promotion candidates, and report
+    # (never auto-apply) external public-source additions for human review.
+    'ben-refresh-bcbs-prefix-mappings': {
+        'task': 'app.workers.ben_eligibility_tasks.refresh_bcbs_prefix_mappings',
+        'schedule': crontab(month_of_year='1,4,7,10', day_of_month=1, hour=4, minute=0),
+        'options': {'expires': 86400}
     },
     # Visual Analysis & Ad Grading Tasks
     'daily-visual-analysis-and-grading': {

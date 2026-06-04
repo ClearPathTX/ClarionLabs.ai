@@ -25,6 +25,7 @@ from app.models.sqlalchemy_models import (
     BenBenefit,
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.ben_eligibility_routing import run_bcbs_routing, _ensure_ben_payer
 from app.services.vob_status_service import (
     derive_vob_status_from_eligibility,
     sync_lead_from_vob_status,
@@ -386,6 +387,54 @@ async def run_vob_check_from_lead(
                 member_id=policy.member_id,
             )
 
+            # Apply the shared BCBS routing pipeline — the same brain smart_verify
+            # and check_eligibility use: hub fallback / wrong-route self-heal,
+            # administered_by promotion + prefix learning, the in-request thin→direct
+            # upgrade, and the FEP / BH-carve-out retries. Without this the CRM VOB
+            # returned thin BlueCard-hub benefits for BlueCard members and never
+            # learned/converged the home plan. route_was_prefix_resolved=False: the
+            # payer was user-picked, so a member-not-found is a data issue we surface
+            # (the provider-AAA 43/50/51/52 hub fallback still fires).
+            _routing = await run_bcbs_routing(
+                db=db,
+                parsed=parsed,
+                response_payload=response_payload,
+                request_payload=request_payload,
+                check_label=f"CRM VOB {check_id}",
+                routed_payer_id=request.payer_id,
+                member_id=policy.member_id,
+                first_name=request.first_name,
+                last_name=request.last_name,
+                date_of_birth=dob,
+                gender=request.gender,
+                service_type_codes=None,
+                route_was_prefix_resolved=False,
+                subscriber_first_name=request.subscriber_first_name,
+                subscriber_last_name=request.subscriber_last_name,
+                subscriber_dob=date_type.fromisoformat(request.subscriber_dob) if request.subscriber_dob else None,
+                subscriber_relationship=request.subscriber_relationship or "self",
+                provider_name=provider_name,
+                provider_npi=provider_npi,
+                provider_taxonomy=provider_taxonomy,
+                policy_context={
+                    "group_number": policy.group_number,
+                    "plan_name": policy.plan_name,
+                    "payer_name": policy.payer_name,
+                },
+            )
+            parsed = _routing.parsed
+            response_payload = _routing.response_payload
+            request_payload = _routing.request_payload
+            # Persist the resolved home-plan routing on the policy so the saved
+            # record + future checks reflect the actual payer. FK-guarded for a
+            # freshly-learned home plan not yet in this env's ben_payers directory.
+            if _routing.resolved_payer_id and _routing.resolved_payer_id != policy.payer_id:
+                _ensure_ben_payer(
+                    db, _routing.resolved_payer_id,
+                    parsed.get("payer_name_from_response") or policy.payer_name,
+                )
+                policy.payer_id = _routing.resolved_payer_id
+
             # Update check record with results — mirror the field set written by
             # POST /ben/eligibility/check so the CRM-launched flow surfaces OON,
             # family, MH/SA, subscriber, and dependent data instead of silently
@@ -576,7 +625,7 @@ async def run_vob_check_from_lead(
             lead.vob_checked_at = datetime.utcnow()
             lead.ben_patient_id = patient.id
             lead.ben_eligibility_check_id = check_id
-            lead.ben_payer_name = request.payer_name
+            lead.ben_payer_name = db_check.payer_name_from_response or request.payer_name
             lead.ben_plan_name = db_check.plan_name
             lead.ben_coverage_status = db_check.coverage_status
             lead.ben_is_active = db_check.is_active

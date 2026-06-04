@@ -1053,8 +1053,11 @@ class BenEligibilityData(BaseModel):
     # Auth requirements
     prior_auth_required: Optional[bool] = None
     prior_auth_phone: Optional[str] = None
-    # Additional info
-    payer_contact_info: Optional[str] = None
+    # Additional info. payer_contact_info is the parsed 271 contact object
+    # ({phone/fax/email/url}) — NOT a string. Typing it as str 500'd this endpoint
+    # for any payer that returned contact details (e.g. Medica). Matches the
+    # standalone B.E.N. tool, which already models it as an object.
+    payer_contact_info: Optional[Dict[str, Any]] = None
     payer_notes: Optional[str] = None
     # Latest-check status + payer rejection details. Surfaced so the lead detail
     # B.E.N. panel can render an error banner when the latest check came back

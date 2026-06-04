@@ -1732,6 +1732,15 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         check = await checkRes.json()
       }
 
+      // The eligibility check resolves the payer authoritatively from the 271 —
+      // including BCBS BlueCard administered-by correction (the hub may respond as
+      // BCBS-TX while the real home plan is BCBS-IL). Prefer that over the
+      // pre-verification client-side guess in formData (auto-filled from the member
+      // ID prefix) so the result card matches the saved record + list/detail views.
+      if (check?.payer_name_from_response) {
+        resolvedPayerName = check.payer_name_from_response
+      }
+
       // Extend check with patient/policy info for display
       const extendedCheck: ExtendedCheck = {
         ...check,
@@ -6241,11 +6250,11 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             {/* Top Bar - Navigation and Actions */}
             <div className="flex items-center justify-between py-3 border-b border-(--hairline)">
               <div className="flex items-center gap-3">
-                {saas ? (
-                  <button onClick={homeAction} className="p-2 rounded-lg hover:bg-(--surface-2) transition-colors">
-                    <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
-                  </button>
-                ) : (
+                {/* Internal users keep the ClarionMark home button; SaaS users
+                    get the single context-aware back arrow below. The SaaS wrapper
+                    used to add its OWN dashboard arrow here, which doubled up with
+                    the back-to-list arrow → two arrows on the detail view. */}
+                {!saas && (
                   <button onClick={homeAction} className="relative group">
                     <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
                     <span className="relative inline-flex"><ClarionMark size={40} /></span>
@@ -6253,8 +6262,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 )}
                 <button
                   onClick={() => {
-                    setView('list')
-                    setCurrentCheck(null)
+                    // On a verification detail (results) view, go back to the list.
+                    // Otherwise SaaS exits to the dashboard; internal stays on the
+                    // list (its ClarionMark handles /home).
+                    if (view === 'results') {
+                      setView('list')
+                      setCurrentCheck(null)
+                    } else if (saas) {
+                      homeAction()
+                    } else {
+                      setView('list')
+                      setCurrentCheck(null)
+                    }
                   }}
                   className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
                 >

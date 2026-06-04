@@ -69,6 +69,9 @@ logs/
 # Documentation
 *.md
 docs/
+# ...but keep the BCBS alpha-prefix reference CSV — it's deploy data the image
+# needs (scripts/import_bcbs_prefix_reference.py imports it into the DB).
+!docs/ben/BCBS_ALPHA_PREFIX_MAPPING.csv
 README.md
 
 # CI/CD

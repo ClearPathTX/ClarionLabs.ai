@@ -258,12 +258,20 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       }
 
       const response = await crmApi.runVobCheck(lead.id, request)
-      setResult(response)
-      setStep('result')
 
       if (response.success) {
+        // Auto-close on success — the result now renders in the lead's B.E.N.
+        // panel (and its "View in B.E.N." deep-links to the full verification),
+        // so the modal's result view is redundant here.
         onSuccess()
+        onClose()
+        return
       }
+
+      // Non-success (payer rejection / Stedi error): keep the modal open on the
+      // result view so the agent can read the error and correct inputs.
+      setResult(response)
+      setStep('result')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to run VOB check')
     } finally {
