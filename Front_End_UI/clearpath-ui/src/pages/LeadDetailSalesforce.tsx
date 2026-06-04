@@ -1404,25 +1404,35 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       Data from B.E.N. (Benefits Eligibility Navigator) via Stedi
                     </p>
                     <div className="flex items-center gap-3 flex-wrap">
-                      {/* "Submit to Verify" — always present so reps can
-                          push the current B.E.N. result to the biller
-                          queue without re-running. Auto-flips stage to
-                          Pending VOB on the backend. */}
-                      <button
-                        onClick={handleSubmitToVerify}
-                        disabled={submitToVerifyState === 'submitting'}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
-                          submitToVerifyState === 'sent'
-                            ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
-                            : submitToVerifyState === 'error'
-                            ? 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
-                            : 'bg-gradient-to-r from-green-500 to-emerald-500 border-(--ok-line) text-(--ink) hover:from-green-400 hover:to-emerald-400 shadow-sm shadow-green-500/25'
-                        }`}
-                        title={submitToVerifyState === 'error' ? (submitToVerifyError || 'Failed') : 'Send this eligibility result to the biller VOB queue and advance stage to Pending VOB'}
-                      >
-                        {submitToVerifyState === 'submitting' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                        {submitToVerifyState === 'sent' ? 'Sent to VOB Queue' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify'}
-                      </button>
+                      {/* "Submit to Verify" — pushes the current B.E.N. result to
+                          the biller queue and auto-flips stage to Pending VOB on
+                          the backend. Once the LATEST check is already queued, swap
+                          to a persistent "In VOB Queue" badge (idempotency signal,
+                          from the original B.E.N. panel UX) so reps don't re-submit
+                          the same check; a freshly-run check (new latest_check_id)
+                          surfaces the button again. */}
+                      {benEligibility?.latest_check_id &&
+                       vobRecords.some(v => v.ben_eligibility_check_id === benEligibility.latest_check_id) ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-(--ok)">
+                          <CheckCircle className="w-3 h-3" /> In VOB Queue
+                        </span>
+                      ) : (
+                        <button
+                          onClick={handleSubmitToVerify}
+                          disabled={submitToVerifyState === 'submitting'}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
+                            submitToVerifyState === 'sent'
+                              ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
+                              : submitToVerifyState === 'error'
+                              ? 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
+                              : 'bg-gradient-to-r from-green-500 to-emerald-500 border-(--ok-line) text-(--ink) hover:from-green-400 hover:to-emerald-400 shadow-sm shadow-green-500/25'
+                          }`}
+                          title={submitToVerifyState === 'error' ? (submitToVerifyError || 'Failed') : 'Send this eligibility result to the biller VOB queue and advance stage to Pending VOB'}
+                        >
+                          {submitToVerifyState === 'submitting' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                          {submitToVerifyState === 'sent' ? 'Sent to VOB Queue' : submitToVerifyState === 'submitting' ? 'Submitting…' : 'Submit to Verify'}
+                        </button>
+                      )}
                       <button
                         onClick={() => setShowVobModal(true)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20

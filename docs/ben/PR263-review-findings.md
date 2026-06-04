@@ -28,6 +28,16 @@ the worker, and the migration.
   `get_unscoped_session()` directly. Module docstring corrected (was "coverage-lapse
   detection only").
 
+## Merge-resolution reconciliation (2026-06-04)
+The main-merge conflict in `LeadDetailSalesforce.tsx` had pitted Matt's
+"Add to VOB Queue" / persistent "In VOB Queue" panel button (PR body lists it as a
+deliverable) against main's `handleSubmitToVerify` (Flagler 2026-06-03 client ask:
+always-present submit that auto-advances the lead to Pending VOB). The initial
+resolution kept main's flow but dropped Matt's idempotency indicator. **Reconciled**
+so both survive: when the latest check is already in `vobRecords`, the panel shows
+Matt's "In VOB Queue" badge; otherwise it shows main's stage-advancing
+"Submit to Verify" button. Verified `tsc --noEmit` + `npm run build` clean.
+
 ---
 
 ## 🔴 1. `check_eligibility` clobbers a successful direct upgrade back to QDTRP  [FIXED]
